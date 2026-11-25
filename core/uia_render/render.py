@@ -6,15 +6,14 @@ what the read holds: control type, screen box, name, value, class names, ids, ar
 
 Moved here from tools/pre_dev/class_diff/render.py (2026-11-07, docs/sca-uid-node-plan.md WP1) because
 the SCA UID picker ships in the installer and tools/ does not. The old path is an alias that runs the
-same CLI. The --groups / --arrange / --outline / --cards views still need the pre-dev cards.py / arrange.py /
-shape_map.py.
+same CLI. The --groups / --outline / --cards views still need the pre-dev cards.py / shape_map.py.
 
 Same input, same bytes: nothing depends on the time, random numbers, dict order or the machine.
 Python decides what is drawn and where. The page's script only measures text to fit its box.
 
 usage: python tools/pre_dev/class_diff/render.py <file> [--snapshot N] [--doc N|all] [--record N|list]
                                                   [--comp-view present|all] [--out PATH] [--open]
-                                                  [--groups] [--arrange] [--outline] [--cards]
+                                                  [--groups] [--outline] [--cards]
 """
 
 import argparse
@@ -52,7 +51,7 @@ def _type_of(ctype):
 
 
 def _pre_dev():
-    """The --groups / --arrange / --outline views import the pre-dev cards.py / arrange.py by bare name."""
+    """The --groups / --outline / --cards views import pre-dev modules by bare name."""
     if str(PRE_DEV_DIR) not in sys.path:
         sys.path.insert(0, str(PRE_DEV_DIR))
 
@@ -331,39 +330,6 @@ def _group_els(raw, nodes, ox, oy):
     return boxes, marks, len(groups)
 
 
-def _arrange_els(raw, nodes, ox, oy):
-    """WP5 (--arrange): every member of every arrangement group boxed (the union of its leaves' boxes; nested
-    members too), and the texts of the name slot and of distinct slots marked, as --groups does. A group's
-    kind is its arrangement kind. Label-to-value arrows are not drawn yet (design section 4, WP5)."""
-    _pre_dev()
-    import arrange as arr
-    import cards
-    flat, _ = cards.load_flat({"docs": [raw]})
-    a = arr.arrange(flat)
-    boxes, marks = [], {}
-    for g in a.groups:
-        for (lo, hi) in g.members:
-            leaves = [a.leaves[i] for i in range(lo, hi)]
-            x0 = min(l.box[0] for l in leaves)
-            y0 = min(l.box[1] for l in leaves)
-            x1 = max(l.box[0] + l.box[2] for l in leaves)
-            y1 = max(l.box[1] + l.box[3] for l in leaves)
-            k = leaves[0].node
-            boxes.append({"k": k, "t": "ArrangeMember", "kind": "box", "x": x0 - ox, "y": y0 - oy,
-                          "w": x1 - x0, "h": y1 - y0, "muted": False, "dis": False, "att": False, "req": False,
-                          "combo": False, "tab": False, "gm": g.kind})
-        name = arr.name_slot(g, {}, arr.NAME_CUT)
-        for slot, idx in g.slots.items():
-            for i in idx:
-                if i is None:
-                    continue
-                if slot == name:
-                    marks[a.leaves[i].node] = "gname"
-                elif g.roles.get(slot) == "distinct":
-                    marks.setdefault(a.leaves[i].node, "gd")
-    return boxes, marks, len(a.groups)
-
-
 _COUNTER = re.compile(r"\[\d+\]")
 
 
@@ -412,7 +378,7 @@ def _card_sets(raw, comp_view):
     return shape_map.card_sets(shape_map.infer(pc))
 
 
-def _section(k, raw, comp_view, groups=False, arrange=False, outline=False, cards=False):
+def _section(k, raw, comp_view, groups=False, outline=False, cards=False):
     nodes = _norm(raw)
     _decide(nodes, comp_view)
     view = [n for n in nodes if n["in_view"] and _pos(n["rect"])]
@@ -425,13 +391,6 @@ def _section(k, raw, comp_view, groups=False, arrange=False, outline=False, card
     n_groups = 0
     if groups:
         boxes, marks, n_groups = _group_els(raw, nodes, ox, oy)
-        for e in els:
-            if e["kind"] == "text" and e["k"] in marks:
-                e[marks[e["k"]]] = True
-        els = boxes + els
-    n_arrange = 0
-    if arrange:
-        boxes, marks, n_arrange = _arrange_els(raw, nodes, ox, oy)
         for e in els:
             if e["kind"] == "text" and e["k"] in marks:
                 e[marks[e["k"]]] = True
@@ -461,8 +420,6 @@ def _section(k, raw, comp_view, groups=False, arrange=False, outline=False, card
              "line_h": lh, "skipped": dict(sorted(skipped.items()))}
     if groups:
         stats["groups"] = n_groups
-    if arrange:
-        stats["arrange_groups"] = n_arrange
     sec = {"k": k, "label": f"doc {k}: {len(nodes)} nodes", "n": len(nodes), "W": W, "H": H,
            "lineH": lh, "els": els, "nodes": rows, "stats": stats}
     if outline:
@@ -495,7 +452,7 @@ def _pick_docs(docs, doc):
     return [int(doc)]
 
 
-def build(docs, meta, doc="auto", comp_view="present", groups=False, arrange=False, outline=False, pick=None,
+def build(docs, meta, doc="auto", comp_view="present", groups=False, outline=False, pick=None,
           cards=False):
     """(html, summary). The summary has counts only: the caller may print it. groups=True draws the
     repeating groups of cards.py on top (plan docs/cards_rows/plan.md section 7); outline=True outlines
@@ -507,7 +464,7 @@ def build(docs, meta, doc="auto", comp_view="present", groups=False, arrange=Fal
 
     cards=True (pre-dev, shape_map.py + card_match.py): every card of every record set outlined, every slot
     node clickable; clicking one picks that slot in all cards, and the bar lists the picks to copy."""
-    sections = [_section(k, docs[k], comp_view, groups, arrange, outline, cards) for k in _pick_docs(docs, doc)]
+    sections = [_section(k, docs[k], comp_view, groups, outline, cards) for k in _pick_docs(docs, doc)]
     data = {"title": meta.get("title", ""), "page": meta.get("page", ""), "browser": meta.get("browser", ""),
             "source": meta.get("source", ""), "index": meta.get("label", ""), "comp_view": comp_view,
             "anchor": meta.get("anchor", ""), "outline": bool(outline), "docs": sections}
@@ -562,8 +519,6 @@ def main(argv=None):
     ap.add_argument("--comp-view", default="present", choices=["present", "all"])
     ap.add_argument("--out", help="output path (default: beside the input, see default_out)")
     ap.add_argument("--open", action="store_true", help="open the page in the default browser")
-    ap.add_argument("--arrange", action="store_true",
-                    help="draw the arrangement's groups (arrange.py, design section 3): member boxes, name and distinct slots; writes *_arrange.html")
     ap.add_argument("--groups", action="store_true",
                     help="draw the repeating groups (cards.py): members boxed, distinct slots marked; writes *_groups.html")
     ap.add_argument("--outline", action="store_true",
@@ -591,14 +546,12 @@ def main(argv=None):
         out = Path(a.out) if a.out else default_out(src, meta)
         if a.groups and not a.out:
             out = out.with_name(out.stem + "_groups" + out.suffix)
-        if a.arrange and not a.out:
-            out = out.with_name(out.stem + "_arrange" + out.suffix)
         if a.outline and not a.out:
             out = out.with_name(out.stem + "_outline" + out.suffix)
         if a.cards and not a.out:
             out = out.with_name(out.stem + "_cards" + out.suffix)
         check_out(out)
-        html, summary = build(docs, meta, doc=doc, comp_view=a.comp_view, groups=a.groups, arrange=a.arrange,
+        html, summary = build(docs, meta, doc=doc, comp_view=a.comp_view, groups=a.groups,
                               outline=a.outline, cards=a.cards)
     except ValueError as e:
         raise SystemExit(str(e))
@@ -606,7 +559,6 @@ def main(argv=None):
     for s in summary["sections"]:
         print(f"{s['label']}: {s['nodes']} nodes, {s['texts']} texts, {s['boxes']} boxes, {s['overlaps']} overlapping texts"
               + (f", {s['groups']} groups" if "groups" in s else "")
-              + (f", {s['arrange_groups']} arrangement groups" if "arrange_groups" in s else "")
               + (f", {s['outlines']} containers ({s['outlines_2plus_texts']} with 2+ texts), {s['shapes']} shapes"
                  f" ({s['shapes_repeated']} repeated)" if "outlines" in s else "")
               + (f", {s['card_sets']} record sets ({s['card_slots']} slots)" if "card_sets" in s else ""))
