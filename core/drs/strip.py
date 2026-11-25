@@ -3,16 +3,17 @@
 Each client gets a list of self-labelled chips such as [GSTR-1 · Jun 26], coloured by the
 tracker's status ladder. For every form the client files:
 
-  * the current period is the latest period captured for that form by ANY client (snapped to the
-    client's own cadence: monthly, quarterly or yearly, read from their latest capture);
-  * the chips walk back from there, one per period, up to MAX_SLOTS;
-  * a period with no capture is a "Not captured" chip, so a gap shows instead of vanishing
-    (never older than the client's first capture of that form; a client with no capture at all
-    only gets the current-period chip);
+  * the latest CAPTURED periods of that form for this client, newest first, up to CAPTURED_SLOTS;
+  * then, when the current period is not among them, a "Not captured" chip for it, marked
+    `optional`: the grid draws it only if there is room left after the captured chips (it never
+    counts toward the "+N" overflow). The current period is the latest period captured for that
+    form by ANY client, snapped to the client's own cadence (monthly, quarterly or yearly, read
+    from their latest capture). A client with no capture of a form it is implied to file gets only
+    this chip;
   * a GST form filed under several GSTINs shows the worst status of them, with the count.
 
-Chips are ordered current period first across all forms, then the previous period, and so on,
-so the most important ones are on the left when the cell is too narrow for all of them.
+Captured chips are ordered newest period first across all forms, then the previous one, so the most
+important ones are on the left when the cell is too narrow; the optional chips come last.
 """
 from __future__ import annotations
 
@@ -34,7 +35,7 @@ from .engine import (
 )
 
 MISSING = "Not captured"
-MAX_SLOTS = 6
+CAPTURED_SLOTS = 2
 
 # worst first: a strip chip for several GSTINs shows the lowest of these
 _RANK = {MISSING: 0, LEVELS[0]: 1, LEVELS[1]: 2, LEVELS[2]: 3, LEVELS[3]: 4, NOT_APPLICABLE: 5}
@@ -62,9 +63,10 @@ class StripChip:
     form: str               # display spelling, "GSTR-3B"
     period: str             # short period, "Jun 26" / "Apr–Jun 26" / "AY 26-27"
     level: str              # one of LEVELS, NOT_APPLICABLE or MISSING
-    slot: int               # 0 = current period, 1 = the one before, ...
+    slot: int               # 0 = newest captured period, 1 = the one before, CAPTURED_SLOTS = optional
     registrations: int = 1  # GSTINs folded into this chip
     detail: str = ""        # tooltip body
+    optional: bool = False  # the uncaptured current period: drawn only when there is room
 
     @property
     def text(self) -> str:
@@ -236,11 +238,13 @@ def build_filing_strips(db, clients: list[dict]) -> dict[int, list[StripChip]]:
             if placed:
                 newest = max(placed, key=lambda p: (p[0], _capture_time(str(p[1].get("created_at") or ""))))[1]
                 span = _span(newest, f)
-                first = min(e for e, _h in placed)
             else:
                 span = 12 if f.startswith(ANNUAL_FORMS) else 1
-                first = None
             current = _snap(latest[f], span)
+            captured = sorted({e for e, _h in placed}, reverse=True)[:CAPTURED_SLOTS]
+            periods = [(end, slot, False) for slot, end in enumerate(captured)]
+            if current not in captured and (not captured or current > captured[0]):
+                periods.append((current, CAPTURED_SLOTS, True))
 
             regs = [""]
             if is_gst_form(f):
@@ -248,10 +252,7 @@ def build_filing_strips(db, clients: list[dict]) -> dict[int, list[StripChip]]:
                     gstins = _extract_client_gstins(client, mcl_cols, pan_containers, pan, gstin_ids)
                 regs = gstins or [""]
 
-            for slot in range(MAX_SLOTS):
-                end = _shift(current, -slot * span)
-                if slot and (first is None or end < first):
-                    break
+            for end, slot, optional in periods:
                 in_period = [h for e, h in placed if e == end]
                 lines, worst = [], None
                 for g in regs:
@@ -264,7 +265,7 @@ def build_filing_strips(db, clients: list[dict]) -> dict[int, list[StripChip]]:
                 name = names.get(f, f)
                 chips.append(StripChip(
                     form=name, period=label, level=worst, slot=slot, registrations=len(regs),
-                    detail=f"{name} · {label}\n" + "\n".join(lines)))
+                    detail=f"{name} · {label}\n" + "\n".join(lines), optional=optional))
         chips.sort(key=lambda c: (c.slot, order.get(canon(c.form), 99)))
         out[cid] = chips
     return out

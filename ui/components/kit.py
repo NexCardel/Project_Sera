@@ -135,7 +135,8 @@ DataGrid(rows=0, columns=0, parent=None, *, tone="white", list_mode=False)
       ROLE_ACTIONS  [CellAction, ...]      buttons drawn in the cell; a click emits
                                            actionTriggered(row, column, key); hover tooltip per button
       ROLE_SUB      "second line"          two-line cell: bold first line, muted mono second line
-      ROLE_FILINGS  [(text, fill, ink, tip)] filing-status chips, left to right; fill None draws a
+      ROLE_FILINGS  [(text, fill, ink, tip[, optional])] filing-status chips, left to right; optional
+                                           chips only fill leftover room (never "+N"); fill None draws a
                                            muted "not captured" chip (ink ignored); "+N" when they do not fit;
                                            hover shows the chip's tip
       Checkable items with a check state (item.setCheckState) draw a kit checkbox; a click on it or
@@ -2632,7 +2633,13 @@ ROLE_PILL = Qt.UserRole + 0x101       # (text, tone) or (text, tone, dot): statu
 ROLE_TAG = Qt.UserRole + 0x102        # (text, tone): mono tag (list tables)
 ROLE_ACTIONS = Qt.UserRole + 0x103    # [CellAction, ...]: buttons drawn in the cell
 ROLE_SUB = Qt.UserRole + 0x104        # muted mono second line: makes the cell a two-line "tall" cell
-ROLE_FILINGS = Qt.UserRole + 0x105    # [(text, fill or None, ink, tooltip), ...]: filing-status chips
+ROLE_FILINGS = Qt.UserRole + 0x105    # [(text, fill or None, ink, tooltip[, optional]), ...]: filing-status chips
+
+
+def _filing_optional(chip) -> bool:
+    """A ROLE_FILINGS chip drawn only when there is room left (never counted in "+N")."""
+    return len(chip) > 4 and bool(chip[4])
+
 
 GRID_KINDS = ("text", "num", "mono", "strong")
 
@@ -3099,18 +3106,27 @@ class GridDelegate(QStyledItemDelegate):
         # two wider than the integer metrics, which elided "Oct 26" to "Oct ..." with room to spare
         fmf = QFontMetricsF(font)
         widths = [math.ceil(fmf.horizontalAdvance(c[0])) + 2 + 2 * self._FILING_PAD for c in chips]
+        # optional chips (5th field true) only fill the room the others leave; they never count in "+N"
+        required = [(w, c) for w, c in zip(widths, chips) if not _filing_optional(c)]
+        extras = [(w, c) for w, c in zip(widths, chips) if _filing_optional(c)]
         placed, x = [], cr.left()
-        for i, (w, chip) in enumerate(zip(widths, chips)):
-            rest = len(chips) - i - 1
+        for i, (w, chip) in enumerate(required):
+            rest = len(required) - i - 1
             need = w + (self._FILING_GAP + fm.horizontalAdvance(f"+{rest}") + 2 * self._FILING_PAD if rest else 0)
             if x + need > cr.right() + 1 and (i or rest):
                 break
             placed.append((QRectF(x, top, min(w, cr.right() + 1 - x), h), chip))
             x += w + self._FILING_GAP
-        hidden = len(chips) - len(placed)
+        hidden = len(required) - len(placed)
         more = None
         if hidden:
             more = QRectF(x, top, fm.horizontalAdvance(f"+{hidden}") + 2 * self._FILING_PAD, h)
+        else:
+            for w, chip in extras:
+                if x + w > cr.right() + 1:
+                    break
+                placed.append((QRectF(x, top, w, h), chip))
+                x += w + self._FILING_GAP
         return font, placed, more, hidden
 
     def _paint_filings(self, painter, option, cr, chips):
@@ -3118,7 +3134,7 @@ class GridDelegate(QStyledItemDelegate):
         fm = QFontMetrics(font)
         painter.setFont(font)
         radius = K["h_gpill"] / 2
-        for r, (text, fill, ink, _tip) in placed:
+        for r, (text, fill, ink, _tip, *_opt) in placed:
             if fill:
                 ink_c = QColor(ink)
                 painter.setPen(Qt.NoPen)
@@ -3150,7 +3166,8 @@ class GridDelegate(QStyledItemDelegate):
                 if r.contains(pos):
                     return chip[3] or chip[0]
             if more is not None and more.contains(pos):
-                return "\n\n".join(c[3] or c[0] for c in chips[len(placed):])
+                required = [c for c in chips if not _filing_optional(c)]
+                return "\n\n".join(c[3] or c[0] for c in required[len(placed):])
             return ""
         return "\n\n".join(c[3] or c[0] for c in chips) if hidden else ""
 

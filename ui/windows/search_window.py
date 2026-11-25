@@ -681,7 +681,7 @@ class SearchWindow(WidthAware, QWidget):
                 if chips:
                     svc_item.setData(ROLE_FILINGS, [
                         (c.text + (f" ×{c.registrations}" if c.registrations > 1 else ""), c.colours[0],
-                         c.colours[1], c.detail) for c in chips])
+                         c.colours[1], c.detail, c.optional) for c in chips])
                 else:
                     svc_item.setData(ROLE_SERVICES, [
                         (services_map[s_id], service_dots[s_id]) for s_id in client_svc_ids if s_id in services_map])
