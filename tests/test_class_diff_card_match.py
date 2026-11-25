@@ -174,9 +174,11 @@ def test_html_carries_the_match_but_no_text_and_same_bytes():
     assert html == shape_map.build_html(pc2, shape_map.infer(pc2), {"page": "fictional.example/p", "source": "fixture"})
     data = json.loads(re.search(r"^const D = (.*);$", html, re.M).group(1))
     assert data["sets"][0]["match"]["structure"]["slots"]
-    blob = json.dumps(data)
+    blob = json.dumps({k: v for k, v in data.items() if k != "examples"})
     for word in ("Status:", "Processed", "Verified", "07/2026", "Download", "View more", "A.Y."):
-        assert word not in blob, "kinds, paths and percentages only, never a text"
+        assert word not in blob, "sets, match, and report hold kinds, paths and percentages only"
+    ex_vals = set(data["examples"].values())
+    assert {"Status:", "Download", "View more"}.issubset(ex_vals)
     assert "Card match" in html and "matchPanel" in html
 
 
@@ -298,7 +300,115 @@ def test_shape_map_html_has_the_group_structure_tab():
     doc = _page(extra_button=3)
     pc = shape_map.page_containers(doc)
     html = shape_map.build_html(pc, shape_map.infer(pc), {})
-    assert 'id="tb-groups"' in html and 'id="tab-groups"' in html
+    assert 'id="tab-gstruct"' in html and 'id="view-gstruct"' in html and 'id="tab-groups"' in html
     data = json.loads(re.search(r"const D = (\{.*?\});\n", html, re.S).group(1))
     assert data["sets"][0]["match"]["group_structures"][0]["slots"]
-    assert "Download" not in html and "Filed on" not in html          # no page text in the page
+    no_ex = json.dumps({k: v for k, v in data.items() if k != "examples"})
+    assert "Download" not in no_ex and "Filed on" not in no_ex        # page text only in the examples
+
+
+def test_decoded_group_clean_cards_have_core_slots_and_no_anomalies():
+    dgs = _match(_page())["decoded_groups"]
+    assert len(dgs) == 1
+    dg = dgs[0]
+    assert dg["cards"] == [0, 1, 2, 3] and dg["overall"] == 100.0
+    assert dg["anomalies"] == []
+    assert all(sl["stability"] == "core" and sl["exact"] for sl in dg["slots"])
+    assert all(cn["clean"] for cn in dg["card_notes"])
+    assert dg["hints"][0]["category"] == "invariant"
+
+
+def test_decoded_group_catches_missing_extra_kind_shift_and_path_drift():
+    # Card 0,1: clean; Card 2: status badge class differs + date becomes "Not Filed" (kind shift);
+    # Card 3: card container has "overdue" class + date missing + extra button
+    doc = []
+
+    def add(parent, typ, rect, cls="", name=""):
+        doc.append({"parent": parent, "type_name": typ, "rect": rect, "cls": cls, "name": name})
+        return len(doc) - 1
+
+    root = add(-1, "Group", [0, 0, 800, 1300], "page")
+    for c in range(4):
+        y = 10 + 300 * c
+        card = add(root, "Group", [10, y, 700, 280], "card overdue" if c == 3 else "card")
+        head = add(card, "Group", [20, y + 10, 300, 40], "head")
+        add(head, "Text", [30, y + 15, 120, 20], name=f"A.Y. 20{20 + c}-{21 + c}")
+        fields = add(card, "Group", [20, y + 60, 300, 120], "fields")
+        add(fields, "Text", [30, y + 65, 100, 20], name="Status:")
+        badge = add(fields, "Group", [135, y + 62, 110, 26], "badge warn" if c == 2 else "badge ok")
+        add(badge, "Text", [140, y + 65, 100, 20], name=("Processed", "Filed", "Pending", "Verified")[c])
+        add(fields, "Text", [30, y + 95, 100, 20], name="Filed on:")
+        if c == 2:
+            add(fields, "Text", [140, y + 95, 100, 20], name="Not Filed")
+        elif c != 3:
+            add(fields, "Text", [140, y + 95, 100, 20], name=f"0{c + 1}/07/2026")
+        acts = add(card, "Group", [20, y + 200, 300, 40], "acts")
+        add(acts, "Button", [30, y + 205, 80, 30], name="Download")
+        if c == 3:
+            add(acts, "Button", [120, y + 205, 80, 30], name="View more")
+
+    inf = shape_map.infer(shape_map.page_containers(doc), group_min=60)
+    sets = [s for s in inf["sets"] if s["layout"]["kind"] == "column"]
+    assert len(sets) == 1
+    dgs = sets[0]["match"]["decoded_groups"]
+    assert len(dgs) == 1
+    dg = dgs[0]
+    assert dg["card_shape"]["pattern"] == "Group.card" and dg["card_shape"]["dropped"] == [".overdue"]
+
+    # Slot 2 (status badge text): path generalized across .ok and .warn
+    s_status = dg["slots"][2]
+    assert s_status["stability"] == "generalized"
+    assert s_status["pattern"] == "Group.fields / Group.badge / Text"
+    assert s_status["dropped"] == [".ok", ".warn"]
+    assert s_status["path_anomalies"] == [{"path": "Group.fields / Group.badge warn / Text", "cards": [2]}]
+
+    # Slot 4 (date): paired with "Not Filed" in c2 (kind_shift) and missing in c3
+    s_date = dg["slots"][4]
+    assert s_date["found"] == 3 and s_date["of"] == 4
+    assert s_date["kinds"] == {"date": 2, "text": 1}
+    assert s_date["missing_cards"] == [3]
+    assert s_date["kind_anomalies"] == [{"kind": "text", "cards": [2]}]
+
+    # Unified anomaly types and per-card diagnostics
+    types = {a["type"] for a in dg["anomalies"]}
+    assert types == {"card_shape", "missing_slot", "kind_shift", "path_variant", "extra_element"}
+    by_card = {cn["card"]: cn for cn in dg["card_notes"]}
+    assert by_card[0]["clean"] and by_card[1]["clean"]
+    assert not by_card[2]["clean"] and not by_card[3]["clean"]
+
+    # HTML includes the Group decode tab, Example column, stays deterministic, and keeps sets/report text-free
+    html = shape_map.build_html(shape_map.page_containers(doc), inf, {"page": "fictional.example/p", "source": "fixture"})
+    assert 'id="tab-groups"' in html and "renderGroupTab" in html and "slotExamples" in html
+    assert html == shape_map.build_html(shape_map.page_containers(doc), shape_map.infer(shape_map.page_containers(doc), group_min=60),
+                                        {"page": "fictional.example/p", "source": "fixture"})
+    data = json.loads(re.search(r"^const D = (.*);$", html, re.M).group(1))
+    no_ex = json.dumps({k: v for k, v in data.items() if k != "examples"})
+    for word in ("Status:", "Processed", "Not Filed", "Verified", "Download", "View more", "A.Y."):
+        assert word not in no_ex, "sets, boxes, and report never hold page text"
+    assert {"Processed", "Not Filed", "View more"}.issubset(set(data["examples"].values()))
+    assert shape_map._node_example({"text": "", "values": ["Earlier", "Latest"]}) == "Latest"
+    assert shape_map._node_example({"text": "Current", "values": ["Earlier", "Latest"]}) == "Current"
+
+
+def test_decoded_groups_compare_secondary_group_to_primary():
+    doc = _page(extra_button=3)
+    pc = shape_map.page_containers(doc)
+    inf = shape_map.infer(pc, group_min=90)
+    dgs = inf["sets"][0]["match"]["decoded_groups"]
+    assert len(dgs) == 2
+    assert dgs[0]["cards"] == [0, 1, 2] and dgs[0]["vs_primary"] is None
+    assert dgs[1]["cards"] == [3] and dgs[1]["vs_primary"] is not None
+    vp = dgs[1]["vs_primary"]
+    assert vp["primary_group"] == 0 and vp["matched_count"] == 6 and len(vp["extras"]) == 1
+    rep = "\n".join(shape_map.report(inf))
+    assert "group 1 decode" in rep and "group 2 decode" in rep
+
+
+def test_generalize_paths_handles_extra_wrapper():
+    gen = card_match._generalize_paths([
+        "Group.fields / Text.val",
+        "Group.fields / Group.warn / Text.val",
+    ])
+    assert not gen["exact"] and gen["mode"] == "wrapper_generalized"
+    assert gen["pattern"] == "Group.fields / ... / Text.val"
+    assert gen["dropped"] == [".warn"]

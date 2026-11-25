@@ -166,9 +166,9 @@ def test_html_has_no_page_text_and_same_bytes():
     assert html == shape_map.build_html(pc, shape_map.infer(shape_map.page_containers(_page())),
                                         {"page": "fictional.example/p", "source": "fixture"})
     data = json.loads(re.search(r"^const D = (.*);$", html, re.M).group(1))
-    blob = json.dumps(data)
+    blob = json.dumps({k: v for k, v in data.items() if k != "examples"})
     for word in ("Welcome", "Logout", "Period", "Month 0", "Step 1"):
-        assert word not in blob, "the map draws text boxes, never their text"
+        assert word not in blob, "the map and structure stay text-free; only examples holds slot samples"
     assert not re.search(r"https?://(?!www\.w3\.org/2000/svg)", html), "no external URL (the SVG namespace is a name)"
 
 

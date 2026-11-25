@@ -427,6 +427,13 @@ def match_report(m: Optional[Dict[str, Any]]) -> List[str]:
             out.append(f"      block {b}: " + " ".join(parts))
         for e in st["extras"]:
             out.append(f"      extra: {e['kind']} x{e['count']} in cards {e['cards']}  ...{e['path'][-50:]}")
+    for dg in m.get("decoded_groups") or []:
+        core = sum(1 for sl in dg["slots"] if sl["stability"] == "core")
+        gen = sum(1 for sl in dg["slots"] if sl["stability"] == "generalized")
+        opt = sum(1 for sl in dg["slots"] if sl["stability"] in ("common", "rare"))
+        out.append(f"      group {dg['group'] + 1} decode (ref {dg['ref']}, {len(dg['cards'])} card(s), "
+                   f"within {dg['overall']}%): {core} core, {gen} generalized, {opt} optional, "
+                   f"{len(dg['anomalies'])} anomalies")
     return out
 
 
@@ -449,11 +456,41 @@ def card_sets(inf: Dict[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
+def _node_example(n: Dict[str, Any]) -> str:
+    """Latest displayable text of node n for the Group decode Example column."""
+    raw = str(n.get("text") or "").strip()
+    if not raw and n.get("values"):
+        raw = str(n["values"][-1] or "").strip()
+    val = " ".join(raw.split())
+    if not val:
+        return ""
+    if render._is_icon(val):
+        return "icon (" + " ".join(f"U+{ord(c):04X}" for c in val) + ")"
+    return val
+
+
 def build_html(pc: Dict[str, Any], inf: Dict[str, Any], meta: Dict[str, Any]) -> str:
+    nodes = pc.get("nodes") or []
+    examples: Dict[str, str] = {}
+    for s in inf["sets"]:
+        for dg in (s.get("match") or {}).get("decoded_groups") or []:
+            for sl in dg["slots"]:
+                for k in sl["nodes"]:
+                    if k is not None and 0 <= k < len(nodes) and str(k) not in examples:
+                        ex = _node_example(nodes[k])
+                        if ex:
+                            examples[str(k)] = ex
+            for ex_item in dg["extras"]:
+                for k in ex_item["nodes"]:
+                    if k is not None and 0 <= k < len(nodes) and str(k) not in examples:
+                        ex = _node_example(nodes[k])
+                        if ex:
+                            examples[str(k)] = ex
     data = {"W": pc["W"], "H": pc["H"], "page": meta.get("page", ""), "source": meta.get("source", ""),
             "texts": [[t["x"], t["y"], t["w"], t["h"]] for t in pc["texts"]],
             "boxes": {str(e["k"]): [e["x"], e["y"], e["w"], e["h"]] for e in pc["ols"]},
-            "sets": inf["sets"], "merges": inf["merges"], "how": inf.get("boxes"), "report": report(inf)}
+            "sets": inf["sets"], "merges": inf["merges"], "how": inf.get("boxes"), "report": report(inf),
+            "examples": examples}
     blob = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")).replace("</", "<\\/")
     return TEMPLATE.replace("/*DATA*/null", blob)
 
@@ -533,10 +570,62 @@ TEMPLATE = r"""<!doctype html>
   .how b { font-weight:600; }
   .found { color:var(--muted); font:12px/1.4 ui-monospace, Consolas, monospace; margin-top:2px; }
   .bar { display:inline-block; height:8px; background:#2f9e44; vertical-align:middle; border-radius:2px; margin-left:4px; }
-  .tabs { display:flex; gap:4px; margin-top:8px; }
-  .tabs button { font:inherit; padding:4px 12px; border:1px solid var(--line); border-radius:6px 6px 0 0; background:var(--bg); color:var(--ink); cursor:pointer; }
-  .tabs button.on { background:var(--card); font-weight:600; border-bottom-color:var(--card); }
-  .tab[hidden] { display:none !important; }
+  .tabs { display:inline-flex; gap:4px; margin:6px 14px 4px 0; vertical-align:middle; }
+  .tabbtn { background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:5px; padding:4px 10px; font:inherit; font-weight:600; cursor:pointer; }
+  .tabbtn.on { background:#1971c2; color:#fff; border-color:#1971c2; }
+  .tabbtn .cnt { font-weight:400; opacity:.85; margin-left:4px; font-size:12px; }
+  .gwrap { padding:12px 16px 28px; display:none; }
+  .gwrap.on { display:block; }
+  .wrap.off { display:none; }
+  .gsum { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+  .gpill { background:var(--card); border:1px solid var(--line); border-radius:999px; padding:3px 10px; font-size:12px; }
+  .gpill.btn { cursor:pointer; }
+  .gpill.btn.on { background:#1971c2; color:#fff; border-color:#1971c2; }
+  .gcard { background:var(--card); border:1px solid var(--line); border-left:6px solid; border-radius:6px; padding:12px 14px; margin-bottom:14px; }
+  .ghead { display:flex; flex-wrap:wrap; gap:10px; align-items:baseline; justify-content:space-between; border-bottom:1px solid var(--line); padding-bottom:8px; margin-bottom:10px; }
+  .ghead .title { font-weight:700; font-size:14px; }
+  .ghead .sub { color:var(--muted); font:12px/1.4 ui-monospace, Consolas, monospace; }
+  .gvs { background:rgba(174,62,201,.08); border:1px solid rgba(174,62,201,.35); border-radius:5px; padding:6px 10px; margin-bottom:10px; font-size:12px; }
+  .gbody { display:flex; gap:16px; align-items:flex-start; flex-wrap:wrap; }
+  .gsvg-box { flex:0 0 auto; background:var(--bg); border:1px solid var(--line); border-radius:6px; padding:8px; }
+  .gsvg-box.off { display:none; }
+  .gsvg-box svg { display:block; background:#fff; border:1px solid var(--line); }
+  .gsvg-leg { display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; font-size:11px; color:var(--muted); }
+  .gsvg-leg span i { display:inline-block; width:10px; height:8px; margin-right:3px; vertical-align:middle; border:1px solid; }
+  .gmain { flex:1 1 520px; min-width:300px; }
+  .gsec { margin-bottom:12px; }
+  .gsec h4 { margin:0 0 6px; font-size:12px; text-transform:uppercase; letter-spacing:.03em; color:var(--muted); }
+  table.gtable { width:100%; border-collapse:collapse; font:12px/1.35 ui-monospace, Consolas, monospace; }
+  table.gtable th, table.gtable td { border:1px solid var(--line); padding:4px 6px; text-align:left; vertical-align:top; }
+  table.gtable th { color:var(--muted); font-weight:600; background:var(--bg); }
+  table.gtable tr.blkrow td { background:var(--bg); font-weight:600; color:var(--muted); font-size:11px; }
+  table.gtable tr.hl { background:rgba(255,176,0,.18); }
+  table.gtable tr.hide { display:none; }
+  .badge { display:inline-block; border-radius:4px; padding:1px 5px; font:11px/1.3 ui-monospace, Consolas, monospace; font-weight:600; border:1px solid; }
+  .b-core { border-color:#2f9e44; color:#2f9e44; }
+  .b-gen { border-color:#1971c2; color:#1971c2; }
+  .b-opt { border-color:#f08c00; color:#f08c00; }
+  .b-rare { border-color:#ae3ec9; color:#ae3ec9; }
+  .b-ext { border-color:#e8590c; color:#e8590c; }
+  .b-ok { border-color:#2f9e44; color:#2f9e44; background:rgba(47,158,68,.08); }
+  .b-lbl { border-color:var(--line); color:var(--muted); }
+  .anom-list { display:flex; flex-direction:column; gap:5px; }
+  .anom-item { border:1px solid var(--line); border-left:4px solid #e8590c; border-radius:4px; padding:5px 8px; font:12px/1.4 ui-monospace, Consolas, monospace; }
+  .anom-item.missing_slot { border-left-color:#f08c00; }
+  .anom-item.kind_shift { border-left-color:#ae3ec9; }
+  .anom-item.path_variant { border-left-color:#1971c2; }
+  .anom-item.card_shape { border-left-color:#0c8599; }
+  .anom-item.hl { background:rgba(255,176,0,.15); }
+  .varline { color:var(--muted); font-size:11px; margin-top:2px; overflow-wrap:anywhere; }
+  .ex-cell { max-width:220px; overflow-wrap:anywhere; }
+  .ex-val { color:var(--ink); font-weight:500; }
+  .cstrip { display:flex; flex-wrap:wrap; gap:6px; }
+  .cnote { border:1px solid var(--line); border-radius:4px; padding:3px 7px; font:11px/1.4 ui-monospace, Consolas, monospace; }
+  .cnote.clean { border-color:#2f9e44; color:#2f9e44; }
+  .cnote.anom { border-color:#e8590c; }
+  .hint-list { margin:0; padding-left:18px; font:12px/1.5 ui-monospace, Consolas, monospace; }
+  .jumpbtn { margin-top:6px; background:transparent; color:#1971c2; border:1px solid #1971c2; border-radius:4px; padding:2px 8px; font:12px system-ui,sans-serif; cursor:pointer; }
+  .jumpbtn:hover { background:rgba(25,113,198,.10); }
   .gs { padding:12px 16px; }
   .gs .gset { background:var(--card); border:1px solid var(--line); border-left:6px solid; border-radius:6px; padding:10px 12px; margin-bottom:12px; }
   .gs .ggrp { border-top:1px dashed var(--line); margin-top:10px; padding-top:8px; }
@@ -552,19 +641,28 @@ TEMPLATE = r"""<!doctype html>
 </head>
 <body>
 <header><b>Shape map</b> <span class="meta" id="meta"></span><br>
-  <label><input type="checkbox" id="showparts" checked> parts and nested lists</label>
-  <label><input type="checkbox" id="showlift" checked> lifted records</label>
-  <label><input type="checkbox" id="showpct" checked> card match %</label>
-  <span class="meta">click a set to show only it · click again to show all</span>
-  <div class="tabs"><button id="tb-map" class="on">Map</button><button id="tb-groups">Group structure</button></div>
+  <span class="tabs" role="tablist">
+    <button class="tabbtn on" id="tab-map" data-tab="map">Shape map</button>
+    <button class="tabbtn" id="tab-gstruct" data-tab="gstruct">Group structure</button>
+    <button class="tabbtn" id="tab-groups" data-tab="groups">Group decode &amp; anomalies <span class="cnt" id="tab-groups-cnt"></span></button>
+  </span>
+  <span id="map-ctrls">
+    <label><input type="checkbox" id="showparts" checked> parts and nested lists</label>
+    <label><input type="checkbox" id="showlift" checked> lifted records</label>
+    <label><input type="checkbox" id="showpct" checked> card match %</label>
+    <span class="meta">click a set to show only it · click again to show all</span>
+  </span>
+  <span id="grp-ctrls" style="display:none">
+    <label><input type="checkbox" id="showbp" checked> card blueprint</label>
+    <label><input type="checkbox" id="onlyanom"> only generalized / anomalous slots</label>
+    <span class="meta">hover a slot or anomaly to highlight it in the blueprint</span>
+  </span>
 </header>
-<div class="tab" id="tab-map">
-<div class="wrap">
+<div class="wrap" id="view-map">
   <svg class="map" id="map"></svg>
   <div class="side"><div class="how" id="how"></div><div id="sets"></div><pre id="rep"></pre></div>
 </div>
-</div>
-<div class="tab gs" id="tab-groups" hidden>
+<div class="gwrap gs" id="view-gstruct">
   <div class="legend">One generalized card per match group: each slot sits at the median box of its copies in the group's cards.
     <span class="sw" style="border-color:#2f9e44;background:rgba(47,158,68,.25)"></span>value (text differs)
     <span class="sw" style="border-color:#868e96;background:rgba(134,142,150,.25)"></span>label (same text)
@@ -574,6 +672,7 @@ TEMPLATE = r"""<!doctype html>
     · hover a slot to light it in every card</div>
   <div id="groups"></div>
 </div>
+<div class="gwrap" id="view-groups"></div>
 <script>
 const D = /*DATA*/null;
 const NS = 'http://www.w3.org/2000/svg';
@@ -649,7 +748,7 @@ function pctCell(td, v) {
   td.textContent = v.toFixed(1) + '%';
   td.style.background = 'rgba(47,158,68,' + (Math.max(0, v - 50) / 50 * .45).toFixed(2) + ')';
 }
-function matchPanel(s, col) {
+function matchPanel(s, col, setIdx) {
   // the card match of one set: layers, a card x card matrix (hover = highlight on the map), the structure
   const m = s.match, n = m.cards.length;
   const el = el_('div', 'cm');
@@ -730,6 +829,11 @@ function matchPanel(s, col) {
     el.appendChild(sl);
     el.appendChild(el_('div', 's', 'label = same text in every card it is in · value = text differs · ←n = its label slot · dashed = not in every card'));
   }
+  if (m.decoded_groups && m.decoded_groups.length) {
+    const jb = el_('button', 'jumpbtn', 'Decode ' + m.decoded_groups.length + ' group' + (m.decoded_groups.length > 1 ? 's' : '') + ' & anomalies →');
+    jb.addEventListener('click', ev => { ev.stopPropagation(); switchTab('groups', setIdx); });
+    el.appendChild(jb);
+  }
   return el;
 }
 const box = document.getElementById('sets');
@@ -754,7 +858,7 @@ D.sets.forEach((s, i) => {
     p.textContent = q.role + ' · ' + q.texts + ' texts · per member [' + q.per_member.join(', ') + '] · …' + q.tail;
     el.appendChild(p);
   }
-  if (s.match) el.appendChild(matchPanel(s, PAL[i % PAL.length]));
+  if (s.match) el.appendChild(matchPanel(s, PAL[i % PAL.length], i));
   el.addEventListener('click', ev => { if (ev.target.closest('.cm')) return; sel = sel === i ? null : i; apply(); });
   box.appendChild(el);
 });
@@ -889,16 +993,366 @@ D.sets.forEach((s, i) => {
   gbox.appendChild(el);
 });
 if (!anyGroup) gbox.appendChild(el_('div', 'info', 'No record set with a card match on this page.'));
-function showTab(name) {
-  for (const t of ['map', 'groups']) {
-    document.getElementById('tab-' + t).hidden = t !== name;
-    document.getElementById('tb-' + t).classList.toggle('on', t === name);
+
+// ── Group decode & anomalies tab ────────────────────────────────────────────
+let curTab = 'map', grpSetFilter = null;
+function switchTab(tab, setIdx) {
+  curTab = tab;
+  if (setIdx !== undefined) grpSetFilter = setIdx;
+  for (const t of ['map', 'gstruct', 'groups']) {
+    document.getElementById('tab-' + t).classList.toggle('on', t === tab);
+    if (t !== 'map') document.getElementById('view-' + t).classList.toggle('on', t === tab);
   }
-  try { localStorage.setItem('shape_map_tab', name); } catch (e) {}
+  document.getElementById('view-map').classList.toggle('off', tab !== 'map');
+  document.getElementById('map-ctrls').style.display = tab === 'map' ? '' : 'none';
+  document.getElementById('grp-ctrls').style.display = tab === 'groups' ? '' : 'none';
+  if (tab === 'groups') renderGroupTab();
+  try { localStorage.setItem('shape_map_tab', tab); } catch (e) {}
 }
-document.getElementById('tb-map').addEventListener('click', () => showTab('map'));
-document.getElementById('tb-groups').addEventListener('click', () => showTab('groups'));
-try { if (localStorage.getItem('shape_map_tab') === 'groups') showTab('groups'); } catch (e) {}
+document.getElementById('tab-map').addEventListener('click', () => switchTab('map'));
+document.getElementById('tab-gstruct').addEventListener('click', () => switchTab('gstruct'));
+document.getElementById('tab-groups').addEventListener('click', () => switchTab('groups'));
+
+function svgEl(tag, attrs) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  return e;
+}
+
+function slotColor(sl) {
+  if (sl.stability === 'generalized') return '#1971c2';
+  if (sl.stability === 'common') return '#f08c00';
+  if (sl.stability === 'rare') return '#ae3ec9';
+  return sl.role === 'label' ? '#8a8a8e' : '#2f9e44';
+}
+
+function stabilityBadge(sl) {
+  if (sl.stability === 'core') return el_('span', 'badge b-core', 'core ' + sl.found + '/' + sl.of);
+  if (sl.stability === 'generalized') return el_('span', 'badge b-gen', 'generalized ' + sl.found + '/' + sl.of);
+  if (sl.stability === 'common') return el_('span', 'badge b-opt', 'optional ' + sl.found + '/' + sl.of);
+  return el_('span', 'badge b-rare', 'rare ' + sl.found + '/' + sl.of);
+}
+
+function cardListStr(cs) { return cs.map(c => 'c' + c).join(', '); }
+function clipText(s, max) { return s.length > max ? s.slice(0, max - 1) + '…' : s; }
+
+function slotExamples(dg, sl) {
+  const exMap = D.examples || {};
+  const perCard = [];
+  sl.nodes.forEach((k, ci) => {
+    if (k === null || k === undefined) return;
+    const v = exMap[String(k)];
+    if (v) perCard.push({card: dg.cards[ci], val: v});
+  });
+  if (!perCard.length) return {primary: '', others: [], all: []};
+  const refEntry = perCard.find(x => x.card === dg.ref) || perCard[0];
+  const seen = new Set([refEntry.val]);
+  const others = [];
+  for (const x of perCard) {
+    if (!seen.has(x.val)) {
+      seen.add(x.val);
+      others.push(x);
+    }
+  }
+  return {primary: refEntry.val, others, all: perCard};
+}
+
+function buildBlueprint(setIdx, dg) {
+  const wrap = el_('div', 'gsvg-box');
+  if (!document.getElementById('showbp').checked) wrap.classList.add('off');
+  const cw = Math.max(40, dg.card_size[0] || 240), ch = Math.max(40, dg.card_size[1] || 160);
+  const sc = Math.min(1, 270 / cw, 340 / ch);
+  const pad = 6;
+  const sw = Math.round(cw * sc) + pad * 2, sh = Math.round(ch * sc) + pad * 2;
+  const gsvg = svgEl('svg', {width: sw, height: sh, viewBox: (-pad / sc) + ' ' + (-pad / sc) + ' ' + (cw + 2 * pad / sc) + ' ' + (ch + 2 * pad / sc)});
+  gsvg.appendChild(svgEl('rect', {
+    x: 0, y: 0, width: cw, height: ch, fill: 'none', stroke: '#8a8a8e',
+    'stroke-width': 1.5 / sc, 'stroke-dasharray': dg.card_shape.exact ? 'none' : (5 / sc) + ' ' + (3 / sc)
+  }));
+  const slotRects = new Map();
+  const extraRects = new Map();
+  const setHi = (kind, key, on) => {
+    const target = (kind === 'slot' ? slotRects : extraRects).get(key);
+    if (target) target.setAttribute('fill-opacity', on ? '.38' : '.14');
+    document.querySelectorAll('[data-bp-key="' + kind + ':' + setIdx + ':' + dg.group + ':' + key + '"]').forEach(el => el.classList.toggle('hl', on));
+  };
+  dg.slots.forEach(sl => {
+    const b = sl.box;
+    if (!b || (b[2] <= 0 && b[3] <= 0)) return;
+    const col = slotColor(sl);
+    const dash = (sl.stability === 'common' || sl.role === 'label') ? (4 / sc) + ' ' + (2 / sc) : sl.stability === 'rare' ? (2 / sc) + ' ' + (2 / sc) : 'none';
+    const r = svgEl('rect', {
+      x: b[0], y: b[1], width: Math.max(2, b[2]), height: Math.max(2, b[3]),
+      fill: col, 'fill-opacity': .14, stroke: col, 'stroke-width': 1.5 / sc, 'stroke-dasharray': dash,
+      style: 'cursor:pointer'
+    });
+    const tip = svgEl('title');
+    const bpEx = slotExamples(dg, sl);
+    tip.textContent = 's' + sl.slot + ' · ' + sl.kind + ' (' + sl.role + ') · ' + sl.found + '/' + sl.of + ' cards'
+      + (bpEx.primary ? '\nexample: ' + bpEx.primary : '') + '\n' + sl.pattern;
+    r.appendChild(tip);
+    r.addEventListener('mouseenter', () => setHi('slot', String(sl.slot), true));
+    r.addEventListener('mouseleave', () => setHi('slot', String(sl.slot), false));
+    gsvg.appendChild(r);
+    slotRects.set(String(sl.slot), r);
+    const fs = Math.min(11, Math.max(7, (b[3] * sc) * 0.72)) / sc;
+    if (b[2] * sc >= 14 && b[3] * sc >= 9) {
+      const t = svgEl('text', {x: b[0] + 2 / sc, y: b[1] + fs * 0.9, 'font-size': fs, 'font-weight': 700, fill: col, 'pointer-events': 'none'});
+      t.textContent = 's' + sl.slot;
+      gsvg.appendChild(t);
+    }
+  });
+  dg.extras.forEach((ex, xi) => {
+    const b = ex.box;
+    if (!b || (b[2] <= 0 && b[3] <= 0)) return;
+    const r = svgEl('rect', {
+      x: b[0], y: b[1], width: Math.max(2, b[2]), height: Math.max(2, b[3]),
+      fill: '#e8590c', 'fill-opacity': .14, stroke: '#e8590c', 'stroke-width': 1.5 / sc,
+      'stroke-dasharray': (4 / sc) + ' ' + (2 / sc), style: 'cursor:pointer'
+    });
+    const tip = svgEl('title');
+    const exTxt = (ex.nodes || []).map(k => (D.examples || {})[String(k)]).find(Boolean);
+    tip.textContent = 'extra ' + ex.kind + ' in ' + cardListStr(ex.cards) + (exTxt ? '\nexample: ' + exTxt : '') + '\n' + ex.path;
+    r.appendChild(tip);
+    r.addEventListener('mouseenter', () => setHi('extra', String(xi), true));
+    r.addEventListener('mouseleave', () => setHi('extra', String(xi), false));
+    gsvg.appendChild(r);
+    extraRects.set(String(xi), r);
+  });
+  wrap.appendChild(gsvg);
+  const leg = el_('div', 'gsvg-leg');
+  [['#2f9e44', 'solid', 'core value'], ['#8a8a8e', 'dashed', 'label'], ['#1971c2', 'solid', 'generalized'],
+   ['#f08c00', 'dashed', 'optional'], ['#e8590c', 'dashed', 'extra']].forEach(([c, st, nm]) => {
+    const sp = el_('span');
+    const ic = el_('i'); ic.style.borderColor = c; ic.style.borderStyle = st; ic.style.background = c + '22';
+    sp.appendChild(ic); sp.appendChild(document.createTextNode(nm));
+    leg.appendChild(sp);
+  });
+  wrap.appendChild(leg);
+  return {wrap, setHi};
+}
+
+function renderGroupTab() {
+  const root = document.getElementById('view-groups');
+  root.textContent = '';
+  const setsWithGroups = D.sets.map((s, i) => ({s, i})).filter(x => x.s.match && x.s.match.decoded_groups && x.s.match.decoded_groups.length);
+  if (!setsWithGroups.length) {
+    root.appendChild(el_('div', 'how', D.sets.length
+      ? 'No card match data available (run shape_map.py without --no-match to decode match groups and anomalies).'
+      : 'No record sets detected on this page.'));
+    return;
+  }
+  let totalGroups = 0, totalCore = 0, totalGen = 0, totalOpt = 0, totalAnom = 0;
+  setsWithGroups.forEach(({s}) => s.match.decoded_groups.forEach(dg => {
+    totalGroups++;
+    totalAnom += dg.anomalies.length;
+    dg.slots.forEach(sl => {
+      if (sl.stability === 'core') totalCore++;
+      else if (sl.stability === 'generalized') totalGen++;
+      else totalOpt++;
+    });
+  }));
+  const sumBar = el_('div', 'gsum');
+  [setsWithGroups.length + ' set(s)', totalGroups + ' match group(s)', totalCore + ' core slot(s)',
+   totalGen + ' generalized', totalOpt + ' optional/rare', totalAnom + ' anomaly item(s)'].forEach(t => sumBar.appendChild(el_('span', 'gpill', t)));
+  if (setsWithGroups.length > 1) {
+    const allBtn = el_('button', 'gpill btn' + (grpSetFilter === null ? ' on' : ''), 'All sets');
+    allBtn.addEventListener('click', () => { grpSetFilter = null; renderGroupTab(); });
+    sumBar.appendChild(allBtn);
+    setsWithGroups.forEach(({s, i}) => {
+      const b = el_('button', 'gpill btn' + (grpSetFilter === i ? ' on' : ''),
+        'Set ' + i + ' (' + s.match.decoded_groups.length + ' grp' + (s.match.decoded_groups.length > 1 ? 's' : '') + ')');
+      b.addEventListener('click', () => { grpSetFilter = i; renderGroupTab(); });
+      sumBar.appendChild(b);
+    });
+  }
+  root.appendChild(sumBar);
+
+  const onlyAnom = document.getElementById('onlyanom').checked;
+  setsWithGroups.forEach(({s, i: setIdx}) => {
+    if (grpSetFilter !== null && grpSetFilter !== setIdx) return;
+    const col = PAL[setIdx % PAL.length];
+    s.match.decoded_groups.forEach(dg => {
+      const card = el_('div', 'gcard');
+      card.style.borderLeftColor = col;
+
+      const gh = el_('div', 'ghead');
+      gh.appendChild(el_('div', 'title', 'Set ' + setIdx + ' · Group ' + (dg.group + 1) + ' (' + dg.cards.length + ' of ' + s.count + ' cards: ' + cardListStr(dg.cards) + ')'));
+      const shapeTxt = dg.card_shape.exact
+        ? 'container: ' + dg.card_shape.pattern
+        : 'container: ' + dg.card_shape.pattern + ' (dropped ' + dg.card_shape.dropped.join(', ') + ')';
+      gh.appendChild(el_('div', 'sub', 'within-group match ' + dg.overall + '% · ref c' + dg.ref + ' · ' + shapeTxt));
+      card.appendChild(gh);
+
+      if (dg.vs_primary) {
+        const vp = dg.vs_primary;
+        const bits = ['ref pair c' + dg.ref + ' vs Group ' + (vp.primary_group + 1) + ' = ' + vp.ref_pair_overall + '%',
+          vp.matched_count + '/' + vp.primary_slot_count + ' slots aligned'];
+        if (vp.missing_slots.length) bits.push('missing slots: ' + vp.missing_slots.map(x => 's' + x).join(', '));
+        if (vp.kind_shifts.length) bits.push(vp.kind_shifts.length + ' kind shift(s)');
+        if (vp.path_diffs.length) bits.push(vp.path_diffs.length + ' path diff(s)');
+        if (vp.extras.length) bits.push('+' + vp.extras.length + ' extra element(s)');
+        card.appendChild(el_('div', 'gvs', 'Diff vs Group ' + (vp.primary_group + 1) + ': ' + bits.join(' · ')));
+      }
+
+      const body = el_('div', 'gbody');
+      const {wrap: bpWrap, setHi} = buildBlueprint(setIdx, dg);
+      body.appendChild(bpWrap);
+
+      const main = el_('div', 'gmain');
+
+      // 1. Common structure & generalized elements table
+      const stSec = el_('div', 'gsec');
+      stSec.appendChild(el_('h4', '', 'Common structure & generalized elements (' + dg.slots.length + ' slots)'));
+      const tb = el_('table', 'gtable');
+      const hdr = el_('tr');
+      ['Slot', 'Role', 'Kind(s)', 'Cards', 'Example', 'Generalized path / selector', 'Label'].forEach(h => hdr.appendChild(el_('th', '', h)));
+      tb.appendChild(hdr);
+      let shownRows = 0;
+      dg.blocks.forEach(blk => {
+        const visibleSlots = blk.slots.filter(si => !onlyAnom || dg.slots[si].stability !== 'core');
+        if (!visibleSlots.length) return;
+        const br = el_('tr', 'blkrow');
+        const btd = el_('td'); btd.colSpan = 7;
+        btd.textContent = 'Block ' + blk.index + ': ' + (blk.pattern || '(card root)') + (blk.exact ? '' : '  [generalized; dropped ' + blk.dropped.join(' ') + ']');
+        br.appendChild(btd); tb.appendChild(br);
+
+        blk.slots.forEach(si => {
+          const sl = dg.slots[si];
+          const tr = el_('tr');
+          if (onlyAnom && sl.stability === 'core') tr.classList.add('hide');
+          else shownRows++;
+          tr.dataset.bpKey = 'slot:' + setIdx + ':' + dg.group + ':' + sl.slot;
+          tr.addEventListener('mouseenter', () => setHi('slot', String(sl.slot), true));
+          tr.addEventListener('mouseleave', () => setHi('slot', String(sl.slot), false));
+
+          tr.appendChild(el_('td', '', 's' + sl.slot));
+          const rtd = el_('td'); rtd.appendChild(el_('span', 'badge b-lbl', sl.role)); tr.appendChild(rtd);
+
+          const kEntries = Object.entries(sl.kinds);
+          const ktd = el_('td', '', kEntries.length === 1 ? sl.kind : kEntries.map(([k, v]) => k + '(' + v + ')').join(' | '));
+          tr.appendChild(ktd);
+
+          const ftd = el_('td');
+          ftd.appendChild(stabilityBadge(sl));
+          if (sl.missing_cards.length) {
+            ftd.appendChild(el_('div', 'varline', 'missing: ' + cardListStr(sl.missing_cards)));
+          }
+          tr.appendChild(ftd);
+
+          const etd = el_('td', 'ex-cell');
+          const ex = slotExamples(dg, sl);
+          if (!ex.primary) {
+            etd.appendChild(el_('span', 'varline', '—'));
+          } else {
+            etd.appendChild(el_('div', 'ex-val', clipText(ex.primary, 48)));
+            if (ex.others.length) {
+              const more = ex.others.slice(0, 2).map(o => 'c' + o.card + ': ' + clipText(o.val, 24)).join(' · ')
+                + (ex.others.length > 2 ? ' (+' + (ex.others.length - 2) + ' more)' : '');
+              etd.appendChild(el_('div', 'varline', more));
+            }
+            etd.title = ex.all.map(x => 'c' + x.card + ': ' + x.val).join('\n');
+          }
+          tr.appendChild(etd);
+
+          const ptd = el_('td');
+          ptd.appendChild(el_('code', '', sl.pattern || '(card)'));
+          if (!sl.exact) {
+            if (sl.dropped.length) ptd.appendChild(el_('div', 'varline', 'dropped: ' + sl.dropped.join(' ')));
+            sl.variants.forEach(v => ptd.appendChild(el_('div', 'varline', cardListStr(v.cards) + ': ' + v.path)));
+          }
+          tr.appendChild(ptd);
+
+          tr.appendChild(el_('td', '', sl.label !== null ? '← s' + sl.label : '—'));
+          tb.appendChild(tr);
+        });
+      });
+      if (onlyAnom && !shownRows) {
+        const er = el_('tr');
+        const etd = el_('td', 'varline', 'All slots in this group are core invariant (uncheck "only generalized / anomalous slots" to view).');
+        etd.colSpan = 7; er.appendChild(etd); tb.appendChild(er);
+      }
+      stSec.appendChild(tb);
+      main.appendChild(stSec);
+
+      // 2. Anomalies section
+      const anSec = el_('div', 'gsec');
+      anSec.appendChild(el_('h4', '', 'Anomalies (' + dg.anomalies.length + ')'));
+      if (!dg.anomalies.length) {
+        anSec.appendChild(el_('span', 'badge b-ok', 'No internal anomalies — all ' + dg.cards.length + ' card(s) share the exact same structure and paths.'));
+      } else {
+        const al = el_('div', 'anom-list');
+        const LABELS = {missing_slot: 'MISSING', extra_element: 'EXTRA', kind_shift: 'KIND SHIFT', path_variant: 'PATH DRIFT', card_shape: 'CARD SHAPE'};
+        dg.anomalies.forEach(an => {
+          const item = el_('div', 'anom-item ' + an.type);
+          if (an.slot !== null) {
+            item.dataset.bpKey = 'slot:' + setIdx + ':' + dg.group + ':' + an.slot;
+            item.addEventListener('mouseenter', () => setHi('slot', String(an.slot), true));
+            item.addEventListener('mouseleave', () => setHi('slot', String(an.slot), false));
+          } else if (an.type === 'extra_element') {
+            const xi = dg.extras.findIndex(e => e.kind === an.kind && e.path === an.path);
+            if (xi >= 0) {
+              item.dataset.bpKey = 'extra:' + setIdx + ':' + dg.group + ':' + xi;
+              item.addEventListener('mouseenter', () => setHi('extra', String(xi), true));
+              item.addEventListener('mouseleave', () => setHi('extra', String(xi), false));
+            }
+          }
+          const bClass = an.type === 'missing_slot' ? 'b-opt' : an.type === 'kind_shift' ? 'b-rare' : an.type === 'path_variant' ? 'b-gen' : 'b-ext';
+          item.appendChild(el_('span', 'badge ' + bClass, LABELS[an.type] || an.type));
+          item.appendChild(document.createTextNode(' ' + an.detail));
+          if (an.type === 'extra_element') {
+            const exObj = dg.extras.find(e => e.kind === an.kind && e.path === an.path);
+            const exTxt = exObj ? (exObj.nodes || []).map(k => (D.examples || {})[String(k)]).find(Boolean) : '';
+            if (exTxt) item.appendChild(el_('span', 'varline', ' · example: ' + JSON.stringify(clipText(exTxt, 48))));
+          }
+          al.appendChild(item);
+        });
+        anSec.appendChild(al);
+      }
+      main.appendChild(anSec);
+
+      // 3. Picker generalization hints & per-card notes
+      const htSec = el_('div', 'gsec');
+      htSec.appendChild(el_('h4', '', 'Target HTML picker generalization'));
+      const ul = el_('ul', 'hint-list');
+      dg.hints.forEach(h => ul.appendChild(el_('li', '', h.detail)));
+      htSec.appendChild(ul);
+      main.appendChild(htSec);
+
+      const csSec = el_('div', 'gsec');
+      csSec.appendChild(el_('h4', '', 'Per-card status'));
+      const strip = el_('div', 'cstrip');
+      dg.card_notes.forEach(cn => {
+        const sp = el_('span', 'cnote ' + (cn.clean ? 'clean' : 'anom'),
+          'c' + cn.card + (cn.card === dg.ref ? ' (ref)' : '') + ': ' + (cn.clean ? 'clean (' + cn.nodes + ' nodes)' : cn.notes.join('; ')));
+        strip.appendChild(sp);
+      });
+      csSec.appendChild(strip);
+      main.appendChild(csSec);
+
+      body.appendChild(main);
+      card.appendChild(body);
+      root.appendChild(card);
+    });
+  });
+}
+
+(function initGroupTabBadge() {
+  let g = 0, a = 0;
+  D.sets.forEach(s => {
+    if (s.match && s.match.decoded_groups) {
+      g += s.match.decoded_groups.length;
+      s.match.decoded_groups.forEach(dg => { a += dg.anomalies.length; });
+    }
+  });
+  const cnt = document.getElementById('tab-groups-cnt');
+  if (g) cnt.textContent = '(' + g + ' grp' + (g > 1 ? 's' : '') + (a ? ' · ' + a + ' anom' : '') + ')';
+})();
+document.getElementById('showbp').addEventListener('change', e => {
+  document.querySelectorAll('.gsvg-box').forEach(el => el.classList.toggle('off', !e.target.checked));
+});
+document.getElementById('onlyanom').addEventListener('change', () => { if (curTab === 'groups') renderGroupTab(); });
+try { const t = localStorage.getItem('shape_map_tab'); if (t === 'gstruct' || t === 'groups') switchTab(t); } catch (e) {}
 </script>
 </body>
 </html>
