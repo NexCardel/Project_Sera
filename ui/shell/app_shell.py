@@ -1,5 +1,5 @@
 from PySide6.QtWidgets import QHBoxLayout, QLayout, QSizePolicy, QStackedWidget, QWidget, QGraphicsBlurEffect, QGraphicsOpacityEffect
-from PySide6.QtCore import QPropertyAnimation, QEasingCurve, QEvent, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QPropertyAnimation, QEasingCurve, QEvent, Qt, Signal
 
 
 from ui.shell.sidebar import SIDEBAR_WIDTH, Sidebar
@@ -102,6 +102,8 @@ class AppShell(QWidget):
 
         Only a press in this window counts: the filter is app-wide, so it also sees presses in
         other top-level windows (the OS Assist cards over the browser), which must reach them."""
+        if QCoreApplication.closingDown():      # Qt is deleting the widgets at exit
+            return False
         if (
             self.dismiss_detail_on_outside
             and event.type() == QEvent.MouseButtonPress

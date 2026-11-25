@@ -223,7 +223,7 @@ its tooltip). No timers, no animation. qtawesome is imported only when an icon i
 import math
 from functools import lru_cache
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush, QColor, QFont, QFontMetrics, QFontMetricsF, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap,
     QPolygonF, QRegion, QTextBlockFormat, QTextCharFormat, QTextCursor,
@@ -1849,6 +1849,8 @@ class Toast(QFrame):
             self.move((parent.width() - width) // 2, parent.height() - self.height() - K["gap_toast"])
 
     def eventFilter(self, obj, event):
+        if QCoreApplication.closingDown():      # Qt is deleting the widgets: the layout may be gone
+            return False
         if event.type() == QEvent.Resize and obj is self.parentWidget() and not self.isHidden():
             self._place()
         return False
@@ -4327,6 +4329,8 @@ class Scrim(QWidget):
         self.hide()
 
     def eventFilter(self, obj, event):
+        if QCoreApplication.closingDown():
+            return False
         if obj is self.parentWidget() and event.type() == QEvent.Resize and self.isVisible():
             self.cover_parent()
         return super().eventFilter(obj, event)

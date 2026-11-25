@@ -3219,7 +3219,16 @@ class SeraApp:
 
     def run(self):
         self._after_startup()
-        sys.exit(self.app.exec())
+        code = self.app.exec()
+        # The event loop is over. The shell filters every event in the app; take it off now, while
+        # Python is still whole, so Qt's widget teardown at interpreter exit does not run it.
+        shell = getattr(self, "shell", None)
+        if shell is not None:
+            try:
+                self.app.removeEventFilter(shell)
+            except RuntimeError:
+                pass
+        sys.exit(code)
 
 if __name__ == "__main__":
     from core import update_agent
