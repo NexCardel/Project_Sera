@@ -1,7 +1,9 @@
 # SDIS rework experiments: progress and open problems
 
-Last updated: 2026-11-13 (experiment 5, the three finders run on the recorder corpus: section 6.8, not
-yet reviewed by the owner). Before that: 2026-10-17 (experiment 4, container shapes over the whole page,
+Last updated: 2026-11-25 (card match, match groups and group decode; the page map and comp page pages;
+the changelog; page diff and client diff; the arrangement experiment removed: section 6.9). Before that:
+2026-11-13 (experiment 5, the three finders run on the recorder corpus: section 6.8, not yet reviewed by
+the owner); 2026-10-17 (experiment 4, container shapes over the whole page,
 plus the table and geometry measurements: section 6.7). This file is written to be read **on its own**: it does not assume access to the
 repository. File names are given only so that the owner can find things; a reader does not need to open
 them. It holds no client values (counts, shapes and pixel numbers only).
@@ -60,10 +62,16 @@ the snapshots of one visit to one page. In experiment 1 the snapshots of a captu
 | 1 | **Comp page** | All snapshots of one capture are merged into one page. An anchor page is fixed once the loaded page sits still for a poll. Nodes that appear later are attached at the end, and nodes that leave keep `present = false`. Every node keeps the list of values it showed (`values`). | Built, committed (2026-10-07) |
 | – | **UIA renderer** | Draws a raw UIA read as an HTML page from the screen boxes only, so a person can see what the engine sees. Pre-dev tool only. | Built |
 | 2 | **Cards and rows, tree method** | In the UIA tree, siblings are grouped by likeness: Jaccard similarity of their element-type signatures ≥ θ. Each group is cut into slots, cards are paired across clients by a name slot, and lists are compared by template. | Built, reviewed and fixed 2026-10-11 |
-| 3 | **Arrangement ("packing pattern")** | Ignores the tree. The leaf elements and the direction from each leaf to the next form a string, and repeats in that string are the cards. | Designed and prototyped 2026-10-12/15. **Built 2026-10-16** (WP1–WP5, pre-dev). Works on the ITR cards; **finds no tiles on the real GST dashboard**. See section 6.6. |
+| 3 | **Arrangement ("packing pattern")** | Ignores the tree. The leaf elements and the direction from each leaf to the next form a string, and repeats in that string are the cards. | Designed and prototyped 2026-10-12/15. **Built 2026-10-16** (WP1–WP5, pre-dev). Works on the ITR cards; **finds no tiles on the real GST dashboard**. See section 6.6. **Removed 2026-11-25** (section 6.9.5). |
+| 4 | **Container shapes / record sets from boxes** | Every container outlined; record sets are lined-up boxes whose contents match. | Built 2026-10-17, record set rule changed 2026-11-16. Section 6.7. |
+| 5 | **The three finders on the recorder corpus** | Shape, tree and arrangement run on 17,609 production reads. | Run 2026-11-13. Section 6.8. |
+| – | **Card match, groups, decode** | Compares the cards of a record set node by node; groups and generalizes them. | Built 2026-11-16 to 11-25. Section 6.9.1. |
+| – | **Page map, comp page pages, changelog** | A comp page over time; one link showing several screens; reads stored as diffs. | Built 2026-11-19 to 11-24. Sections 6.9.2-6.9.3. |
+| – | **Page diff, client diff, page structure file** | The same link for two clients: what differs, and why. | Built 2026-11-25. Section 6.9.4. |
 
-Pre-dev tests: 71 pass (cards 29, render 16, align 26). One cards test fails for an unrelated reason
-(P-X1, section 7).
+Pre-dev tests (2026-11-25): 156 test functions in 11 files (`tests/test_class_diff_*.py`). Not run for
+this note. The October count was 71 pass (cards 29, render 16, align 26), with one cards test failing for
+an unrelated reason (P-X1, section 7).
 
 **What a comp page node holds** (the input to every method): `id`, `parent`, `depth`, `type`, `text`,
 `key` (a path such as `Group[2]/Text[1]`, with sibling counters), `loose` (the key without counters),
@@ -436,6 +444,186 @@ experiment 4 relied on ids).
 3. Decide whether the recorder should store class names.
 4. Write the picker as a blueprint Part before any build.
 
+### 6.9 Card match, page tools and differential analysis (2026-11-16 to 11-25)
+
+All of this is pre-dev (`tools/pre_dev/class_diff/`, plus `core/uia_render/render.py` for drawing). The
+production engine `core/sdis/` was not changed. The record finder is the shape map (experiment 4, record
+sets from boxes). This section looks **inside** the record sets and compares **two clients**. That is
+the "pick" step of the propose, pick, prove direction in section 6.8, built before its blueprint Part
+was written.
+
+#### 6.9.1 Card match: how alike the cards of one record set are (`card_match.py`)
+
+**Card match (16 Nov, `1fd956e`).** Each card is cut into its leaves (drawn texts, plus drawn boxes with
+no text such as an icon button) in page order. Each leaf gets a **kind** (a control: button, link, edit,
+combo, check, radio, image; or for plain text its value type from `core/sdis/labels.value_type`: text,
+number, date, period, amount, code and so on) and a **path** (its key below the card, without `[n]`
+counters). Two cards are compared in layers, each giving a percentage:
+1. **composition:** node counts per kind, Σ min(count A, count B) / max(nodes A, nodes B);
+2. **adjacency:** the leaves are aligned in page order (longest common subsequence, same kind needed,
+   same path preferred). Each aligned pair scores 1/3 each for the same path, left neighbours aligned
+   and right neighbours aligned.
+
+**Overall** = the mean of the layers. The equal weights are **provisional, not measured**. More layers can be
+added as one function each. `structural_score` is the same match with every plain text read as one kind;
+the record set rule uses it (`MATCH_MIN`, section 6.7).
+
+**Shared structure.** The medoid card (the one that matches the others best) is the reference. Each of its
+leaves becomes a **slot**, with the number of cards it was found in, and whether its text is the same in
+all cards (label) or differs (value). A value's label is the nearest same-text slot before it in the same
+block (the card's direct child). Leaves no slot took are **extras**, grouped by (kind, path). Nothing
+returned holds a text.
+
+**Match groups (19 Nov, `a9ba341`).** Two cards of a set are linked when their pair is ≥ `GROUP_MIN`,
+and a group is every card reached over links (transitive). `GROUP_MIN` was 80 %, and **dropped to 50 % on
+24 Nov. Neither value was measured.** This splits a set whose cards hold different contents (GST tiles
+with and without a status) into groups that are each alike.
+
+**Card match view in the render (19 Nov).** `render.py --cards` outlines every card of every record set
+and makes slot nodes pickable. A pick lights the same slot in every card, and a bar lists the picks to
+copy. This is the first click-to-pick prototype for records.
+
+**Group structure (24 Nov, `4a53476`).** `group_structure()` gives each match group a **generalized card**:
+each slot sits at the lower median box (x, y, w, h relative to the card) of its copies, with a jitter
+(how far the copies stray). The shape map's "Group structure" tab draws it beside each card of the group.
+Slots are coloured by role, dashed when they are not in every card, and extras are orange. Hovering a slot
+lights it in every card.
+
+**Group decode (25 Nov, `dbd7f1d`).** `decode_group()` / `decode_groups()` read each match group as a
+skeleton:
+- **core slots with generalized element paths**, so a class or id that drifts, or an extra wrapper in one
+  card, does not split a slot;
+- a second pass pairs **compatible kind shifts**, the same slot read as another value type;
+- **anomalies** in 1 or 2 cards: missing slots, extra elements, kind shifts, path drifts, card shape
+  differences;
+- each smaller group is **diffed against the largest (primary) group**.
+
+The shape map has a "Group decode" view for it, with an **Example** column.
+
+**Privacy note (open).** The Example column shows a node's latest text, so a shape map HTML page now
+holds client values. It stays in the git-ignored `output/` folder. The shape map module text still says
+its HTML "never" draws text, and should be corrected or the column made opt-in.
+
+#### 6.9.2 The comp page over time (`snapshot_diff.py`, `comp_map.py`)
+
+**Page map (19 Nov, `e399100`).** Each comp node now records the snapshots it was on (`seen` runs) and its
+text at each change (`steps`). That is enough to rebuild the page at any snapshot. `comp_map.py` draws the
+comp page with the renderer's looks and adds time, for a reader who is not technical:
+- **Everything:** every item, coloured by its story (there from the start, appeared later, went away,
+  came back, value changed). Items that went away are drawn faded behind the live page, so a closed popup
+  no longer covers it.
+- **At a moment:** a slider and Play.
+- **What happened:** a plain-words timeline.
+- **Click an item:** a plain card for that item.
+
+Comp files from before 19 Nov are rebuilt from their capture when it is still on the PC. Otherwise their
+times are marked approximate. This makes hover popups (bug 15) easy to see by eye, but **it does not fix
+them**: a popup open for the whole capture still looks like content.
+
+**Comp page pages (21 Nov, `aaf4251`).** One link can show several screens (a single-page app moving to its
+next step, search results filling the area under a form). Once the anchor page is fixed, a snapshot starts
+**page 2, 3...** of the same comp page when at least `SPLIT_SHARE` = 20 % of its texts, and at least
+`MIN_PAGE_TEXTS` = 10, are new to the current page. It goes **back** to an earlier page when more than
+`BACK_SHARE` = 50 % of those new texts match that page. Parts that stay (header, menu) are on every page
+they showed on. Each node lists `pages` and `present_pages`. `render.py` draws one section per page. The
+page map, shape map and card match read the whole comp page as one doc, so no node is lost. **The three
+cut-offs are not measured** (rule 3).
+
+#### 6.9.3 Changelog: every read stored as only what changed (`changelog.py`, 24 Nov, `d6d947e`)
+
+Keeping every read of every client page costs **300 to 400 MB a day**. A changelog keeps a page's first
+read in full and every later read as diffs. **Replay gives back every read exactly** (same fields, order
+and values).
+- One JSON line per read. A thread is one session (one client) on one link.
+- Diff ops per doc: unchanged run, field patch (`~`), gone (`-`), new (`+`).
+- Nodes are matched with `difflib` on their content **without** name, value, box and parent. So a block
+  that appears above a value does not renumber the value, and a changed text is a patch, not gone plus new.
+- It is crash-safe: a cut-off last line is skipped, and a restarted writer carries on as if it never
+  stopped.
+- Nothing is judged at storage time, so a better compare algorithm later never finds the stored data
+  wrong.
+
+`key_probe.py` writes `reads_<start>.jsonl` and `changelog_<start>.jsonl` for every capture and checks the
+replay at the end (`--no-changelog` skips it). The views window had a changelog view for one day; it was
+dropped on 25 Nov, but `changelog.py FILE` still makes the page. This is an answer to **P-X2** (keep
+snapshots or not): keep all of them, at diff size. **The size saving on real captures is not recorded
+here yet.**
+
+#### 6.9.4 Differential analysis: one link, two clients
+
+**Page diff (25 Nov, `ac010bb`).** `page_diff.py` takes two clients' comp pages, captures or reads (or session
+stamps with `--page`) and writes a `.txt` report of every difference that `compare.py`'s pairing finds:
+- values that differ, with their labels;
+- texts on one side only, grouped into blocks by box;
+- moved texts, listed but never counted as data;
+- page facts that differ.
+
+It ends with a summary of counts and the most significant differences. No new matching was invented. The
+views window gained a **Differential analysis** panel: client A is the picked file, and client B defaults
+to the same page from another session.
+
+**Client diff (25 Nov, `e48ac18`).** `client_diff.py` pairs **every** node of the two comp pages, containers
+included (align.py: shape and text anchors, then shape between anchors, then moved blocks). It reports
+two vectors.
+- **Vector 1, the node changes:**
+  - **only on A or only on B**, counted as blocks: one more card is one change, not twelve;
+  - **property:** role, required, disabled or present differs;
+  - **moved:** more than `TOL` px against its nearest boxed ancestor, and only when nothing explains it
+    (a longer name or an extra line above it is not a move).
+- **Every vector 1 change goes through the repetition finders**, in this order:
+  1. record sets, sibling groups or table rows on its own client;
+  2. same-shape siblings under paired parents, counted unequally;
+  3. a block that structurally matches a card of a record set (≥ `MATCH_MIN`).
+
+  A match gives **"more of the same: A has n, B has m"**. Nothing matched gives **"page structure"**.
+- **Vector 2, the value changes:** a paired text that differs, or a value-like property (value, help,
+  desc, aria) that differs, each with its label and whether it sits in a card.
+
+**Page structure file (`page_structure.py`).** The "page structure" nodes are added to
+`output/structure_<page>.json`: id = node shape + block shape, `seen` (which comparisons),
+`clients` (masked), `picked`. It holds **no client values**, and the same input gives the same bytes. The
+views window's **Page structure...** button is a picker: tick nodes and save. The page map marks these
+nodes with a dashed frame, solid once picked. This is the second click-to-pick prototype, for non-repeating
+datapoints. It covers part of label vs value outside groups (bug 11) and of P15.
+
+#### 6.9.5 Removed: the arrangement experiment (25 Nov, `ed1c1fd`)
+
+`arrange.py`, `compare.py --arrange`, `render.py --arrange` and their tests (about 1,500 lines) were
+removed. The views window had already lost its "groups" and "arrangement" views on 21 Nov, when card
+match replaced them. Experiment 3 is closed: section 6.8 found it the weakest finder, and lining up slots
+inside a record is now card match's job. The tree finder (`cards.py`) stays, because `client_diff.py`
+uses its sibling groups as a repetition finder.
+
+#### 6.9.6 Cut-offs in use, and how they were set
+
+| Cut-off | Value | Where | Measured? |
+|---|---|---|---|
+| `TOL` | 4 px | shape_map line-up, client_diff moves | from experiment 3 (two ITR pages) |
+| `MATCH_MIN` | 50 % | record set link, client_diff finder 3 | provisional: two pages, empty band 42-80 and 40-60 (section 6.7) |
+| `GROUP_MIN` | 50 % (was 80 %) | match groups | **no** |
+| layer weights | equal | card match overall | **no** |
+| `SPLIT_SHARE` / `MIN_PAGE_TEXTS` / `BACK_SHARE` | 20 % / 10 / 50 % | comp page pages | **no** |
+
+#### 6.9.7 Where experiment 5's "next" list stands
+
+1. Corpus adapter (type names, `aid`): **not done.**
+2. Why recording stopped after 11 Oct: **not checked.**
+3. Class names in the recorder: **not decided.** Group decode now tolerates class and id drift, which
+   makes class names less needed.
+4. Picker blueprint Part: **not written.** Two picker prototypes exist instead: slot picks in
+   `render.py --cards` (records) and the page structure picker (non-repeating nodes).
+
+#### 6.9.8 Next
+
+- Measure `GROUP_MIN`, the card match layer weights and the comp page page cut-offs on real captures,
+  or remove them (rule 3).
+- Run card match, group decode and client diff on the GST dashboard tiles and the bank cards from two
+  clients. Their contents differ, so they are the real test of match groups.
+- Record the changelog's size saving on a day of real captures, and decide P-X2.
+- Fix the shape map privacy note (the Example column).
+- Write the picker blueprint Part, from the two prototypes, together with the "prove" step (run a picked
+  rule over the whole corpus before it is saved).
+
 ## 7. Other open SDIS problems (outside the cards work)
 
 | # | Problem | Notes |
@@ -448,7 +636,7 @@ experiment 4 relied on ids).
 | Corpus mining | Staff PCs send their capture files to the admin PC, but the miner never reads the received files, and same-named day files from two PCs collide | Engineering, not method. |
 | P-X3 | Comp page order: content that loaded after the anchor page was fixed went to the end of the page | **Fixed 2026-10-16** (section 6.6). The settle rule ("fixed after one quiet poll") is unchanged. Pages that pause while loading still get fixed early, which is harmless now that order is kept. |
 | P-X1 | One pre-dev test fails because of an unrelated missing `Any` import in another module | Engineering. Queued separately. |
-| P-X2 | Keep snapshots, or build the comp page during capture and drop them? | The owner leans to dropping them. The decision waits for the experiments. |
+| P-X2 | Keep snapshots, or build the comp page during capture and drop them? | The owner leans to dropping them. Since 2026-11-24 a third option exists: keep every read as a changelog (diffs, exact replay, section 6.9.3). The decision waits for the size measurement. |
 
 Relevance ranking itself (which datapoints matter, shown as percentages) is planned but not designed in
 detail. The rough plan:
