@@ -8,12 +8,16 @@ lines, which hold counts only.
 
   render                render.py FILE
   groups (cards)        render.py FILE --groups
-  arrangement           render.py FILE --arrange
   outline               render.py FILE --outline
   shape map             shape_map.py FILE --no-match
   card match            shape_map.py FILE   (the shape map plus card_match.py's percentages and structure;
                                              with both ticked only this one runs: same page)
   tables                tables.py CAPTURE --html   (a comp page is mapped to its capture_ file: same stamp)
+  client diff           client_diff.py FILE [--other FILE]   (the same page link for two clients: node changes
+                                            and value changes; the "compare with" box picks the other client's
+                                            comp page, auto = the newest of the same link from another client.
+                                            Node changes no repetition finder explains go to the page link's
+                                            structure file; it runs before the page map, which marks them)
   page map              comp_map.py FILE   (the comp page over time, for a non-technical reader: everything
                                             it showed, a slider to any moment, what happened in plain words;
                                             comp_ and capture_ files only)
@@ -25,7 +29,9 @@ many pairs lined up, how many matched and the highest score that was turned down
 
 New capture runs key_probe.py in its own console window (switch to the browser within 8 s); the list
 refreshes when it ends. Clear all captures sends every capture, comp page and view page in output/ to the
-Recycle Bin after a yes (CLEAR_PREFIXES; other files and sub-folders stay). Launch with views.bat (tools/pre_dev/class_diff/views.bat).
+Recycle Bin after a yes (CLEAR_PREFIXES; other files and sub-folders stay; the structure_ files are
+kept: they hold picks). Page structure... is the picker: the structure file of the selected file's page
+link, a tick per node, Save writes the picks (page_structure.py). Launch with views.bat (tools/pre_dev/class_diff/views.bat).
 """
 
 import os
@@ -46,15 +52,17 @@ OUT = HERE / "output"
 VIEWS = [
     ("render", "render.py", [], False),
     ("groups (cards.py)", "render.py", ["--groups"], False),
-    ("arrangement (arrange.py)", "render.py", ["--arrange"], False),
     ("outline (container shapes)", "render.py", ["--outline"], False),
     ("shape map (record sets)", "shape_map.py", ["--no-match"], False),
     ("card match (shape map + %)", "shape_map.py", [], False),
     ("tables (tables.py)", "tables.py", ["--html"], True),
+    ("client diff (two clients)", "client_diff.py", [], False),
     ("page map (changes over time)", "comp_map.py", [], False),
 ]
 SHAPE_MAP, CARD_MATCH, PAGE_MAP = "shape map (record sets)", "card match (shape map + %)", "page map (changes over time)"
-DEFAULT_TICKS = ("outline (container shapes)", CARD_MATCH, PAGE_MAP)
+CLIENT_DIFF = "client diff (two clients)"
+AUTO_OTHER = "(auto: the newest of this link from another client)"
+DEFAULT_TICKS = ("outline (container shapes)", CARD_MATCH, CLIENT_DIFF, PAGE_MAP)
 MATCH_MIN = 50.0        # shape_map.MATCH_MIN (a test keeps the two equal; this window imports no tool)
 
 
@@ -80,7 +88,7 @@ def picked(views):
 # Clear all captures: the captures and comp pages, and every page or table the tools made from them.
 # Files with other names in output/ and any sub-folder stay.
 CLEAR_PREFIXES = ("capture_", "comp_", "key_probe_", "record_", "render_", "shape_map_", "tables_", "groups_",
-                  "arrange_", "compare_", "cards_", "map_")
+                  "arrange_", "compare_", "cards_", "map_", "diff_")
 
 
 def clearable(folder: Path = None):
@@ -136,11 +144,33 @@ def capture_of(path: Path) -> Path:
     return path
 
 
-def command(view, path: Path, match_min=None):
-    """The child command of one view. match_min (the "match inside" box) goes to shape_map.py only."""
+def page_of(path: Path) -> str:
+    """The page link of a comp page or capture (its "page" field), "" when the file has none."""
+    import json
+    try:
+        rec = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(rec.get("page") or "") if isinstance(rec, dict) else ""
+
+
+def same_link(path: Path, files=None):
+    """The other comp pages of the same page link, newest first: the "compare with" choices."""
+    page = page_of(path)
+    if not page:
+        return []
+    files = inputs() if files is None else files
+    return [p for p in files if p != path and p.name.startswith("comp_") and page_of(p) == page]
+
+
+def command(view, path: Path, match_min=None, other=None):
+    """The child command of one view. match_min (the "match inside" box) goes to shape_map.py only,
+    other (the "compare with" box: a path, or None for auto) to client_diff.py only."""
     _, script, extra, raw = view
     src = capture_of(path) if raw else path
     more = match_min_args(match_min) if script == "shape_map.py" and match_min is not None else []
+    if script == "client_diff.py" and other:
+        more = ["--other", str(other)]
     return [child_python(), str(HERE / script), str(src)] + extra + more
 
 
@@ -164,6 +194,7 @@ class App:
         ttk.Label(bar, text="Captures and comp pages in output/ (newest first)").pack(side="left")
         ttk.Button(bar, text="Open output folder", command=lambda: os.startfile(OUT)).pack(side="right")
         ttk.Button(bar, text="Clear all captures", command=self.clear_all).pack(side="right", padx=(0, 4))
+        ttk.Button(bar, text="Page structure...", command=self.structure).pack(side="right", padx=(0, 4))
         ttk.Button(bar, text="Browse...", command=self.browse).pack(side="right", padx=4)
         ttk.Button(bar, text="Refresh", command=self.refresh).pack(side="right")
         ttk.Button(bar, text="New capture", command=self.capture).pack(side="right", padx=4)
@@ -178,6 +209,8 @@ class App:
         sb.grid(row=0, column=1, sticky="ns")
         self.list.configure(yscrollcommand=sb.set)
         self.list.bind("<Double-Button-1>", lambda e: self.run())
+        self.list.bind("<<ListboxSelect>>", lambda e: self.fill_other())
+        self.others = []
 
         vf = ttk.LabelFrame(top, text="Views", padding=6)
         vf.grid(row=2, column=0, sticky="ew")
@@ -193,10 +226,16 @@ class App:
         self.match_var = tk.StringVar(value=f"{MATCH_MIN:g}")
         ttk.Spinbox(mf, from_=0, to=100, increment=5, width=5, textvariable=self.match_var).pack(side="left", padx=4)
         ttk.Label(mf, text=f"%  (default {MATCH_MIN:g}; shape map and card match views)").pack(side="left")
+        of = ttk.Frame(vf)
+        of.grid(row=last + 1, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        ttk.Label(of, text="Client diff: compare with").pack(side="left")
+        self.other_var = tk.StringVar(value=AUTO_OTHER)
+        self.other_box = ttk.Combobox(of, textvariable=self.other_var, state="readonly", width=78, values=[AUTO_OTHER])
+        self.other_box.pack(side="left", padx=4, fill="x", expand=True)
         self.open_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(vf, text="open pages when done", variable=self.open_var).grid(row=last + 1, column=0, sticky="w", pady=(6, 0))
+        ttk.Checkbutton(vf, text="open pages when done", variable=self.open_var).grid(row=last + 2, column=0, sticky="w", pady=(6, 0))
         btns = ttk.Frame(vf)
-        btns.grid(row=last + 1, column=1, columnspan=2, sticky="e", pady=(6, 0))
+        btns.grid(row=last + 2, column=1, columnspan=2, sticky="e", pady=(6, 0))
         ttk.Button(btns, text="All", command=lambda: [t.set(True) for t in self.ticks]).pack(side="left")
         ttk.Button(btns, text="None", command=lambda: [t.set(False) for t in self.ticks]).pack(side="left", padx=4)
         self.go = ttk.Button(btns, text="Make views", command=self.run)
@@ -217,6 +256,20 @@ class App:
             self.list.insert("end", p.name)
         if self.files:
             self.list.selection_set(0)
+        self.fill_other()
+
+    def fill_other(self):
+        """The "compare with" choices: auto, then the other comp pages of the selected file's page link."""
+        path = self.selected()
+        self.others = same_link(path, self.files) if path else []
+        self.other_box.configure(values=[AUTO_OTHER] + [p.name for p in self.others])
+        if self.other_var.get() not in [p.name for p in self.others]:
+            self.other_var.set(AUTO_OTHER)
+
+    def other(self):
+        """The picked other client's comp page, or None for auto."""
+        name = self.other_var.get()
+        return next((p for p in self.others if p.name == name), None)
 
     def browse(self):
         f = filedialog.askopenfilename(initialdir=OUT, title="A capture, comp page, read or record file",
@@ -225,6 +278,7 @@ class App:
             self.refresh(keep=Path(f))
             self.list.selection_clear(0, "end")
             self.list.selection_set(self.files.index(Path(f)))
+            self.fill_other()
 
     def selected(self):
         sel = self.list.curselection()
@@ -248,14 +302,14 @@ class App:
             return
         self.busy = True
         self.go.configure(state="disabled")
-        threading.Thread(target=self._work, args=(path, views, self.open_var.get(), self.match_var.get()),
+        threading.Thread(target=self._work, args=(path, views, self.open_var.get(), self.match_var.get(), self.other()),
                          daemon=True).start()
 
-    def _work(self, path, views, open_pages, match_min=None):
+    def _work(self, path, views, open_pages, match_min=None, other=None):
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
         self.root.after(0, self.say, f"== {path.name}")
         for v in views:
-            cmd = command(v, path, match_min)
+            cmd = command(v, path, match_min, other)
             self.root.after(0, self.say, f"-- {v[0]}" + "".join(f" {x}" for x in cmd[3 + len(v[2]):]))
             try:
                 r = subprocess.run(cmd, cwd=REPO, env=env, capture_output=True, text=True, encoding="utf-8",
@@ -304,6 +358,20 @@ class App:
                  + ("" if ok and not left else f" ({len(left)} could not be moved: open in another program?)"))
         self.refresh()
 
+    def structure(self):
+        """The picker: the structure file of the selected file's page link (page_structure.py)."""
+        path = self.selected()
+        page = page_of(path) if path else ""
+        if not page:
+            self.say("pick a comp page or capture first (one with a page link)")
+            return
+        import page_structure
+        rec = page_structure.load(page)
+        if not rec["nodes"]:
+            self.say(f"no page structure for {page} yet: run the client diff view on it first")
+            return
+        StructurePicker(self.root, rec, self.say)
+
     def capture(self):
         """key_probe.py in its own console: the user switches to the browser while it counts down."""
         cmd = [child_python(), str(HERE / "key_probe.py")]
@@ -316,6 +384,60 @@ class App:
             self.root.after(0, self.say, f"capture ended (exit {p.returncode})")
             self.root.after(0, self.refresh)
         threading.Thread(target=wait, daemon=True).start()
+
+
+class StructurePicker:
+    """One page link's structure nodes, a tick each. Double-click or Space toggles; Save writes the picks."""
+    COLS = (("pick", 44), ("label", 260), ("element", 90), ("type", 90), ("why", 80), ("seen", 50), ("block", 300))
+
+    def __init__(self, root, rec, say):
+        import page_structure
+        self.ps, self.rec, self.say = page_structure, rec, say
+        self.win = tk.Toplevel(root)
+        self.win.title(f"Page structure - {rec['page']}")
+        self.win.geometry("1000x480")
+        f = ttk.Frame(self.win, padding=8)
+        f.pack(fill="both", expand=True)
+        ttk.Label(f, text="Nodes a client diff found that no repetition finder explains (no client values). "
+                          "Tick the datapoints to keep.").pack(anchor="w")
+        tf = ttk.Frame(f)
+        tf.pack(fill="both", expand=True, pady=6)
+        self.tree = ttk.Treeview(tf, columns=[c for c, _ in self.COLS], show="headings", selectmode="extended")
+        for c, w in self.COLS:
+            self.tree.heading(c, text=c)
+            self.tree.column(c, width=w, stretch=c in ("label", "block"))
+        sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.picked = {n["id"]: bool(n.get("picked")) for n in rec["nodes"]}
+        for n in sorted(rec["nodes"], key=lambda n: (n.get("block", ""), n["id"])):
+            self.tree.insert("", "end", iid=n["id"], values=self._row(n))
+        self.tree.bind("<Double-Button-1>", lambda e: self.toggle())
+        self.tree.bind("<space>", lambda e: self.toggle())
+        b = ttk.Frame(f)
+        b.pack(fill="x")
+        ttk.Button(b, text="Toggle selected", command=self.toggle).pack(side="left")
+        ttk.Button(b, text="Close", command=self.win.destroy).pack(side="right")
+        ttk.Button(b, text="Save", command=self.save).pack(side="right", padx=4)
+
+    def _row(self, n):
+        return ("[x]" if self.picked[n["id"]] else "[ ]", n.get("label", ""), n.get("type", ""), n.get("value_type", ""),
+                n.get("why", ""), len(n.get("seen") or []), n.get("block", ""))
+
+    def toggle(self):
+        by_id = {n["id"]: n for n in self.rec["nodes"]}
+        for iid in self.tree.selection():
+            self.picked[iid] = not self.picked[iid]
+            self.tree.item(iid, values=self._row(by_id[iid]))
+
+    def save(self):
+        fresh = self.ps.load(self.rec["page"])          # a client diff may have added nodes meanwhile
+        for n in fresh["nodes"]:
+            if n["id"] in self.picked:
+                n["picked"] = self.picked[n["id"]]
+        out = self.ps.save(fresh)
+        self.say(f"page structure saved: {sum(self.picked.values())} of {len(fresh['nodes'])} picked ({out.name})")
 
 
 def main():

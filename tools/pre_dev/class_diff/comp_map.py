@@ -13,6 +13,9 @@ with the renderer's looks (core/uia_render/render.py: same boxes, same texts, sa
                  appeared, changed or went away at that step lit up.
   What happened  the timeline in plain words: "+5 s: 3 new items appeared: July, August, September".
   Click an item  a plain card: what it is, when it appeared, whether it is still there, the values it showed.
+  Structure      items whose shape is in the page link's structure file (page_structure.py: nodes
+                 client_diff.py found on one client only, that no repetition finder explains) get a
+                 dashed pink frame, picked ones a solid one, and the card says so.
 
 Input: a comp_*.json (snapshot_diff.py --comp, or written by key_probe.py while capturing) or a
 capture_*.json (the comp page is rebuilt from it). A comp page from before 2026-11-19 has no per-snapshot
@@ -41,6 +44,7 @@ for _p in (str(REPO), str(HERE)):
 
 import render  # noqa: E402  (core/uia_render/render.py)
 import snapshot_diff as sd  # noqa: E402
+import page_structure  # noqa: E402
 
 EXAMPLES = 3            # example texts per timeline step
 EXAMPLE_LEN = 30        # characters per example text
@@ -163,8 +167,19 @@ def timeline(rec, items):
 
 # ---------------------------------------------------------------- build
 
-def build(rec, source="", note=""):
-    """(html, summary). summary holds counts only."""
+def _structure(rec, folder=None):
+    """{node shape: structure entry} of this page link (page_structure.py); empty without a file."""
+    try:
+        return page_structure.by_shape(page_structure.load(str(rec.get("page") or ""), folder))
+    except (OSError, ValueError):
+        return {}
+
+
+def build(rec, source="", note="", structure_dir=None):
+    """(html, summary). summary holds counts only. structure_dir: where the structure files are
+    (None = output/)."""
+    from core.sdis.align import shape
+    struct = _structure(rec, structure_dir)
     docs = render._comp_docs(rec)
     raw = docs[0]
     nodes = render._norm(raw)
@@ -192,6 +207,10 @@ def build(rec, source="", note=""):
                         "approx": bool(c.get("approx")), **story(c, n_snap),
                         "tech": {"key": c.get("key"), "id": n["id"], "cls": n["cls"], "box": n["rect"],
                                  "origin": c.get("origin"), "index": k}}
+        st = struct.get(shape(c)) if struct and c.get("key") else None
+        if st:
+            info[str(k)]["structure"] = {"picked": bool(st.get("picked")), "why": st.get("why", ""),
+                                         "label": st.get("label", ""), "seen": len(st.get("seen") or [])}
     for e in els:
         e.pop("muted", None)          # the map draws its own story classes
         e.pop("att", None)
@@ -201,6 +220,8 @@ def build(rec, source="", note=""):
                "late": sum(1 for f in flags if f["late"]), "gone": sum(1 for f in flags if f["gone"]),
                "back": sum(1 for f in flags if f["back"]), "changed": sum(1 for f in flags if f["changes"]),
                "approx": sum(1 for f in flags if f["approx"]),
+               "structure": sum(1 for f in flags if f.get("structure")),
+               "picked": sum(1 for f in flags if (f.get("structure") or {}).get("picked")),
                "steps_with_change": sum(1 for s in steps if s["kind"] == "change")}
     log = rec.get("log") or []
     data = {"page": str(rec.get("page") or ""), "browser": str(rec.get("browser") or ""),
@@ -341,6 +362,8 @@ TEMPLATE = r"""<!doctype html>
   body.at .n.now-gone { display:flex; opacity:.45; outline:2px dashed var(--now); z-index:1; }
   body.at .box.now-gone { display:block; }
   .n.hot { outline:3px solid var(--hl) !important; z-index:6; opacity:1 !important; }
+  body.all .n.struct { outline:2px dashed #c2255c; outline-offset:2px; }
+  body.all .n.struct.picked { outline-style:solid; }
   #tip { position:fixed; z-index:40; pointer-events:none; background:#222; color:#fff; font:12px/1.4 system-ui, sans-serif;
          padding:5px 8px; border-radius:4px; max-width:360px; display:none; }
 </style>
@@ -403,6 +426,7 @@ chip(S.late, 'appeared later', 'var(--late)');
 chip(S.gone, 'went away', 'var(--gone)');
 chip(S.back, 'came back', 'var(--back)');
 chip(S.changed, 'changed value', 'var(--chg)');
+if (S.structure) chip(S.structure, 'in the page structure (' + S.picked + ' picked)', '#c2255c');
 if (D.note) chips.appendChild(mk('span', 'chip meta', D.note));
 
 // the page, drawn once
@@ -431,6 +455,7 @@ for (const e of D.els) {
   if (it.gone) div.classList.add('gone');
   if (it.back && !it.gone) div.classList.add('back');
   if (it.changes && e.kind === 'text') div.appendChild(mk('span', 'badge', String(it.changes)));
+  if (it.structure) { div.classList.add('struct'); if (it.structure.picked) div.classList.add('picked'); }
   page.appendChild(div);
   DIVS.push({e, it, div, sp});
 }
@@ -542,6 +567,8 @@ function select(k) {
   row('Shows', it.text ? '“' + (mode === 'at' ? textAt(it, cur) : it.text) + '”' : '(no text)');
   row('Its story', storyLine(it));
   row('Value', it.changes ? 'changed ' + it.changes + (it.changes === 1 ? ' time' : ' times') : 'did not change');
+  if (it.structure) row('Page structure', (it.structure.picked ? 'picked' : 'not picked yet') + ' - a client diff found it on one client only ('
+                        + it.structure.why + '), in ' + it.structure.seen + (it.structure.seen === 1 ? ' comparison' : ' comparisons'));
   card.appendChild(dl);
   if (it.steps.length > 1) {
     card.appendChild(mk('div', 'note', 'Values it showed, in order:'));
