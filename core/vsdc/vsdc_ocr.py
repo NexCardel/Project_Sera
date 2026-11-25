@@ -6,6 +6,8 @@ OCR via Windows.Media.Ocr (winrt). Supports targeted regional cropping to minimi
 CPU and memory usage down to ~10ms–25ms.
 """
 
+from __future__ import annotations
+
 import asyncio
 import ctypes
 from ctypes import wintypes
@@ -14,21 +16,36 @@ import queue
 import threading
 import time
 from concurrent.futures import Future, TimeoutError as FutureTimeoutError
-from typing import Dict, List, Optional, Tuple, Any
-from PIL import Image
+from typing import Dict, List, Optional, Tuple, Any, TYPE_CHECKING
 
-# winrt ships a native DLL that Windows can refuse to load (Smart App Control / an
-# Application Control policy blocks binaries it can't verify). That must only switch
-# OCR off, never stop the app from starting, so a failed import leaves these as None
-# and _create_ocr_engine() reports OCR as unavailable.
-try:
-    import winrt.windows.media.ocr as ocr
-    import winrt.windows.graphics.imaging as imaging
-    import winrt.windows.storage.streams as streams
-    WINRT_IMPORT_ERROR: Optional[str] = None
-except Exception as _winrt_exc:  # ImportError, or OSError from a blocked DLL
-    ocr = imaging = streams = None
-    WINRT_IMPORT_ERROR = f"{type(_winrt_exc).__name__}: {_winrt_exc}"
+if TYPE_CHECKING:
+    from PIL import Image
+
+# winrt and PIL are loaded lazily on first capture/OCR check so starting the app
+# without active OCR does not pull their native DLLs and projections into memory.
+ocr = None
+imaging = None
+streams = None
+WINRT_IMPORT_ERROR: Optional[str] = None
+_winrt_loaded = False
+
+
+def _ensure_winrt() -> bool:
+    """Loads winrt OCR bindings once on demand. Returns True when available."""
+    global ocr, imaging, streams, WINRT_IMPORT_ERROR, _winrt_loaded
+    if _winrt_loaded:
+        return ocr is not None
+    _winrt_loaded = True
+    try:
+        import winrt.windows.media.ocr as _ocr
+        import winrt.windows.graphics.imaging as _imaging
+        import winrt.windows.storage.streams as _streams
+        ocr, imaging, streams = _ocr, _imaging, _streams
+        WINRT_IMPORT_ERROR = None
+    except Exception as _winrt_exc:  # ImportError, or OSError from a blocked DLL
+        ocr = imaging = streams = None
+        WINRT_IMPORT_ERROR = f"{type(_winrt_exc).__name__}: {_winrt_exc}"
+    return ocr is not None
 
 user32 = ctypes.windll.user32
 gdi32 = ctypes.windll.gdi32
@@ -44,7 +61,7 @@ _OCR_MAX_PENDING = 4
 def _create_ocr_engine():
     """The Windows OCR engine, or None when the profile has no OCR language
     or winrt could not be loaded."""
-    if ocr is None:
+    if not _ensure_winrt():
         return None
     try:
         return ocr.OcrEngine.try_create_from_user_profile_languages()
@@ -179,6 +196,7 @@ class VSDCOcrEngine:
         """
         if not hwnd or not user32.IsWindow(hwnd):
             return None
+        from PIL import Image
 
         rect = wintypes.RECT()
         user32.GetClientRect(hwnd, ctypes.byref(rect))
@@ -259,6 +277,7 @@ class VSDCOcrEngine:
         """
         if not hwnd or not user32.IsWindow(hwnd):
             return None
+        from PIL import Image
 
         from core.capture.windows import window_rect
         try:
@@ -367,7 +386,7 @@ class VSDCOcrEngine:
         """
         if engine is None:
             engine = _create_ocr_engine()
-        if not engine:
+        if not engine or not _ensure_winrt():
             return {"text": "", "lines": [], "words": [], "latency_ms": 0.0}
 
         # Save PIL image to uncompressed BMP in memory (instant memcpy, 0.2ms vs 50ms PNG)

@@ -15,9 +15,6 @@ import time
 import re
 from typing import Dict, List, Optional, Tuple, Any, Callable
 
-from PIL import Image
-
-import comtypes.client
 from .vsdc_crosshairs import match_url_crosshair, CrosshairDefinition, ALL_CROSSHAIRS, get_crosshair
 from .vsdc_ocr import VSDCOcrEngine
 from core.capture import uia_text as sgt_uia_text
@@ -210,7 +207,7 @@ class VSDCRouter(SgtLink):
 
         self._uia = None
         self._uia_client = None
-        self._init_uia()
+        self._uia_initialized = False
 
         # Per-window session registry (see _WindowSession above) — one entry
         # per foreground hwnd VSDC has ever watched, so two different windows
@@ -422,6 +419,8 @@ class VSDCRouter(SgtLink):
             self._mode_247 = MODE_LIVE if vsdc247 else MODE_OFF
         self._247_only = self._env_247_only or (bool(vsdc247) and not vsdc and not vsdc_x)
         self._engines_off = not (vsdc or vsdc_x or vsdc247 or sgt_on) and not self._env_247_only
+        if not self._sgt_alone and (vsdc or vsdc_x or vsdc247):
+            self._ensure_uia()
 
         # VSDC247-V verifier engine switch (env override for tests only)
         env_verify = os.environ.get("VSDC247_VERIFY")
@@ -968,6 +967,7 @@ class VSDCRouter(SgtLink):
     def _save_login_evidence(self, username: str, img, hwnd: int = 0) -> str:
         """Saves the exact login frame that was OCR'd (username filled, password not read)."""
         try:
+            from PIL import Image
             if not isinstance(img, Image.Image):
                 return ""
             out_dir = os.path.join(tempfile.gettempdir(), "sera_vsdc247_evidence")
@@ -1006,6 +1006,7 @@ class VSDCRouter(SgtLink):
 
     def _record_login_frame(self, hwnd: int, username: str, img, portal: str = "", client_id=None) -> str:
         """Saves the exact login frame (UID typed in) and records it for this window session."""
+        from PIL import Image
         if not hwnd or not username or not isinstance(img, Image.Image):
             return ""
         clean_user = str(username).strip().upper()
@@ -1324,10 +1325,16 @@ class VSDCRouter(SgtLink):
         session = self._get_or_create_session(hwnd)
         session.assembler.update_identity(**kwargs)
 
+    def _ensure_uia(self):
+        if self._uia is None and not getattr(self, "_uia_initialized", False):
+            self._init_uia()
+
     def _init_uia(self):
+        self._uia_initialized = True
         try:
             import sys
             import os
+            import comtypes.client
             if getattr(sys, "frozen", False):
                 import tempfile
                 gen_dir = os.path.join(tempfile.gettempdir(), "comtypes_gen")
@@ -1377,7 +1384,10 @@ class VSDCRouter(SgtLink):
         Reads the active browser address bar URL in < 0.5ms via UIAutomationCore.
         Uses per-HWND UIA address bar element caching for sub-0.2ms retrieval.
         """
-        if not self._uia or not hwnd:
+        if not hwnd:
+            return None
+        self._ensure_uia()
+        if not self._uia:
             return None
         # One helper for both readers (the reader v2's lanes call it on their own threads).
         return sgt_uia_text.address_bar_here(self._uia, self._uia_client, hwnd, self._cached_address_elements)

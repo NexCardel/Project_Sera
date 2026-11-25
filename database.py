@@ -134,9 +134,9 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
             conn.execute("PRAGMA foreign_keys = ON;")
             conn.execute("PRAGMA journal_mode = WAL;")
             conn.execute("PRAGMA synchronous = NORMAL;")
-            conn.execute("PRAGMA cache_size = -64000;")       # 64MB RAM page cache
+            conn.execute("PRAGMA cache_size = -8000;")        # 8MB RAM page cache
             conn.execute("PRAGMA temp_store = MEMORY;")        # In-memory temporary tables & sorts
-            conn.execute("PRAGMA mmap_size = 268435456;")      # 256MB memory-mapped fast reads
+            conn.execute("PRAGMA mmap_size = 33554432;")       # 32MB memory-mapped reads
             yield conn
             conn.commit()
             if conn.total_changes:
@@ -201,7 +201,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
             conn.execute("PRAGMA foreign_keys = ON;")
             conn.execute("PRAGMA journal_mode = WAL;")
             conn.execute("PRAGMA synchronous = NORMAL;")
-            conn.execute("PRAGMA cache_size = -32000;")       # 32MB RAM page cache
+            conn.execute("PRAGMA cache_size = -4000;")        # 4MB RAM page cache
             conn.execute("PRAGMA temp_store = MEMORY;")
             yield conn
             conn.commit()
