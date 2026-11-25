@@ -71,6 +71,21 @@ def test_typing_filters_live_after_the_debounce(world):
     assert _shown_ids(win) == [ids["B"]]
 
 
+def test_columns_fit_their_content_and_hold_while_searching(world):
+    db, ids, win = world
+    t = win.results_table
+    n = len(win._current_mcl_cols)
+    widths = [t._spec(c)["width"] for c in range(n)]
+    for c in range(n):
+        assert widths[c] == max(min(t.content_width(c), win.CONTENT_CAP), t._spec(c)["minimum"] or 0)
+        assert t._spec(c)["max_share"] is None
+    assert t._spec(n)["width"] is None                                   # Filing status flexes
+    QTest.keyClicks(win.search_box, "Bravo")
+    QTest.qWait(300)
+    assert _shown_ids(win) == [ids["B"]]
+    assert [t._spec(c)["width"] for c in range(n)] == widths             # no jump while typing
+
+
 def test_search_matches_any_column_value(world):
     db, ids, win = world
     QTest.keyClicks(win.search_box, "ABCDE1003F")                        # a PAN, not a name
@@ -324,10 +339,11 @@ def test_every_column_sorts(world):
 
 # ---- R1.1/R1.6 header + the actions act on the intended client ------------------------------
 
-def test_header_is_every_visible_mcl_column_plus_services(world):
+def test_header_is_every_visible_mcl_column_plus_filing_status(world):
     db, ids, win = world
-    assert _header(win) == [c["label"] for c in db.get_mcl_columns()] + ["Services"]
-    services_col = _col(win, "Services")
+    assert _header(win) == [c["label"] for c in db.get_mcl_columns()] + ["Filing status"]
+    # with nothing tracked yet the cell falls back to the client's services
+    services_col = _col(win, "Filing status")
     assert win.results_table.item(_row_of(win, ids["A"]), services_col).text() == "GST, Income Tax"
     assert win.results_table.item(_row_of(win, ids["B"]), services_col).text() == ""
 

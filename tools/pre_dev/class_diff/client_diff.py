@@ -142,7 +142,7 @@ class Side:
         for i, e in enumerate(self.fl):
             if e["parent"] >= 0:
                 self.kids.setdefault(e["parent"], []).append(i)
-        self.raw = render._comp_docs(rec)[0]
+        self.raw = render._comp_docs(rec, split=False)[0]     # every node, indexed like rec["nodes"]
         self.pc = sm.page_containers(self.raw, "all")
         self.comp = composites(self.fl)
         roots = [i for i, e in enumerate(self.fl) if e["parent"] < 0 and self.rect(i)]
