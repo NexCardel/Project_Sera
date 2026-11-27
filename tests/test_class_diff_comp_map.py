@@ -141,6 +141,64 @@ def test_same_input_same_bytes_and_no_external_url():
     assert not re.search(r"(?:src|href)=[\"']?https?://", a)
 
 
+# ---------------------------------------------------------------- layers: what was drawn over the page
+
+def _menu_read(paragraph=False):
+    """A nav bar whose open menu drops out of its list item over the welcome line under the bar."""
+    nodes = [{"parent": -1, "type_name": "Group", "name": "", "cls": "", "rect": [0, 0, 800, 100]},         # 0 nav bar
+             {"parent": 0, "type_name": "ListItem", "name": "", "cls": "menu", "rect": [100, 10, 100, 40]},   # 1
+             {"parent": 1, "type_name": "Text", "name": "Services", "cls": "", "rect": [110, 20, 80, 20]},    # 2
+             {"parent": 1, "type_name": "Menu", "name": "", "cls": "smenu", "rect": [100, 50, 400, 120]},     # 3
+             {"parent": 3, "type_name": "Text", "name": "Cash ledger", "cls": "", "rect": [110, 110, 120, 20]},
+             {"parent": 3, "type_name": "Text", "name": "Credit ledger", "cls": "", "rect": [300, 60, 120, 20]},
+             {"parent": -1, "type_name": "Group", "name": "", "cls": "", "rect": [0, 100, 800, 500]},       # 6 body
+             {"parent": 6, "type_name": "Text", "name": "Welcome to the portal", "cls": "", "rect": [100, 110, 300, 20]},
+             {"parent": 6, "type_name": "Text", "name": "Due list", "cls": "", "rect": [10, 400, 200, 20]}]
+    if paragraph:
+        nodes += [{"parent": 6, "type_name": "Group", "name": "", "cls": "", "rect": [10, 300, 500, 60]},  # 9
+                  {"parent": 9, "type_name": "Text", "name": "A long note that wraps over three lines ending in",
+                   "cls": "", "rect": [10, 300, 500, 60]},
+                  {"parent": 9, "type_name": "Hyperlink", "name": "Continue", "cls": "", "rect": [300, 340, 80, 20]}]
+    return {"page": "fictional.example/menu", "title": "T", "docs": [nodes]}
+
+
+def test_an_open_menu_over_the_page_is_lifted_onto_its_own_layer():
+    _, rec = _comp([_menu_read(), _menu_read()])
+    html, summary = comp_map.build(rec, "fixture.json")
+    data = _data(html)
+    assert summary["layers"] == 1 and len(data["layers"]) == 1
+    lay = data["layers"][0]
+    assert lay["t"] == "Menu" and lay["items"] == 2 and lay["over"] == 1 and lay["name"] == "Cash ledger"
+    on_layer = {data["items"][str(e["k"])]["text"] for e in data["els"] if e.get("L") == 1}
+    assert on_layer == {"Cash ledger", "Credit ledger"}
+    on_page = {data["items"][str(e["k"])]["text"] for e in data["els"] if not e.get("L")}
+    assert {"Services", "Welcome to the portal", "Due list"} <= on_page
+
+
+def test_layer_pages_come_after_the_actual_pages():
+    """One actual page: its first layer is page 2; two actual pages: page 3 (the page draws real_pages + n)."""
+    _, rec = _comp([_menu_read()])
+    assert _data(comp_map.build(rec, "fixture.json")[0])["real_pages"] == 1
+    rec["pages"] = rec["pages"] + [dict(rec["pages"][0], page=2)]
+    html = comp_map.build(rec, "fixture.json")[0]
+    assert _data(html)["real_pages"] == 2
+    assert "const no = REAL + L.n;" in html
+
+
+def test_a_link_inside_a_wrapped_paragraph_is_not_a_layer():
+    _, rec = _comp([_menu_read(paragraph=True)])
+    data = _data(comp_map.build(rec, "fixture.json")[0])
+    assert [lay["t"] for lay in data["layers"]] == ["Menu"]
+    assert not any(e.get("L") for e in data["els"] if data["items"][str(e["k"])]["text"] == "Continue")
+
+
+def test_texts_that_never_show_at_the_same_moment_are_not_layers():
+    """The fixture's popup comes and goes; nothing overlaps at one moment: no layer, nothing moved."""
+    _, rec = _comp()
+    data = _data(comp_map.build(rec, "fixture.json")[0])
+    assert data["layers"] == [] and not any(e.get("L") for e in data["els"])
+
+
 # ---------------------------------------------------------------- loading old and new files
 
 def test_capture_file_is_rebuilt_and_old_comp_uses_its_capture(tmp_path):

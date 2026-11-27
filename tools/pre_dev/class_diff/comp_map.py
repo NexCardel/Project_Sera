@@ -13,6 +13,10 @@ with the renderer's looks (core/uia_render/render.py: same boxes, same texts, sa
                  appeared, changed or went away at that step lit up.
   What happened  the timeline in plain words: "+5 s: 3 new items appeared: July, August, September".
   Click an item  a plain card: what it is, when it appeared, whether it is still there, the values it showed.
+  Layers         a part of the page drawn OVER another part when it was read (an open menu, a popup) is
+                 taken off the page and drawn on the next page below it (one page per layer), so its text
+                 no longer lies on the text under it; a dashed outline on the actual page marks where it sat
+                 (find_layers).
   Structure      items whose shape is in the page link's structure file (page_structure.py: nodes
                  client_diff.py found on one client only, that no repetition finder explains) get a
                  dashed pink frame, picked ones a solid one, and the card says so.
@@ -165,6 +169,106 @@ def timeline(rec, items):
     return rows
 
 
+# ---------------------------------------------------------------- layers: what was drawn over the page
+
+OVERLAP_MIN = 0.5       # two texts overlap when they share more than half the smaller one (render._overlaps)
+
+
+def _hits(r, box) -> bool:
+    """A node's rect and a box [x, y, w, h] share some area."""
+    return (r is not None and min(r[0] + r[2], box[0] + box[2]) > max(r[0], box[0])
+            and min(r[1] + r[3], box[1] + box[3]) > max(r[1], box[1]))
+
+
+def _overlap(a, b) -> bool:
+    ix = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    iy = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    return ix > 0 and iy > 0 and ix * iy > OVERLAP_MIN * min(a[2] * a[3], b[2] * b[3])
+
+
+def _chain(i, nodes):
+    """i, its parent, ... up to its root."""
+    out, seen = [], set()
+    while 0 <= i < len(nodes) and i not in seen:
+        out.append(i)
+        seen.add(i)
+        i = nodes[i]["p"]
+    return out
+
+
+def _coexist(ra, rb) -> bool:
+    """Two seen runs share a snapshot (else one replaced the other: that is time, not a layer)."""
+    return any(a1 <= b2 and b1 <= a2 for a1, a2 in ra for b1, b2 in rb)
+
+
+def _side(path, other_box, nodes):
+    """(R, spilled): R = the highest node on path (bottom-up, below the common ancestor) whose box reaches
+    the other text. spilled = R's parent on that path does not reach it, so R sticks out of its parent the
+    way an open menu or popup does."""
+    for j in range(len(path) - 1, -1, -1):
+        if _hits(nodes[path[j]]["rect"], other_box):
+            return path[j], j < len(path) - 1
+    return path[0], False
+
+
+def find_layers(nodes, els, comp, line_h=None):
+    """The parts of the page drawn OVER other parts (an open menu, a popup) when the read was taken.
+    For two texts that overlap at the same moment: the subtree that spills out of its parent and reaches
+    the other text is the layer (both spill: the smaller one; neither: the later one, drawn last - but not
+    when one text runs over several lines (taller than 1.5 line_h): that is a wrapped paragraph with a link
+    flowing inside it, not a layer). Nested layers fold into the outer one. Returns [{root, ks, over}],
+    ks = the drawn element keys of the layer."""
+    texts = [e for e in els if e["kind"] == "text"]
+    roots, over = set(), {}
+    for ai, a in enumerate(texts):
+        for b in texts[ai + 1:]:
+            ka, kb = a["k"], b["k"]
+            ba, bb = nodes[ka]["rect"], nodes[kb]["rect"]
+            if ka == kb or not _overlap(ba, bb) or not _coexist(comp[ka]["seen"], comp[kb]["seen"]):
+                continue
+            pa, pb = _chain(ka, nodes), _chain(kb, nodes)
+            common = set(pa) & set(pb)
+            pa = [i for i in pa if i not in common]
+            pb = [i for i in pb if i not in common]
+            if not pa or not pb:                    # one inside the other: not two layers
+                continue
+            ra, sa = _side(pa, bb, nodes)
+            rb, sb = _side(pb, ba, nodes)
+            if sa != sb:
+                r, under = (ra, kb) if sa else (rb, ka)
+            elif sa:
+                area = lambda i: nodes[i]["rect"][2] * nodes[i]["rect"][3]
+                r, under = (ra, kb) if (area(ra), -ra) < (area(rb), -rb) else (rb, ka)
+            elif line_h and max(ba[3], bb[3]) > 1.5 * line_h:
+                continue
+            else:
+                r, under = (ra, kb) if ra > rb else (rb, ka)
+            roots.add(r)
+            over.setdefault(r, set()).add(under)
+    top = {r for r in roots if not any(i in roots for i in _chain(r, nodes)[1:])}
+    for r in roots - top:                           # nested: the outer layer covers what the inner did
+        outer = next(i for i in _chain(r, nodes)[1:] if i in top)
+        over.setdefault(outer, set()).update(over.get(r, ()))
+    of = {}
+    for e in els:
+        hit = next((i for i in _chain(e["k"], nodes) if i in top), None)
+        if hit is not None:
+            of.setdefault(hit, []).append(e["k"])
+    out = []
+    for r in sorted(top):
+        ks = sorted(set(of.get(r, [])))
+        under = {k for k in over.get(r, ()) if k not in ks}
+        if ks:
+            out.append({"root": r, "ks": ks, "over": len(under)})
+    return out
+
+
+def _layer_name(root, ks, nodes):
+    """A short name: the root's own text, else its first drawn text."""
+    t = nodes[root]["name"].strip() or next((nodes[k]["text"] for k in ks if nodes[k].get("text")), "")
+    return _short(t)
+
+
 # ---------------------------------------------------------------- build
 
 def _structure(rec, folder=None):
@@ -214,6 +318,15 @@ def build(rec, source="", note="", structure_dir=None):
     for e in els:
         e.pop("muted", None)          # the map draws its own story classes
         e.pop("att", None)
+    layers = []
+    for li, lay in enumerate(find_layers(nodes, els, comp, lh), 1):
+        mine = [e for e in els if e["k"] in set(lay["ks"])]
+        for e in mine:
+            e["L"] = li
+        x0, y0 = min(e["x"] for e in mine), min(e["y"] for e in mine)
+        layers.append({"n": li, "t": nodes[lay["root"]]["type"], "name": _layer_name(lay["root"], lay["ks"], nodes),
+                       "items": len(lay["ks"]), "over": lay["over"], "root": lay["root"], "x": x0, "y": y0,
+                       "w": max(e["x"] + e["w"] for e in mine) - x0, "h": max(e["y"] + e["h"] for e in mine) - y0})
     steps = timeline(rec, items)
     flags = [info[str(k)] for k in drawn]
     summary = {"items": len(drawn), "snapshots": n_snap,
@@ -222,12 +335,14 @@ def build(rec, source="", note="", structure_dir=None):
                "approx": sum(1 for f in flags if f["approx"]),
                "structure": sum(1 for f in flags if f.get("structure")),
                "picked": sum(1 for f in flags if (f.get("structure") or {}).get("picked")),
-               "steps_with_change": sum(1 for s in steps if s["kind"] == "change")}
+               "steps_with_change": sum(1 for s in steps if s["kind"] == "change"),
+               "layers": len(layers)}
     log = rec.get("log") or []
     data = {"page": str(rec.get("page") or ""), "browser": str(rec.get("browser") or ""),
             "session": str(rec.get("session") or ""), "source": source, "note": note,
             "settled": str(rec.get("settled_at") or ""), "watched": secs(log[-1].get("snapshot")) if log else 0.0,
-            "W": W, "H": H, "lineH": lh, "els": els, "items": info, "steps": steps, "summary": summary}
+            "W": W, "H": H, "lineH": lh, "els": els, "items": info, "steps": steps, "summary": summary,
+            "layers": layers, "real_pages": max(1, len(rec.get("pages") or []))}
     blob = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":")).replace("</", "<\\/")
     return TEMPLATE.replace("/*DATA*/null", blob), summary
 
@@ -256,7 +371,7 @@ def main(argv=None):
     render.write_html(out, html)
     print(f"page map: {s['items']} items over {s['snapshots']} snapshots; {s['late']} appeared later, "
           f"{s['gone']} went away, {s['back']} came back, {s['changed']} changed value; "
-          f"{s['steps_with_change']} steps with a visible change")
+          f"{s['steps_with_change']} steps with a visible change; {s['layers']} layer(s) drawn over the page")
     if note:
         print(f"  ({note})")
     print(f"-> {out}")
@@ -364,6 +479,12 @@ TEMPLATE = r"""<!doctype html>
   .n.hot { outline:3px solid var(--hl) !important; z-index:6; opacity:1 !important; }
   body.all .n.struct { outline:2px dashed #c2255c; outline-offset:2px; }
   body.all .n.struct.picked { outline-style:solid; }
+  /* layers: what was drawn over the page, each on its own page */
+  .layerhead { margin:22px 0 8px; padding-top:12px; border-top:2px solid #7048e8; display:flex; flex-direction:column; gap:2px; }
+  .layerhead b { font-size:14px; color:#5b37c8; }
+  .ph { position:absolute; z-index:4; border:2px dashed #7048e8; background:rgba(112,72,232,.06); cursor:pointer; }
+  .ph span { position:absolute; right:-2px; bottom:100%; font:11px/1.3 system-ui, sans-serif; color:#fff; background:#7048e8;
+             border-radius:4px 4px 0 0; padding:1px 6px; white-space:nowrap; }
   #tip { position:fixed; z-index:40; pointer-events:none; background:#222; color:#fff; font:12px/1.4 system-ui, sans-serif;
          padding:5px 8px; border-radius:4px; max-width:360px; display:none; }
 </style>
@@ -380,7 +501,7 @@ TEMPLATE = r"""<!doctype html>
   </div>
 </header>
 <div class="layout">
-  <div class="pagewrap"><div class="page" id="page"></div></div>
+  <div class="pagewrap" id="wrap"><div class="page" id="page"></div></div>
   <aside>
     <section class="card" id="item"><h2>Selected item</h2><div class="empty">Click any item on the page to see its story.</div></section>
     <section class="card"><h2>What happened</h2><ol class="steps" id="steps"></ol>
@@ -426,16 +547,42 @@ chip(S.late, 'appeared later', 'var(--late)');
 chip(S.gone, 'went away', 'var(--gone)');
 chip(S.back, 'came back', 'var(--back)');
 chip(S.changed, 'changed value', 'var(--chg)');
+if (S.layers) chip(S.layers, S.layers === 1 ? 'layer drawn over the page (on the next page)' : 'layers drawn over the page (on the next pages)', '#7048e8');
 if (S.structure) chip(S.structure, 'in the page structure (' + S.picked + ' picked)', '#c2255c');
 if (D.note) chips.appendChild(mk('span', 'chip meta', D.note));
 
-// the page, drawn once
+// the page, drawn once; each layer (an open menu or popup drawn over the page) on a page of its own
 page.style.width = D.W + 'px'; page.style.height = D.H + 'px';
+const wrap = document.getElementById('wrap');
+const PAGES = [page], HEADS = [], PHS = [];
+function layerLabel(L) { return (KIND[L.t] || L.t.toLowerCase()) + (L.name ? ' “' + L.name + '”' : ''); }
+// each layer is extracted onto a page after the actual page(s): with 2 real pages the first layer is page 3
+const REAL = D.real_pages || 1;
+const realName = REAL === 1 ? 'page 1' : 'pages 1-' + REAL;
+for (const L of D.layers) {
+  const no = REAL + L.n;
+  const head = mk('div', 'layerhead');
+  head.appendChild(mk('b', null, 'Page ' + no + ' · layer ' + L.n + ': ' + layerLabel(L) + ' (' + L.items + (L.items === 1 ? ' item)' : ' items)')));
+  head.appendChild(mk('span', 'meta', 'Open over the actual page when it was read, covering ' + L.over + (L.over === 1 ? ' item' : ' items')
+    + '; taken off ' + realName + ' above (the dashed outline there marks where it sat).'));
+  wrap.appendChild(head); HEADS.push(head);
+  const pg = mk('div', 'page');
+  pg.style.width = L.w + 'px'; pg.style.height = L.h + 'px';
+  wrap.appendChild(pg); PAGES.push(pg);
+  const ph = mk('div', 'ph');
+  ph.style.left = L.x + 'px'; ph.style.top = L.y + 'px'; ph.style.width = L.w + 'px'; ph.style.height = L.h + 'px';
+  ph.title = 'Layer ' + L.n + ' (' + layerLabel(L) + ') was drawn over here: it is on page ' + no + ' below (click to go there)';
+  ph.appendChild(mk('span', null, 'Layer ' + L.n + ' → page ' + no));
+  ph.addEventListener('click', ev => { ev.stopPropagation(); head.scrollIntoView({behavior: 'smooth', block: 'start'}); });
+  page.appendChild(ph); PHS.push(ph);
+}
 const DIVS = [];   // {e, it, div, sp}
 for (const e of D.els) {
   const it = D.items[e.k];
   const div = mk('div', 'n ' + e.kind + ' ' + e.t);
-  div.style.left = e.x + 'px'; div.style.top = e.y + 'px'; div.style.width = e.w + 'px'; div.style.height = e.h + 'px';
+  const L = e.L ? D.layers[e.L - 1] : null;
+  const x = L ? e.x - L.x : e.x, y = L ? e.y - L.y : e.y;
+  div.style.left = x + 'px'; div.style.top = y + 'px'; div.style.width = e.w + 'px'; div.style.height = e.h + 'px';
   div.dataset.k = e.k;
   let sp = null;
   if (e.kind === 'box') {
@@ -456,7 +603,7 @@ for (const e of D.els) {
   if (it.back && !it.gone) div.classList.add('back');
   if (it.changes && e.kind === 'text') div.appendChild(mk('span', 'badge', String(it.changes)));
   if (it.structure) { div.classList.add('struct'); if (it.structure.picked) div.classList.add('picked'); }
-  page.appendChild(div);
+  PAGES[e.L || 0].appendChild(div);
   DIVS.push({e, it, div, sp});
 }
 function fit(d) {
@@ -503,9 +650,12 @@ function paint() {
       d.div.classList.remove('off', 'now-new', 'now-chg', 'now-gone');
       if (d.sp && !d.e.icon && d.sp.textContent !== d.e.txt) { d.sp.textContent = d.e.txt; fit(d); }
     }
+    for (const ph of PHS) ph.style.display = '';
     document.getElementById('when').textContent = 'Every item the page showed, from start to ' + when(N - 1);
     return;
   }
+  // a layer's outline on the actual page only while some of its items are there
+  PHS.forEach((ph, i) => { ph.style.display = DIVS.some(d => d.e.L === i + 1 && at(d.it.seen, cur)) ? '' : 'none'; });
   LIS[cur] && LIS[cur].classList.add('cur');
   const s = D.steps[cur];
   for (const d of DIVS) {
@@ -556,8 +706,10 @@ function storyLine(it) {
   return out.join(' · ') + (it.approx ? ' (times approximate)' : '');
 }
 function select(k) {
-  for (const h of page.querySelectorAll('.hot')) h.classList.remove('hot');
-  for (const d of DIVS) if (String(d.e.k) === String(k)) d.div.classList.add('hot');
+  for (const h of wrap.querySelectorAll('.hot')) h.classList.remove('hot');
+  for (const d of DIVS) if (String(d.e.k) === String(k)) {
+    d.div.classList.add('hot');
+  }
   const it = D.items[k];
   card.textContent = '';
   card.appendChild(mk('h2', null, 'Selected item'));
@@ -581,8 +733,8 @@ function select(k) {
   det.appendChild(mk('pre', null, JSON.stringify(it.tech, null, 1)));
   card.appendChild(det);
 }
-page.addEventListener('click', ev => { const t = ev.target.closest('.n'); if (t) select(t.dataset.k); });
-page.addEventListener('mousemove', ev => {
+wrap.addEventListener('click', ev => { const t = ev.target.closest('.n'); if (t) select(t.dataset.k); });
+wrap.addEventListener('mousemove', ev => {
   const t = ev.target.closest('.n');
   if (!t) { tip.style.display = 'none'; return; }
   const it = D.items[t.dataset.k];
@@ -591,7 +743,7 @@ page.addEventListener('mousemove', ev => {
   tip.style.left = Math.min(ev.clientX + 14, innerWidth - 370) + 'px';
   tip.style.top = (ev.clientY + 16) + 'px';
 });
-page.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+wrap.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
 setMode('all');
 </script>
 </body>
