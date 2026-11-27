@@ -68,6 +68,7 @@ the snapshots of one visit to one page. In experiment 1 the snapshots of a captu
 | – | **Card match, groups, decode** | Compares the cards of a record set node by node; groups and generalizes them. | Built 2026-11-16 to 11-25. Section 6.9.1. |
 | – | **Page map, comp page pages, changelog** | A comp page over time; one link showing several screens; reads stored as diffs. | Built 2026-11-19 to 11-24. Sections 6.9.2-6.9.3. |
 | – | **Page diff, client diff, page structure file** | The same link for two clients: what differs, and why. | Built 2026-11-25. Section 6.9.4. |
+| 6 | **Position vs serial pairing** | Two clients' nodes paired by boxes, by order, or both, scored on blinded sure pairs. | Run 2026-11-26. Section 6.10. |
 
 Pre-dev tests (2026-11-25): 156 test functions in 11 files (`tests/test_class_diff_*.py`). Not run for
 this note. The October count was 71 pass (cards 29, render 16, align 26), with one cards test failing for
@@ -623,6 +624,75 @@ uses its sibling groups as a repetition finder.
 - Fix the shape map privacy note (the Example column).
 - Write the picker blueprint Part, from the two prototypes, together with the "prove" step (run a picked
   rule over the whole corpus before it is saved).
+
+### 6.10 Experiment 6: pairing by position or by serial order? (2026-11-26)
+
+**The question (SDIS v2, concept 3).** Can two clients' pages be paired by the nodes' screen boxes (what the
+rendered page shows), and is that better than the serial pairing `core/sdis/align.py` does (shape and text,
+in page order)? The rendered HTML is drawn from the UIA `rect` fields, so it holds nothing the JSON lacks.
+The real question is geometry against order. Script: `exp_geo_vs_serial.py` (pre-dev). Test:
+`tests/test_class_diff_geo_vs_serial.py` (harness only, 5 pass).
+
+**Truth with no hand labelling ("leave anchors out").** There are two truth sets:
+- **Page-unique texts:** a text leaf whose (shape, text) occurs once on each page, present and boxed on both,
+  is paired with its twin.
+- **In-card look-alikes:** the case P15 lives in. Twin cards are cards whose page-unique texts (the card key)
+  all fall in one card on the other page. Inside twin cards, a text unique within the card but repeated on
+  the page (a label in every card) is paired with its twin.
+
+The truth is split into 5 folds. Each fold's texts are **blinded**: on A "x" + the text's pattern, on B
+"y" + the pattern. So they never match as text but keep their value type, which is what a differing client
+value looks like. Every method pairs the whole page, and only blinded nodes are scored.
+
+**Methods.** A same element type is required by every geometric method.
+- **serial:** align + pair_moved with `_column` off.
+- **serial+col:** as shipped.
+- **serial+y:** the anchor-relative Y term from exp_anchor_y, W = 1.
+- **geo-abs:** boxes against the page's first node, closest first (greedy).
+- **geo-shape:** geo-abs, but a pair must also share its shape.
+- **geo-anchor:** offset from the nearest unique-text anchor, carried to the anchor's twin.
+- **serial+rescue:** as shipped, then only serial's leftovers are paired by geometry (same shape, offset
+  from the nearest serially paired node).
+
+**Data.** Every local capture: 3 ITR itrStatus pages (2 Edge, 1 Chrome) and 2 GSTR-3B pages (Chrome, 2
+clients by GSTIN). That is 8 directed pairs, 314 page-unique and 175 in-card truth pairs. `client_ids`
+returns nothing on the ITR pages, so their clients are unconfirmed. Section 6.3 says the two Edge captures
+are two clients.
+
+| Method | Page-unique (314) | of which shifted > 4 px (170) | In-card look-alikes (175) | of which shifted (130) | Wrong / unpaired (all) | ms per run |
+|---|---|---|---|---|---|---|
+| serial | 98.7 % | 98.8 % | 96.6 % | 95.4 % | **0** / 10 | 5-22 |
+| serial+col (as shipped) | 98.7 % | 98.8 % | 96.6 % | 95.4 % | 0 / 10 | 5-22 |
+| serial+y | 98.7 % | 98.8 % | 96.6 % | 95.4 % | 0 / 10 | 5-23 |
+| geo-abs | 77.1 % | 57.6 % | 55.4 % | 40.0 % | 133 / 17 | 80-510 |
+| geo-shape | 99.4 % | 98.8 % | 56.6 % | 41.5 % | 78 / 0 | 180-1000 |
+| geo-anchor | 99.0 % | 98.2 % | 79.4 % | 72.3 % | 35 / 4 | 75-460 |
+| **serial+rescue** | **100 %** | 100 % | **100 %** | 100 % | 0 / 0 | 9-44 |
+
+**Reading.**
+- **Pure geometry is not usable.** It is perfect where nothing shifted (100 % on every unshifted pair). But
+  about half the truth pairs shifted by more than 4 px between clients or browsers. On shifted look-alikes
+  geometry picks the **neighbouring card**: the wrong partner sits 367-389 px from the twin, one card step.
+  Its failures are **wrong pairs** (silent errors). Serial's failures are **unpaired** (an honest "not
+  found").
+- **For page-unique (fixed) nodes the two are equal** once geometry is told the shape (99.4 % vs 98.7 %). So
+  for fixed nodes geometry is a valid second witness, not a replacement.
+- **The geometric tie-breaks in the shipped align never changed a pair:** `_column` and the anchor-Y term
+  gave the same pairs as no geometry at all. This agrees with the anchor-Y result in section 6.7.
+- **Serial first, geometry for the leftovers** paired all 489 truth pairs with no error, at about twice
+  serial's time.
+- **Speed.** Serial is the cheapest. The geometric methods here are naive all-pairs greedy in pure Python. A
+  spatial index would cut their cost, but not below serial's.
+
+**Not yet proved, so not built.**
+- **Over-pairing.** serial+rescue pairs every leftover of the smaller page: 429 pairs where serial made 409.
+  The truth sets only hold nodes that have a twin, so a pair forced between two nodes that are each truly
+  one-sided (an extra card on A, an unrelated notice of the same shape on B) is never scored.
+- **A guard needs a measured rule.** The rescue needs either a measured distance cut-off (rule 3) or a
+  structural guard: pair a leftover only under parents that are already paired. That needs a real page
+  pair where both sides hold one-sided content of the same shape.
+- **The sample is small.** It is 2 links and at most 3 sessions per link, with no Firefox, no GST dashboard
+  tiles and no bank cards.
 
 ## 7. Other open SDIS problems (outside the cards work)
 
