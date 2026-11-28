@@ -277,7 +277,7 @@ def _ms(fn: Callable[[], Any]) -> Tuple[Any, int]:
 def read_window(hwnd: int, with_fixture: bool) -> Dict[str, Any]:
     """The address, SGT's lines, the node trees (control and raw) and, for a fixture, key_probe's
     raw read - each timed."""
-    from core.sgt_i.uia_nodes import read_page_nodes
+    from core.capture.uia_nodes import read_page_nodes
     from core.capture.uia_text import read_page_text
     from tools.pre_dev.class_diff import key_probe
 

@@ -380,7 +380,7 @@ class VSDCRouter(SgtLink):
 
 
     def apply_engine_settings(self, vsdc: bool, vsdc_x: bool, vsdc247: bool, sgt: str = "off",
-                              sgt_record: bool = True, sgt_i: bool = False, scc_detect: bool = False,
+                              sgt_record: bool = True, scc_detect: bool = False,
                               sdis_record: bool = True, vsdc247_verify: bool = False) -> None:
         """
         Applies the three Settings -> Tracker switches, live (no restart):
@@ -400,13 +400,12 @@ class VSDCRouter(SgtLink):
         SGT (off / live) is the fourth switch (core/sgt/router_link). Live is the capture engine and
         normally runs alone (the other three off): it reads every in-scope page with no crosshair
         routing, the same way VSDC247 works alone. A stored "shadow" (retired) is live. SGT_MODE
-        overrides it. SGT-I (sgt_i) is SGT's Intelligence half: it only watches what SGT reads and
-        never changes a capture. SCC-U (scc_detect) likewise only watches SGT's reads, for Income
-        Tax logins.
+        overrides it. SCC-U (scc_detect) only watches SGT's reads, for Income Tax logins, and never
+        changes a capture.
 
         VSDC247-V (vsdc247_verify) is the independent SGT verifier (plan section 7).
         """
-        sgt_on = self._apply_sgt_switches(sgt, sgt_record, sgt_i, scc_detect, sdis_record)
+        sgt_on = self._apply_sgt_switches(sgt, sgt_record, scc_detect, sdis_record)
         self._sgt_alone = sgt_on and not (vsdc or vsdc_x or vsdc247) and not self._env_247_only
         env_mode = os.environ.get("VSDC247_MODE", "").strip().lower()
         self._vsdc_x_enabled = bool(vsdc_x)
@@ -433,7 +432,7 @@ class VSDCRouter(SgtLink):
         engines = (f"engines: VSDC={'on' if vsdc else 'off'} | VSDC-X={'on' if vsdc_x else 'off'} | "
                    f"VSDC247={self._mode_247.upper()}"
                    f"{' (works alone)' if self._247_only else ''} | SGT={self._sgt_mode.upper()}"
-                   f"{' (works alone)' if self._sgt_alone else ''} | SGT-I={'on' if sgt_i else 'off'} | "
+                   f"{' (works alone)' if self._sgt_alone else ''} | "
                    f"VSDC247-V={'on' if self._verifier_enabled else 'off'}"
                    f"{' - ALL OFF' if self._engines_off else ''}")
         print(f"[VSDC] {engines}")

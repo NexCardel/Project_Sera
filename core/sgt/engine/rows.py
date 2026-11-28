@@ -2,7 +2,7 @@
 core/sgt/engine/rows.py - tracker rows
 ======================================
 The outbox, the dataset rules a row must pass before it is written, the tracker key, and the payload
-a row is written as (with SGT-I's enrichment and the VSDC247-V verification section).
+a row is written as (with the VSDC247-V verification section).
 """
 
 from __future__ import annotations
@@ -234,12 +234,6 @@ class Rows:
                 "original_author": orig_author,
             },
         }
-        sgt_i = self._sgt_i    # one read (see observe): a failure here would drop this row
-        if sgt_i is not None:
-            # SGT-I's enrichment sits beside the Core's values, in its own key only (14.2 rule 4).
-            extra = sgt_i.enrichment(s.session_id)
-            if extra:
-                payload["raw_payload"]["sgt_i"] = extra
         self._attach_sdis(s, payload)
         self._attach_verifier(s, slot, payload)
         return payload

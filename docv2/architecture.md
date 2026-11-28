@@ -20,7 +20,6 @@ core/
                         choice, capture-worker protocol, worker process, C# worker adapter
   sgt/                  Sera Global Tracker: capture loop, engine (15 part-modules), field specs,
                         evidence, corpus/replay, repair, spec health, digest, SDIS containers
-  sgt_i/                SGT-I intelligence half (page maps, atlas, GPS, ledger, miner) — unhooked
   sdis/                 Sera Distill: recorder, excavator/transfer, mining, alignment, ARN fixer
   scc/                  SCC-U: Income Tax login detection on SGT's reads, the SCC card, guarded save
   rotation/             SCK: failed-login watcher, attempts, new-client creation, guarded save
@@ -39,7 +38,7 @@ ui/
   windows/              SearchWindow (All Clients), ClientDetailWindow, AdminWindow (Manage
                         Clients), TrackerDumpWindow, LTT rules dialog
   dialogs/              Options (unified_settings_dialog), Sera Sync, Audit Log, first run,
-                        recovery, rejoin, DRS config, Distill, SGT lab, MCL/service managers, …
+                        recovery, rejoin, DRS config, Distill, MCL/service managers, …
   os_assist/            the docked desktop cards (DockCard base, SMTI, MECP, SCA, SCA chip, SCK)
   components/kit.py     the UI kit every screen is built from; toast, HUD pill, SCA notice popup
   utils/tokens.py       design tokens (from Mockups/fleet/index.html); theme, ui_scale, responsive
@@ -61,7 +60,7 @@ SUDR/, .restore_points/                     frozen old copies (not used by the a
 | Process | Started by | Role |
 |---------|-----------|------|
 | `Amas_Sera.exe` (or `python main.py`) | user / logon task | The app: Qt UI, databases, sync, login assistance, SGT engine. |
-| `SeraCaptureWorker.exe` | the app (`core/capture/cs_worker.py`) | Every UI Automation read of the browser for SGT, the SDIS recorder and SGT-I flash events. Talks JSON frames over stdin/stdout. Restarted by a supervisor if it stops beating. |
+| `SeraCaptureWorker.exe` | the app (`core/capture/cs_worker.py`) | Every UI Automation read of the browser for SGT and the SDIS recorder. Talks JSON frames over stdin/stdout. Restarted by a supervisor if it stops beating. |
 | `Amas_Sera.exe --capture-worker` | the app, when `capture_worker = process` | The same worker in Python (pickle frames). |
 | `Amas_Sera.exe --sdis-mine …` | Distill dialog → Find datapoints | SDIS mining, admin PC only. |
 | `sera_update_agent.ps1` | SYSTEM scheduled task `\Amas Sera\Updater` | Downloads, verifies and installs updates. |
@@ -102,7 +101,7 @@ SUDR/, .restore_points/                     frozen old copies (not used by the a
 | `VSDCWorker` (QThread) | The capture tick (every 0.35 s): `VSDCRouter.evaluate_tick` → SGT's capture loop. |
 | RemoteReader writer / reader / supervisor | Frames to and from the capture worker process; restarts it. |
 | Capture-row worker | Writes captured rows (`_process_extension_result`) one at a time through the outbox. |
-| SGT-I host, SCC-U host | Read-only copies of pages, own time budget, trip off on error (SGT-I currently never attached). |
+| SCC-U host | Read-only copies of pages, own time budget, trips off on error. |
 | SDIS recorder | Raw-view page reads with its own UIA object; drops reads over 1.5 s. |
 | OS Assist UIA worker, WinEvent hub | All OS Assist UIA calls; window events. |
 | SCA UID-source watch | Reads the picked UID node on a service's UID page. |

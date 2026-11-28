@@ -388,8 +388,8 @@ def documents_with_urls(uia, uia_client, root) -> List[tuple]:
     FindAllBuildCache that caches only IsOffscreen, Value and FrameworkId - no page content.
     Chromium and Gecko give the page's URL as the Document's Value ("" when it gives none). The
     elements keep their live reference, so a Document that passes the scope gate can then be read
-    (core/sgt_i/uia_nodes.read_cached_subtree)."""
-    from core.sgt_i import uia_nodes
+    (core/capture/uia_nodes.read_cached_subtree)."""
+    from core.capture import uia_nodes
 
     condition = uia.CreatePropertyCondition(uia_client.UIA_ControlTypePropertyId, UIA_DOCUMENT_CONTROL_TYPE_ID)
     request = uia_nodes.build_cache_request(uia, False, uia_nodes.URL_ONLY_PROPERTIES)

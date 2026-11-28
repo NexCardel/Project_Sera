@@ -51,7 +51,7 @@ page: the page link the row belongs to (a capture can visit several links; each 
 the previous session that visited the same link). key_matched: "yes" when the element's key was
 found in both sessions (fixed / variable), "no" when only one side has it.
 
-value_type: SGT-I's generic type of the value (pairs.classify_type) plus "period", "label", "sentence",
+value_type: the generic type of the value (core/sdis/drafting.classify_type) plus "period", "label", "sentence",
 "alphanumeric";
 previous_type the same for the previous read. check flags a type that contradicts the status:
 variable with different types (likely misaligned), fixed but data-shaped (may be a coincidence),

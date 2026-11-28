@@ -1,10 +1,10 @@
 """
-core/sgt_i/observation.py - the read-only copy of one page that SGT-I works on
-==============================================================================
-Blueprint 14.2 rule 1: SGT-I gets a COPY of what the Core read and captured, never the Core's
-own objects. An Observation is built on the Core's thread, the moment the Core has resolved a
-page, and is frozen all the way down (mappings become read-only views, lists become tuples),
-so nothing SGT-I does with it can reach back into a session, slot or row.
+core/scc/observation.py - the read-only copy of one page that SCC-U works on
+============================================================================
+SCC-U (and SCK, which shares its host) gets a COPY of what the Core read and captured, never the
+Core's own objects. An Observation is built on the Core's thread, the moment the Core has resolved
+a page, and is frozen all the way down (mappings become read-only views, lists become tuples), so
+nothing the host does with it can reach back into a session, slot or row.
 
 It lives in memory only: the page text in it is never written anywhere by the host.
 """

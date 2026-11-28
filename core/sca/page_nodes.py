@@ -6,7 +6,7 @@ build would not match. Both go through UiaReader.read_docs.
 
 It is the read tools/pre_dev/class_diff/key_probe.py makes (raw view, with the HTML id, class names and
 aria properties that core/sdis/keys.flatten keys on and that selected-row detection needs), moved into
-core because the installer does not ship tools/. It is built from core/sgt_i/uia_nodes's cache request,
+core because the installer does not ship tools/. It is built from core/capture/uia_nodes's cache request,
 so the properties and the password rule are the same: a password box's VALUE is never read.
 
 The reader owns its UIA object (like SdisRecorder): never vsdc_uia_text's shared worker, so SGT's reads
@@ -109,7 +109,7 @@ class UiaReader:
         """The on-screen Documents of a browser window, each a flat pre-order node list ("parent" indexes
         the same list). [] on any failure: a read must never raise into its caller."""
         try:
-            from core.sgt_i import uia_nodes
+            from core.capture import uia_nodes
             uia, client = self._ensure()
             root = uia.ElementFromHandle(hwnd)
             if not root:
@@ -143,7 +143,7 @@ class UiaReader:
         "pw" 0 the watcher does a full read);
         None on any failure (the caller then does a full read)."""
         try:
-            from core.sgt_i import uia_nodes
+            from core.capture import uia_nodes
             uia, client = self._ensure()
             root = uia.ElementFromHandle(hwnd)
             if not root or not automation_id:

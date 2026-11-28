@@ -10,11 +10,9 @@
 //   ["close_lane", hwnd]                    ["beat", worker_now, stats]
 //   ["abandon", hwnd, min_running_sec]      ["result", worker_now, result]   (result.seq = the request's)
 //   ["raw", job_id, hwnd]                   ["gone", seq]
-//   ["flash_watch", hwnd, key]              ["raw", job_id, {docs, ms} | {error}]
-//   ["flash_stop"]                          ["flash", hwnd, kind, lines, age_sec]
-//   ["watch_events", [hwnd...]]             ["echo", payload]
-//   ["echo", payload]                       ["note", text]   ["crash", text]
-//   ["stop"]
+//   ["watch_events", [hwnd...]]             ["raw", job_id, {docs, ms} | {error}]
+//   ["echo", payload]                       ["echo", payload]
+//   ["stop"]                                ["note", text]   ["crash", text]
 //
 // Nothing is written to disk but a crash's stack (logs/capture_worker_fault.log, which Sera copies into
 // hang.log). Notes are counts and times only; the pipe carries page text in memory only.
@@ -30,7 +28,7 @@ namespace SeraCapture
 {
     public static class Program
     {
-        private const double BEAT_SEC = 0.5, SWEEP_SEC = 0.25, FLASH_PUMP_SEC = 0.1;
+        private const double BEAT_SEC = 0.5, SWEEP_SEC = 0.25, BEAT_POLL_SEC = 0.1;
         private const int EXIT_PAUSED = 3;
         private const int MAX_FRAME = 64 * 1024 * 1024;
 
@@ -39,10 +37,6 @@ namespace SeraCapture
         private static readonly AutoResetEvent _wake = new AutoResetEvent(false);
         private static readonly ManualResetEvent _stopping = new ManualResetEvent(false);
         private static PageReader _reader;
-        private static FlashWatcher _flashes;
-        private static readonly List<long> _flashOrder = new List<long>();
-        private static readonly Dictionary<long, string> _flashWindows = new Dictionary<long, string>();
-        private static readonly object _flashLock = new object();
 
         private static string FaultLogPath()
         {
@@ -154,13 +148,6 @@ namespace SeraCapture
                     _reader.RequestRaw(JsonParser.L(msg[2]), value => SendRaw(job, value));
                     break;
                 }
-                case "flash_watch":
-                    FlashWatch(JsonParser.L(msg[1]), JsonParser.S(msg[2]));
-                    break;
-                case "flash_stop":
-                    lock (_flashLock) { _flashWindows.Clear(); _flashOrder.Clear(); }
-                    if (_flashes != null) _flashes.Stop();
-                    break;
                 case "watch_events":
                     // Page-change events (core/capture/page_events) are off unless SERA_CAPTURE_EVENTS=on, because
                     // the desktop-wide WinEvent hook made Edge stop answering UIA in stress tests. This worker
@@ -216,18 +203,6 @@ namespace SeraCapture
             Send(w.EndObject().EndArray());
         }
 
-        private static void FlashWatch(long hwnd, string key)
-        {
-            if (_flashes == null) _flashes = new FlashWatcher(Note);
-            lock (_flashLock)
-            {
-                if (!_flashWindows.ContainsKey(hwnd)) _flashOrder.Add(hwnd);
-                _flashWindows[hwnd] = key;
-                while (_flashOrder.Count > 8) { _flashWindows.Remove(_flashOrder[0]); _flashOrder.RemoveAt(0); }
-            }
-            _flashes.Watch(hwnd, key);
-        }
-
         // ---- the result side ---------------------------------------------------------------------------
 
         private static void ResultsLoop()
@@ -264,26 +239,7 @@ namespace SeraCapture
                     catch (Exception) { w = new JsonWriter(64).BeginArray().String("beat").Num(now).BeginObject().EndObject(); }
                     Send(w.EndArray());
                 }
-                if (_flashes != null) PumpFlashes(now);
-                _stopping.WaitOne(TimeSpan.FromSeconds(FLASH_PUMP_SEC));
-            }
-        }
-
-        private static void PumpFlashes(double now)
-        {
-            List<long> hwnds;
-            lock (_flashLock) hwnds = _flashOrder.ToList();
-            foreach (long hwnd in hwnds)
-            {
-                List<Flash> caught;
-                try { caught = _flashes.Take(hwnd); }
-                catch (Exception) { caught = new List<Flash>(); }
-                foreach (var f in caught)
-                {
-                    var w = new JsonWriter(1024).BeginArray().String("flash").Int(hwnd).String(f.Kind);
-                    Nodes.WriteLines(w, f.Lines);
-                    Send(w.Num(Math.Max(0.0, now - f.Ts)).EndArray());
-                }
+                _stopping.WaitOne(TimeSpan.FromSeconds(BEAT_POLL_SEC));
             }
         }
 

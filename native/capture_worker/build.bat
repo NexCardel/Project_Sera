@@ -12,5 +12,5 @@ if not exist "%CSC%" (
 )
 if not exist bin mkdir bin
 "%CSC%" /nologo /target:exe /platform:anycpu /optimize+ /warn:4 /out:bin\SeraCaptureWorker.exe ^
-  /r:System.Core.dll Uia.cs Json.cs Nodes.cs Scope.cs Backend.cs Reader.cs Flash.cs Program.cs
+  /r:System.Core.dll Uia.cs Json.cs Nodes.cs Scope.cs Backend.cs Reader.cs Program.cs
 exit /b %ERRORLEVEL%

@@ -331,7 +331,7 @@ def test_a_closed_window_ends_its_sgt_sessions(rig):
     assert (HWND, "window closed") in r.sgt.ended
 
 
-def test_sgt_i_can_ask_for_a_read(rig):
+def test_the_engine_can_ask_for_a_read(rig):
     r = rig()
     r.warm()
     r.sgt.want = True

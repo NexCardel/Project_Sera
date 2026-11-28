@@ -76,7 +76,7 @@ search, from capture matching and from SCA.
 
 `app_settings` keys used by the app include: `sca_enabled`, `sca_action_mode`, `sca_max_uses`,
 `clipboard_clear_seconds`, `scc_enabled`, `scc_detect_mode`, `scc_opt1..4_label/_fixed_str`,
-`sck_enabled`, `sgt_mode`, `sgt_record_pages`, `sdis_record`, `sgt_i_mode`, `vsdc_enabled`,
+`sck_enabled`, `sgt_mode`, `sgt_record_pages`, `sdis_record`, `vsdc_enabled`,
 `vsdc_x_enabled`, `vsdc247_enabled`, `vsdc_hud_enabled`, `capture_worker`, `arn_autofix_enabled`,
 `theme`, `window_mode`, `run_in_background`, `admin_pin_hash`, `sync_manual_peers`,
 `capture_health:<device_id>` (each PC's capture-health record), screentime records, and
@@ -96,7 +96,7 @@ search, from capture matching and from SCA.
 | `status` | Status text on the ladder below |
 | `capture_method` | Which engine wrote it (below) |
 | `dataset_key` | Canonical key (below) |
-| `raw_payload_json` | The full capture: form, preference, profile fields, the SGT evidence block `sgt_ev`, SGT-I and VSDC247-V sections, SDIS container values |
+| `raw_payload_json` | The full capture: form, preference, profile fields, the SGT evidence block `sgt_ev`, the VSDC247-V section, SDIS container values |
 | `captured_by` | Staff/PC name |
 | `notes`, `screenshot_path`, `screenshot_path_2` | Notes & Media |
 | `created_at`, `gid` | |

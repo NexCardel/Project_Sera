@@ -2,8 +2,8 @@
 tools/sgt_lines_equivalence.py - the 14.2 gate: are node-rebuilt lines identical to today's?
 ================================================================================================
 Blueprint 14.2 "the one shared part": the Core reads *lines*
-(core/capture/uia_text._collect_descendant_lines), SGT-I wants *nodes*
-(core/sgt_i/uia_nodes.read_page_nodes). Both must already agree - W2-1's
+(core/capture/uia_text._collect_descendant_lines), the capture reader reads *nodes*
+(core/capture/uia_nodes.read_page_nodes). Both must already agree - W2-1's
 uia_nodes.lines_from_nodes() rebuilds today's lines from a node read - before the Core is
 allowed to switch reader. This tool is the actual gate check, in three modes:
 
@@ -37,7 +37,7 @@ from typing import Any, Dict, List, Optional, Tuple
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from core.sgt.corpus import corpus_dir, load_pages   # noqa: E402
-from core.sgt_i import uia_nodes as nodes_mod             # noqa: E402
+from core.capture import uia_nodes as nodes_mod             # noqa: E402
 from core.capture import uia_text as text_mod           # noqa: E402
 
 Diff = Tuple[int, Optional[str], Optional[str]]   # index, today's line, node line ("" side if missing)
@@ -104,7 +104,7 @@ class _Collection:
 class FakeElement:
     """One page node, read through BOTH the live pattern-based API
     (vsdc_uia_text._collect_descendant_lines) and the cached-property API
-    (core.sgt_i.uia_nodes._walk/_node) - so a single fixture tree is exactly the same 'page'
+    (core.capture.uia_nodes._walk/_node) - so a single fixture tree is exactly the same 'page'
     for each reader, and any mismatch is a real difference between the two implementations."""
 
     def __init__(self, name: str = "", ctype: int = 0, value: Optional[str] = None,
@@ -154,7 +154,7 @@ class FakeElement:
         walk(self)
         return _Collection(out)
 
-    # --- cached API (same field names as core.sgt_i.uia_nodes) ---
+    # --- cached API (same field names as core.capture.uia_nodes) ---
     def GetCachedPropertyValue(self, pid):
         if pid == nodes_mod.PID_NAME:
             return self.name

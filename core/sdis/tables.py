@@ -13,7 +13,7 @@ and a cell spanning rows appears only in its first row. So the grid is rebuilt f
 boxes - the cells' left/right edges give the column lines, the rows' top/bottom edges the row
 lines, and a cell's span is how many lines its box crosses - not from the order of the cells.
 A cell whose box is missing or empty (a hidden row) takes the next free slot of its row; a
-production node's own grid position (core/sgt_i/uia_nodes "grid") is used when present.
+production node's own grid position (core/capture/uia_nodes "grid") is used when present.
 
 Cell text is rebuilt from the cell's own content in page order - texts, link texts, a text box's
 or dropdown's value, a button's name - never from the cell's name: Firefox puts a nested table's

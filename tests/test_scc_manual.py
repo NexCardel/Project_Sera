@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 import automation
 from core.scc import AttemptOpener, ClientInfo, OutcomeReader, SccCard, manual
 from core.scc.attempts import ATTEMPT_TTL_SEC
-from core.sgt_i.observation import make_observation
+from core.scc.observation import make_observation
 
 PAN = "ABCPD1234E"
 PW_URL = "https://eportal.incometax.gov.in/iec/foservices/#/login/password"

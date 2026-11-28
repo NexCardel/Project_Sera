@@ -18,7 +18,7 @@ engine and the capture loop do not change. The reads themselves run in the captu
   * Times: a result's started_at / finished_at are moved onto Sera's clock (worker clock + the gap
     between the worker's send time and Sera's receive time).
 
-RemoteFlashes (WP6) is SGT-I's FlashWatcher interface over the same worker; read_raw (WP5) is the SDIS
+read_raw (WP5) is the SDIS
 recorder's raw-view read, queued on the window's lane behind any SGT page read.
 
 Privacy: the pipe carries page text in memory only; logs are counts and times.
@@ -161,7 +161,7 @@ class ThreadChild:
     WorkerProcess, with a backend the caller controls (tests: the capture loop's suite runs on it)."""
 
     def __init__(self, backend: Any, on_message: Optional[Callable[[Any], None]] = None,
-                 clock: Callable[[], float] = time.monotonic, flash_factory: Any = None, events_factory: Any = None):
+                 clock: Callable[[], float] = time.monotonic, events_factory: Any = None):
         from core.capture.worker_main import Worker
         self._on_message = on_message
         r1, w1 = os.pipe()           # Sera -> worker
@@ -171,7 +171,7 @@ class ThreadChild:
         self._dead = threading.Event()
         self.exit_codes: List[int] = []
         self._worker = Worker(os.fdopen(r1, "rb", buffering=0), os.fdopen(w2, "wb", buffering=0), backend=backend,
-                              flash_factory=flash_factory, events_factory=events_factory, clock=clock,
+                              events_factory=events_factory, clock=clock,
                               exit_fn=self._exit)
         self._send_lock = threading.Lock()
         self._ready = threading.Event()
@@ -282,7 +282,6 @@ class RemoteReader:
         self._watched: Tuple[int, ...] = ()
         self._raw: Dict[int, Tuple[threading.Event, list]] = {}
         self._raw_ids = itertools.count(1)
-        self.flashes = RemoteFlashes(self)
         self._restarts = 0
         self._abandoned_before = 0                  # abandoned reads of earlier workers this run
         self._worker_abandoned = 0
@@ -456,8 +455,6 @@ class RemoteReader:
                 if slot is not None:
                     slot[1].append(dict(msg[2] or {}))
                     slot[0].set()
-            elif kind == "flash":
-                self.flashes._caught(msg[1], msg[2], msg[3], self._clock() - float(msg[4] or 0.0))
             elif kind == "event":
                 self._on_event(msg[1], msg[2])
         if msg is not None and msg[0] == "note":
@@ -548,13 +545,10 @@ class RemoteReader:
             self._chan = chan
             self._backoff = False
             self._watched = ()
-            flash_windows = dict(self.flashes._keys)
         if chan is None:
             self._schedule_restart("could not start")
             return
-        # a fresh worker knows nothing: SGT-I's flash windows and the page-event windows again
-        for hwnd, key in flash_windows.items():
-            chan.send(("flash_watch", hwnd, key))
+        # a fresh worker knows nothing: the page-event windows again
         self._send_watch()
 
     def _supervise_loop(self) -> None:
@@ -672,67 +666,6 @@ class RemoteReader:
             self._crash_log(text)
         except Exception:
             pass
-
-
-class RemoteFlashes:
-    """SGT-I's FlashWatcher interface (watch, take, pending, stop, disabled, caught) over the capture
-    worker, which hosts the real FlashWatcher (WP6). Never blocks, never raises."""
-
-    def __init__(self, reader: RemoteReader):
-        self._reader = reader
-        self._lock = threading.Lock()
-        self._keys: Dict[int, str] = {}
-        self._pending: Dict[int, Deque[Any]] = {}
-        self.disabled: Optional[str] = None
-        self.caught = 0
-
-    def watch(self, hwnd: int, key: str = "") -> None:
-        try:
-            if not hwnd:
-                return
-            with self._lock:
-                if self._keys.get(hwnd) == key:
-                    return
-                self._keys[hwnd] = key
-                while len(self._keys) > 4:
-                    old = next(iter(self._keys))
-                    self._keys.pop(old)
-                    self._pending.pop(old, None)
-            chan = self._reader._chan
-            if chan is not None:
-                chan.send(("flash_watch", hwnd, key))
-        except Exception:
-            pass
-
-    def take(self, hwnd: int) -> List[Any]:
-        from core.sgt_i.uia_events import FLASH_TTL_SEC
-        with self._lock:
-            got = self._pending.pop(hwnd, None)
-        if not got:
-            return []
-        cutoff = self._reader._clock() - FLASH_TTL_SEC
-        return [f for f in got if f.ts >= cutoff]
-
-    def pending(self, hwnd: int) -> bool:
-        with self._lock:
-            return bool(self._pending.get(hwnd))
-
-    def stop(self) -> None:
-        with self._lock:
-            self._keys.clear()
-            self._pending.clear()
-        chan = self._reader._chan
-        if chan is not None:
-            chan.send(("flash_stop",))
-
-    def _caught(self, hwnd: int, kind: str, lines: Tuple[str, ...], ts: float) -> None:
-        from core.sgt_i.uia_events import MAX_PENDING, Flash
-        with self._lock:
-            if hwnd not in self._keys:
-                return
-            q = self._pending.setdefault(hwnd, deque(maxlen=MAX_PENDING))
-            q.append(Flash(kind, tuple(lines), ts))
-            self.caught += 1
 
 
 def _diag_note(text: str) -> None:

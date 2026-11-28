@@ -1,4 +1,4 @@
-// native/capture_worker/Nodes.cs - core/sgt_i/uia_nodes.py in C#: a page as nodes in one cached UIA call,
+// native/capture_worker/Nodes.cs - core/capture/uia_nodes.py in C#: a page as nodes in one cached UIA call,
 // and the lines rebuilt from them. Must give byte-identical nodes and lines to the Python reader
 // (tests/test_cs_capture_worker.py compares both on the same pages).
 

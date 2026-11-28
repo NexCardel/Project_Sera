@@ -1,7 +1,7 @@
 """UCW (docs/ucw/ucw-plan.md): the capture worker, its frames and RemoteReader's supervisor.
 
 WP1 frames and the worker process; WP2 restart, backoff and local answers; WP3 statuses that are never
-blind; WP4 a stalled worker never holds the tick; WP5 the SDIS raw read; WP6 flashes; WP7 page events;
+blind; WP4 a stalled worker never holds the tick; WP5 the SDIS raw read; WP7 page events;
 WP8 the numbers. Fake backends only - no browser, no portal, no COM; every page and line is made up.
 """
 
@@ -20,8 +20,7 @@ from core.capture.page_events import EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_VALUE
 from core.capture.rawfilter import control_view_of
 from core.capture.reader import ReadContext, ReadResult
 from core.capture.remote import RemoteReader, ThreadChild, WorkerProcess
-from core.sgt_i import uia_nodes
-from core.sgt_i.uia_events import Flash
+from core.capture import uia_nodes
 from tests import ucw_fake_backend
 from tests.test_vsdc_reader import PORTAL, Clock, Doc, FakeBackend, Window, wait_until
 
@@ -398,47 +397,6 @@ def test_the_control_view_rebuilt_from_raw_nodes_gives_the_same_lines():
     assert got == control
     assert uia_nodes.lines_from_nodes([got], include_selection=True) == \
         uia_nodes.lines_from_nodes([control], include_selection=True)
-
-
-# ---- WP6: flashes ---------------------------------------------------------------------------------
-
-class FakeFlashWatcher:
-    def __init__(self):
-        self.watched = {}
-        self.ready = []
-
-    def watch(self, hwnd, key=""):
-        self.watched[hwnd] = key
-        self.ready.append(Flash("live_region", ("Fictional ARN AA0000000000000",), time.monotonic()))
-
-    def take(self, hwnd):
-        got, self.ready = self.ready, []
-        return got
-
-    def stop(self):
-        self.watched.clear()
-
-
-def test_flashes_caught_in_the_worker_reach_sgt_i(made):
-    clock, win, backend = one_window()
-    reader, chans = thread_reader(made, backend, time.monotonic, flash_factory=FakeFlashWatcher)
-    flashes = reader.flashes
-    flashes.watch(HWND, PORTAL)
-    wait_until(lambda: flashes.pending(HWND))
-    (f,) = flashes.take(HWND)
-    assert f.kind == "live_region" and f.lines == ("Fictional ARN AA0000000000000",)
-    assert not flashes.pending(HWND) and flashes.caught == 1
-    assert chans[-1]._worker._flash_windows == {HWND: PORTAL}
-
-
-def test_sgt_i_host_takes_the_worker_flash_listener():
-    from core.sgt_i.host import SgtIntelligence
-    stopped = []
-    old = type("Old", (), {"stop": lambda self: stopped.append(1)})()
-    host = SgtIntelligence([], flashes=old)
-    new = object()
-    host.set_flashes(new)
-    assert host._flashes is new and stopped == [1]
 
 
 # ---- WP7: page events -----------------------------------------------------------------------------

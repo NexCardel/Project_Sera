@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.sgt_i import uia_nodes
+from core.capture import uia_nodes
 from core.vsdc import vsdc_diag
 from core.capture import reader as sgt_reader
 from core.capture import uia_text

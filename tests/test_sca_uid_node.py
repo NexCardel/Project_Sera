@@ -488,7 +488,7 @@ def test_no_uid_warning_text(svc_db):
 # ------------------------------------------------------------------ unflagged password boxes (2026-11-07)
 
 class _FakeUia:
-    """Stands in for core.sgt_i.uia_nodes in page_nodes._node: the element IS its property dict."""
+    """Stands in for core.capture.uia_nodes in page_nodes._node: the element IS its property dict."""
     PID_CONTROL_TYPE, PID_BOUNDING_RECT, PID_NAME, PID_AUTOMATION_ID = 1, 2, 3, 4
     PID_SELECTION_IS_SELECTED, PID_IS_PASSWORD, PID_VALUE = 5, 6, 7
 

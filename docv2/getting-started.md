@@ -80,7 +80,7 @@ sgt_shadow\                  SGT's own log (sgt_shadow_*.jsonl), sessions_state.
 sgt_corpus\                  page text SGT read (replay corpus, 30 days, local only)
 sdis_capture\                SDIS recorder output (sdis_YYYY-MM-DD.jsonl, 500 MB cap)
 sdis\                        admin PC only: corpus\<device>\, memory.json.gz, mr_fixer\
-sgt_i\                       SGT-I atlas, salt, proposals (only if SGT-I was ever on)
+sgt_i\                       left over from the removed SGT-I (only if it was ever on; safe to delete)
 scc\                         counts.json
 media\                       Notes & Media screenshots attached to tracker rows
 DRS\, LTT\                   generated workbooks + CSV feeds

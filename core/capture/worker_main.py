@@ -3,9 +3,8 @@ core/capture/worker_main.py - the capture worker process (UCW, docs/ucw/ucw-plan
 ====================================================================================
 Started by Sera as the app's own exe with --capture-worker (main.py dispatches it before Qt or the
 database), or `python main.py --capture-worker` from source. It does every UI Automation read of the
-browser for SGT-C, the SDIS recorder and SGT-I's flash events: it hosts the reader (core/capture/reader:
-one lane per window, content + scope threads, MTA, the wedge rules), SGT-I's FlashWatcher (WP6) and the
-page-change listener (WP7), and talks to Sera in frames (core/capture/protocol) over stdin/stdout.
+browser for SGT-C and the SDIS recorder: it hosts the reader (core/capture/reader: one lane per
+window, content + scope threads, MTA, the wedge rules) and the page-change listener (WP7), and talks to Sera in frames (core/capture/protocol) over stdin/stdout.
 
   * Requests are answered with the ReadContext Sera sent, unchanged; the worker reads with its own
     copy whose asked_at is on its own clock, so its age checks never mix two processes' clocks.
@@ -32,7 +31,7 @@ from core.capture import protocol
 
 BEAT_SEC = 0.5
 SWEEP_SEC = 0.25          # results() also sweeps the wedge rules: at least this often
-FLASH_PUMP_SEC = 0.1
+BEAT_POLL_SEC = 0.1
 ORIGINALS_KEEP_SEC = 120.0
 EXIT_PAUSED = 3           # the reader would have paused UIA: exit, Sera starts a fresh worker
 
@@ -42,7 +41,7 @@ def fault_log_path() -> Path:
 
 
 class Worker:
-    def __init__(self, inp: Any, out: Any, backend: Any = None, flash_factory: Optional[Callable[[], Any]] = None,
+    def __init__(self, inp: Any, out: Any, backend: Any = None,
                  events_factory: Optional[Callable[..., Any]] = None, clock: Callable[[], float] = time.monotonic,
                  exit_fn: Callable[[int], None] = os._exit):
         from core.capture.reader import PageReader
@@ -56,9 +55,6 @@ class Worker:
         self._orig_lock = threading.Lock()
         self.reader = PageReader(backend=backend, clock=clock, diag=self._note,
                                  on_dropped=self._dropped, on_result=self._wake.set)
-        self._flash_factory = flash_factory
-        self._flashes: Any = None
-        self._flash_windows: Dict[int, str] = {}
         self._events_factory = events_factory
         self._events: Any = None
 
@@ -105,12 +101,6 @@ class Worker:
         elif kind == "raw":
             job_id, hwnd = msg[1], msg[2]
             self.reader.request_raw(hwnd, lambda value, j=job_id: self.send(("raw", j, value)))
-        elif kind == "flash_watch":
-            self._flash_watch(msg[1], msg[2])
-        elif kind == "flash_stop":
-            self._flash_windows.clear()
-            if self._flashes is not None:
-                self._flashes.stop()
         elif kind == "watch_events":
             self._watch_events(list(msg[1]))
         elif kind == "echo":
@@ -118,18 +108,6 @@ class Worker:
         elif kind == "stop":
             return False
         return True
-
-    def _flash_watch(self, hwnd: int, key: str) -> None:
-        if self._flashes is None:
-            if self._flash_factory is not None:
-                self._flashes = self._flash_factory()
-            else:
-                from core.sgt_i.uia_events import FlashWatcher
-                self._flashes = FlashWatcher(echo=self._note)
-        self._flash_windows[hwnd] = key
-        while len(self._flash_windows) > 8:
-            self._flash_windows.pop(next(iter(self._flash_windows)))
-        self._flashes.watch(hwnd, key)
 
     def _watch_events(self, hwnds: List[int]) -> None:
         if self._events is None:
@@ -185,18 +163,7 @@ class Worker:
                 except Exception:
                     stats = {}
                 self.send(("beat", now, stats))
-            if self._flashes is not None:
-                self._pump_flashes(now)
-            self._stopping.wait(FLASH_PUMP_SEC)
-
-    def _pump_flashes(self, now: float) -> None:
-        for hwnd in list(self._flash_windows):
-            try:
-                caught = self._flashes.take(hwnd)
-            except Exception:
-                caught = []
-            for f in caught:
-                self.send(("flash", hwnd, f.kind, tuple(f.lines), max(0.0, now - f.ts)))
+            self._stopping.wait(BEAT_POLL_SEC)
 
     # ---- running -------------------------------------------------------------------------------
 
@@ -295,13 +262,12 @@ def run(argv: Optional[List[str]] = None) -> int:
         pass
     fake = _arg(argv, "--fake-backend")
     backend = _load(fake)() if fake else None
-    flash = _arg(argv, "--fake-flashes")
     events = _arg(argv, "--fake-events")
     if backend is None:
         # comtypes' FIRST import CoInitializes the importing thread as single-threaded: let that be this
         # main thread (it only reads the pipe), never a lane's MTA thread.
         import comtypes  # noqa: F401
         _uia_ready_ms()
-    worker = Worker(inp, out, backend=backend, flash_factory=_load(flash) if flash else None,
+    worker = Worker(inp, out, backend=backend,
                     events_factory=_load(events) if events else None)
     return worker.serve(ready_ms=(time.perf_counter() - t0) * 1000.0)

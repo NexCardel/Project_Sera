@@ -124,7 +124,7 @@ Per-PC display scale (Automatic or a manual percentage) and sharp text; applies 
 | | **SCC Vault Presets** | SCC on/off, detect login automatically, the two PAN-based password formulas and two fixed passwords (labels + values), SCC counts |
 | | **Credential Keeper** | SCK on/off |
 | | **SCA** | SCA on/off, action mode (autofill / widget), uses per copied UID, UID sources (UID page link + **Pick UID** per service) |
-| | **Tracker** | SGT mode (Live / Off), record pages for SGT testing, record pages for SDIS, SGT-I, SGT lab, HUD pill; older engines (VSDC, VSDC-X, VSDC 24/7, SGT Verifier); capture health card (share every N minutes, fleet report, daily digest) |
+| | **Tracker** | SGT mode (Live / Off), record pages for SGT testing, record pages for SDIS, HUD pill; older engines (VSDC, VSDC-X, VSDC 24/7, SGT Verifier); capture health card (share every N minutes, fleet report, daily digest) |
 | | **Screentime** | Every PC's open/close times |
 | Column Schema | **Master Column List** | Add / rename / reorder / type columns, identity and PK flags |
 | | **Services** | Add/edit services: login link, user-ID and password columns, selectors, action modes, flow, browser, dashboard and UID page links |

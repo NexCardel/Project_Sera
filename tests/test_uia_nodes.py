@@ -1,7 +1,7 @@
 """The cached node reader's pure parts: the tree walk and the lines rebuilt from nodes (W2-1).
 Fake cached elements stand in for UIA - no browser, no COM."""
 
-from core.sgt_i import uia_nodes as un
+from core.capture import uia_nodes as un
 
 
 class _Children:

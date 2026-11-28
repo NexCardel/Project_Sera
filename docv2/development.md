@@ -46,8 +46,8 @@ data.
 
 | Group | Tools |
 |-------|-------|
-| **SGT** | `sgt_replay.py` (baseline / diff a spec change against the recorded corpus), `sgt_repair_moved.py`, `sgt_probe_pack.py` (WP0 measurements on a real PC), `sgt_soak_report.py` (pass/fail after a soak, from the logs), `sgt_lines_equivalence.py`, `sgt_atlas.py`, `sgt_i_*` probes and benches |
-| **Capture / UIA probes** | `vsdc_uia_probe.py`, `ucw_probe.py` (capture-worker costs), `sgt_i_key_probe.py`, `browser_parity.py` (same fictional pages in every browser), `test_local_html_pages.py` |
+| **SGT** | `sgt_replay.py` (baseline / diff a spec change against the recorded corpus), `sgt_repair_moved.py`, `sgt_probe_pack.py` (WP0 measurements on a real PC), `sgt_soak_report.py` (pass/fail after a soak, from the logs), `sgt_lines_equivalence.py` |
+| **Capture / UIA probes** | `vsdc_uia_probe.py`, `ucw_probe.py` (capture-worker costs), `browser_parity.py` (same fictional pages in every browser), `test_local_html_pages.py` |
 | **Older engines** | `vsdc247_e2e_test.py`, `vsdc247_verify_e2e_test.py`, `vsdc247_verify_ocr_check.py`, `vsdc_x_*_test.py`, `vsdc_console_watch.py`, `vsdc_alert_test.py` |
 | **SDIS / recovery** | `sdis_regress.py` (counts-only regression over captures), `mr_fixer.py` (ARN fixer CLI), `inject_unknown_gst_arn.py`, `sera_tool_common.py` (app-running gate, open the encrypted DB from a script) |
 | **Reports** | `ltt_engine.py`, `build_ltt_tracker.py` |

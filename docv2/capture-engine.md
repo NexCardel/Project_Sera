@@ -13,13 +13,13 @@ VSDCWorker (QThread, tick 0.35 s)
          ├─ scope gate on the window's URL        core/capture/scope.py
          ├─ change gate (32×32 frame signature)   core/sgt/capture/gate.py
          ├─ RemoteReader ─frames─► capture worker core/capture/remote.py → SeraCaptureWorker.exe
-         │      (lanes per window: content + scope threads; raw reads for SDIS; flash events)
+         │      (lanes per window: content + scope threads; raw reads for SDIS)
          ├─ OCR lane for blind pages              core/sgt/capture/ocr_lane.py (Windows OCR)
          └─ SgtEngine.absorb(read)                core/sgt/engine/
               ├─ field specs resolve the lines     core/sgt/specs/ (sgt_fields.json)
               ├─ session / identity / draft / merge
               └─ rows ─► filing_captured signal ─► capture queue ─► outbox ─► tracker_dump
-     ├─ copies to SDIS recorder, SCC-U host (SCC + SCK), SGT-I host (unhooked)
+     ├─ copies to SDIS recorder, SCC-U host (SCC + SCK)
      └─ health monitor, spec health, daily digest, phone alerts
 ```
 
@@ -54,7 +54,7 @@ Sera.
   restarted with backoff; requests in flight come back as `worker-restart` and are asked again.
   Crashes inside COM leave a stack in `logs\capture_worker_fault.log`.
 - **Protocol** (`core/capture/protocol.py`): `request`, `close_lane`, `abandon`, `raw` (SDIS),
-  `flash_watch` (SGT-I) → `ready`, `beat`, `result`, `gone`, `raw`.
+  `watch_events`, `echo`, `stop` → `ready`, `beat`, `result`, `gone`, `raw`, `event`, `note`, `crash`.
 - Page-change WinEvents (`page_events.py`) can start a URL read at once; off unless
   `SERA_CAPTURE_EVENTS=on`.
 
@@ -88,7 +88,7 @@ version keeps running.
 
 **Three files, loaded in order**: the built-in file; a local override `sgt_fields.json` (installed:
 beside the exe if present, else in the data folder; from source: the repo-root `sgt_fields.json` —
-same name replaces, `"disabled": true` removes; the SGT lab writes accepted proposals here); and
+same name replaces, `"disabled": true` removes); and
 `sdis_fields.json` (fields registered from Sera Distill, rewritten from the synced `sdis_fields`
 table).
 
@@ -169,22 +169,9 @@ After SGT resolves a page it hands **frozen copies** to:
 
 - the **SDIS recorder** (raw-view node tree, own UIA object, 1.5 s budget) — sera-distill.md;
 - the **SCC-U host** — SCC outcome reading and SCK's failed-login watcher (login-assistance.md);
-  attached when SCC detect is on or SCK is on;
-- the **SGT-I host** — see below.
+  attached when SCC detect is on or SCK is on.
 
 They can ask for *more* reads (bounded windows), never fewer, and cannot change what SGT captures.
-
-## SGT-I — the intelligence half (built, unhooked)
-
-`core/sgt_i/` learns each portal's structure without changing capture: page maps (zones, sections,
-label→value pairs), an atlas of each portal's pages, a GPS of routes, page-kind and assertion
-classifiers (NegEx-style), an evidence ledger, residues (values no spec claimed), checksum and shape
-induction, UIA flash events, and a **miner** that drafts new field specs as proposals for the **SGT
-lab** (Options → Tracker → SGT lab; Accept writes to the local override file). Privacy: salted
-hashes and masked shapes only.
-
-`main.py` currently passes `sgt_i=False` to the router: SGT-I is never attached, whatever
-`sgt_i_mode` says. The SGT lab and `tools/sgt_atlas.py` still read whatever an earlier run left.
 
 ## The older engines (off by default)
 

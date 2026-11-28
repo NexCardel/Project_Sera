@@ -18,7 +18,7 @@ on the capture thread, and a read that took longer than 3 s was thrown away. Now
      read and not even screenshotted.
   3. In scope: one screenshot, one frame signature (core/sgt/capture/gate). A page read is asked for
      when the URL changed (then BURST_READS reads), the frame changed by GATE_MIN_CELLS or more,
-     REREAD_AFTER_SEC passed, a torn read needs asking again, or SGT-I / SCC-U want one - spaced by
+     REREAD_AFTER_SEC passed, a torn read needs asking again, or SCC-U wants one - spaced by
      the last read's own duration, and never while the window's previous read is unanswered.
 
 The capture thread never waits on the browser: Win32 calls and a screenshot only. The crosshair

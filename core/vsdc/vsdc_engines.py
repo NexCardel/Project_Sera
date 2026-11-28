@@ -46,11 +46,6 @@ SGT_RECORD_DEFAULT = "1"
 # sdis_capture folder, 500 MB cap). Only matters while SGT is on; never changes what SGT reads.
 SDIS_RECORD_SETTING = "sdis_record"
 SDIS_RECORD_DEFAULT = "1"
-# SGT-I - SGT's Intelligence half (core/sgt_i, blueprint 14.2): "off" or "on". It watches the
-# pages SGT reads on its own thread and never changes what SGT captures. Off = SGT exactly as before.
-SGT_I_SETTING = "sgt_i_mode"
-SGT_I_DEFAULT = "off"
-SGT_I_MODES = ("off", "on")
 # SCC-U - Income Tax login detection on SGT's reads (core/scc, autofill-tweaks blueprint Part G):
 # "off" or "on" (Settings -> SCC -> Detect login automatically). Off = SGT exactly as before.
 SCC_DETECT_SETTING = "scc_detect_mode"
@@ -138,15 +133,6 @@ def read_sdis_record(get_setting: Callable[..., object]) -> bool:
         return str(get_setting(SDIS_RECORD_SETTING, SDIS_RECORD_DEFAULT) or SDIS_RECORD_DEFAULT).strip() == "1"
     except Exception:
         return True
-
-
-def read_sgt_i_mode(get_setting: Callable[..., object]) -> str:
-    """SGT-I's mode: "off" or "on". Anything unrecognised reads as off."""
-    try:
-        value = str(get_setting(SGT_I_SETTING, SGT_I_DEFAULT) or SGT_I_DEFAULT).strip().lower()
-    except Exception:
-        return SGT_I_DEFAULT
-    return value if value in SGT_I_MODES else SGT_I_DEFAULT
 
 
 def read_scc_detect_mode(get_setting: Callable[..., object]) -> str:

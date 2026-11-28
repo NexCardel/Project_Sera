@@ -1,9 +1,8 @@
 """
-core/sgt_i/uia_nodes.py - read the page as a map of nodes, in one cached UIA call
+core/capture/uia_nodes.py - read the page as a map of nodes, in one cached UIA call
 =================================================================================
-Blueprint 14.4 step 1 (and 14.2 "the one shared part"). Today's reader,
-core/capture/uia_text.read_page_text, asks the browser element by element: a FindAll, then
-one cross-process call per Name, per ControlType, per value. This module asks ONCE: a UIA
+The old reader, core/capture/uia_text.read_page_text, asks the browser element by element: a
+FindAll, then one cross-process call per Name, per ControlType, per value. This module asks ONCE: a UIA
 CacheRequest with TreeScope_Subtree is attached to the FindAll that finds the Document
 elements (FindAllBuildCache), so every property below - and the parent/child structure - comes
 back in that single call and is read afterwards from the in-process cache.
@@ -11,9 +10,8 @@ back in that single call and is read afterwards from the in-process cache.
 Strictly a read: property values only, never a pattern method (no SetValue, Select, Toggle...).
 Runs on vsdc_uia_text's guarded COM worker, so a wedged read is abandoned the same way.
 
-Not wired into the Core. lines_from_nodes() rebuilds today's lines from the nodes so the 14.2
-gate ("identical lines on the whole corpus before the Core switches") can be checked;
-tools/sgt_i_uia_node_bench.py measures both readers side by side (W2-1).
+The capture reader (core/capture/reader) reads every page this way; lines_from_nodes() rebuilds the
+lines SGT resolves from the nodes.
 """
 
 from typing import Any, Dict, List, Optional
@@ -99,7 +97,7 @@ def _node(el, parent: int, depth: int) -> Dict[str, Any]:
     if role:
         node["role"] = role
     # The element's HTML id (Chromium's AutomationId), kept when the markup sets one: the corpus
-    # carries it so tools/sgt_i_id_census.py can measure whether portal ids are stable node keys.
+    # carries it so a page's ids can be used as stable node keys.
     aid = _cached(el, PID_AUTOMATION_ID)
     aid = aid.strip() if isinstance(aid, str) else ""
     if aid:

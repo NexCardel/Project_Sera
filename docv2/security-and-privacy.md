@@ -82,9 +82,6 @@ Files that do hold client data stay on the PC that made them: SGT's log and corp
 capture files (pushed only to the admin PC over mTLS), ARN-fixer reports, the LTT/DRS workbooks
 (PANs in plain text — which is why LTT is opt-in), Notes & Media screenshots.
 
-SGT-I (when on) keeps only salted HMAC hashes of values (salt generated per PC, never synced) and
-masked shapes (`AAAAA9999A`).
-
 ## Admin-only and destructive actions
 
 - Admin Mode (PIN) gates Manage Clients, the Audit Log, Options and Sera Sync administration.

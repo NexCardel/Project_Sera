@@ -81,7 +81,7 @@ ntfy, and the browser itself.
 | **SCK** | Sera Credential Keeper — catches failed logins and saves the new password. |
 | **Scope gate** | The rule that only the Income Tax and GST portals (plus admin-registered portal domains) are ever read (`core/capture/scope.py`). |
 | **SDIS** | Sera Distill — the page-structure recorder and datapoint miner. |
-| **SGT** | Sera Global Tracker — the main capture engine. **SGT-C** = its core; **SGT-I** = its "intelligence" half (built, currently unhooked). |
+| **SGT** | Sera Global Tracker — the main capture engine. **SGT-C** = its core. (Its "intelligence" half, SGT-I, was removed in Nov 2026.) |
 | **Shadow / live** | Sera Sync roll-out modes: in *shadow* remote changes go to a replica only; in *live* they are applied. |
 | **SMTI** | "SMTI Manual Assist" — the assist card with Username / Password inject buttons (the code never expands the letters). |
 | **SRPF** | Sera Raw Payload Filter — per-client "containers" grouping a client's raw captures, and identity resolution for captures. |

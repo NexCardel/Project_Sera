@@ -2,7 +2,7 @@
 core/capture/cs_worker.py - the C# capture worker (native/capture_worker, SeraCaptureWorker.exe)
 ================================================================================================
 The same capture worker as core/capture/worker_main.py - one lane per browser window, content + scope
-threads, the wedge rules, SDIS raw reads, SGT-I's flash events - written in C#. The UIA work is the
+threads, the wedge rules, SDIS raw reads - written in C#. The UIA work is the
 expensive part of a read (a heavy page is thousands of cached property reads); in C# each is a direct COM
 call instead of a comtypes call, and the worker is a 60 KB exe with no Python inside.
 
@@ -68,7 +68,7 @@ def worker_command(exe: Optional[Path] = None) -> List[str]:
 
 
 def _node_hook(d: Dict[str, Any]) -> Dict[str, Any]:
-    """json.loads object_hook: a node's rect and grid as tuples, as core/sgt_i/uia_nodes builds them."""
+    """json.loads object_hook: a node's rect and grid as tuples, as core/capture/uia_nodes builds them."""
     rect = d.get("rect")
     if isinstance(rect, list):
         d["rect"] = tuple(rect)
@@ -148,8 +148,6 @@ class CsWorkerProcess(WorkerProcess):
             return ("beat", m[1], m[2] or {})
         if kind == "raw":
             return ("raw", m[1], m[2] or {})
-        if kind == "flash":
-            return ("flash", m[1], m[2], tuple(m[3] or ()), m[4])
         if kind == "echo":
             payload = m[1] if len(m) > 1 else None
             return ("echo", tuple(payload) if isinstance(payload, list) else payload)

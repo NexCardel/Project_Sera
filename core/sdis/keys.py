@@ -110,7 +110,7 @@ def stable_id(aid: str) -> str:
 
 def page_link(url: str) -> str:
     """A page's identity from its address: host + path + the single-page-app route after '#/'
-    (or '#!/'), UNMASKED - "gstr1" and "gstr2b" stay apart (core/sgt_i/atlas.url_hint masks
+    (or '#!/'), UNMASKED - "gstr1" and "gstr2b" stay apart (a URL hint that masks
     every segment holding a digit, which turns both into "AAAA9"). The query ("?id=42") is left
     out: it usually carries per-client or per-visit values, which would make the same page a
     different link for every client. A fragment that is not a route ("#top") is left out too."""

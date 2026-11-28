@@ -14,8 +14,8 @@ was thrown away, and a heavy page on one window made every other window wait. No
     each with its own UIA objects: a content worker (page reads) and a scope worker (URL-only
     jobs: tab id, Document URLs, address bar - no page content). A URL check never waits behind
     a page read (R2).
-  - A page read is one cached UIA call per Document (core/sgt_i/uia_nodes.read_cached_subtree)
-    and gives both the lines and the nodes, so SGT-I needs no second read.
+  - A page read is one cached UIA call per Document (core/capture/uia_nodes.read_cached_subtree)
+    and gives both the lines and the nodes, so nothing needs a second read.
   - The URL comes from the Document element's Value first (owner answer D1), the address bar only
     when no on-screen Document has a portal URL and one has none at all. Only Documents whose own
     URL passes vsdc_scope.is_in_scope_url are read: a sidebar, a translate bar or an extension
@@ -45,7 +45,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field
 from typing import Any, Callable, Deque, Dict, List, Optional, Protocol, Tuple
 
-from core.sgt_i import uia_nodes
+from core.capture import uia_nodes
 
 
 MAX_LANES = 3                 # watched windows at once (foreground + 2 visible); D6

@@ -1,7 +1,7 @@
 """
 tools/sgt_probe_pack.py - the measurements only a Windows PC with a real browser can take
 ==========================================================================================
-Standalone diagnostic, like tools/sgt_i_key_probe.py. NOT wired into the app. Blueprint:
+Standalone diagnostic. NOT wired into the app. Blueprint:
 docs/sgt-never-miss-blueprint.md section 9 (WP0), section 12 (the table these numbers fill),
 and review rules R9 and R10 in section 10a.
 
@@ -72,7 +72,7 @@ PDF_SAMPLE_LINES = 20
 SAMPLE_CLIP = 60
 SLOW_PAGE_MS = 150.0            # two-windows: pages quicker than this cannot show serialisation
 
-# UIA ids (UIAutomationClient.h), as in core/sgt_i/uia_nodes.py.
+# UIA ids (UIAutomationClient.h), as in core/capture/uia_nodes.py.
 PID_CONTROL_TYPE = 30003
 PID_IS_OFFSCREEN = 30022
 PID_FRAMEWORK_ID = 30024
@@ -230,7 +230,7 @@ def first_run_span(samples: Sequence[Tuple[float, bool]]) -> Optional[Span]:
 
 
 def arn_visibility(uia: Sequence[Tuple[float, frozenset]], ocr: Sequence[Tuple[float, frozenset]],
-                   flashes: Sequence[Tuple[float, str, frozenset]], t0: float) -> List[str]:
+                   t0: float) -> List[str]:
     """How long each ARN-shaped token was visible to each channel. Tokens are numbered in order of
     first sight and never printed; an OCR misread therefore shows up as its own token."""
     tokens: Dict[str, float] = {}
@@ -238,9 +238,6 @@ def arn_visibility(uia: Sequence[Tuple[float, frozenset]], ocr: Sequence[Tuple[f
         for t, found in channel:
             for tok in found:
                 tokens[tok] = min(tokens.get(tok, t), t)
-    for t, _kind, found in flashes:
-        for tok in found:
-            tokens[tok] = min(tokens.get(tok, t), t)
     if not tokens:
         return ["no ARN-shaped token was seen by any channel (a filing must be completed during the run)"]
 
@@ -257,8 +254,6 @@ def arn_visibility(uia: Sequence[Tuple[float, frozenset]], ocr: Sequence[Tuple[f
             else:
                 parts.append(f"{name}: first +{span.first - t0:.1f}s, visible {span.last - span.first:.2f}s "
                              f"(+- {interval(channel):.2f}s sample interval)")
-        hits = [t for t, _k, found in flashes if tok in found]
-        parts.append(f"FlashWatcher: caught +{min(hits) - t0:.1f}s" if hits else "FlashWatcher: did not catch it")
         out.append(f"ARN-{n}: " + "; ".join(parts))
     return out
 
@@ -593,7 +588,7 @@ def document_values(ctx: ComCtx, hwnd: int) -> List[Dict[str, Any]]:
 def document_subtree_lines(ctx: ComCtx, hwnd: int, index: int, value: str, limit: int) -> Tuple[int, List[str]]:
     """(element count, first `limit` lines) of one Document's cached subtree, the way the app's
     reader lists it. Used for the PDF viewer sample only."""
-    from core.sgt_i import uia_nodes
+    from core.capture import uia_nodes
     uia, client = ctx.uia_objects()
     root = uia.ElementFromHandle(hwnd)
     cond = uia.CreatePropertyCondition(client.UIA_ControlTypePropertyId, CT_DOCUMENT)
@@ -743,7 +738,7 @@ def _worker_apartment() -> str:
 def probe_read_timing(args: argparse.Namespace, rep: Report) -> int:
     if args.two_windows:
         return _two_windows(args, rep)
-    from core.sgt_i import uia_nodes
+    from core.capture import uia_nodes
     from core.capture import uia_text as u
     if args.mta:
         _use_mta_pool()
@@ -810,7 +805,7 @@ def _read_pair(win: Win, u: Any, uia_nodes: Any) -> Dict[str, Any]:
 
 def _two_windows(args: argparse.Namespace, rep: Report) -> int:
     """R9: two portal windows of one browser process, read one after the other and then both at once."""
-    from core.sgt_i import uia_nodes
+    from core.capture import uia_nodes
     from core.capture import scope as sgt_scope
     rep.section(f"read-timing --two-windows: {args.minutes} min, one round every {args.every:g} s")
     rep.line("Open two windows of the SAME browser, both on portal pages (the heaviest pages you have), "
@@ -945,13 +940,11 @@ def probe_gate(args: argparse.Namespace, rep: Report) -> int:
 # ---- probe: toast -----------------------------------------------------------------------------
 
 def probe_toast(args: argparse.Namespace, rep: Report) -> int:
-    from core.sgt_i import uia_events
     from core.capture import uia_text as u
-    rep.section(f"toast: {args.minutes} min, a UIA sample every {args.tick:g} s (+ OCR + FlashWatcher)")
+    rep.section(f"toast: {args.minutes} min, a UIA sample every {args.tick:g} s (+ OCR)")
     rep.line("Run during a real filing. Nothing is submitted by this tool; ARN-shaped tokens are only numbered.")
     _countdown(args.delay)
     url_worker = ComWorker(mta=False)
-    watcher = uia_events.FlashWatcher(echo=lambda s: rep.line(f"  FlashWatcher: {s}"))
     state = {"hwnd": 0}
     stop = threading.Event()
     ocr_samples: List[Tuple[float, frozenset]] = []
@@ -963,7 +956,6 @@ def probe_toast(args: argparse.Namespace, rep: Report) -> int:
     uia_samples: List[Tuple[float, frozenset]] = []
     ticks: List[float] = []
     lines_seen: List[int] = []
-    flashes: List[Tuple[float, str, frozenset]] = []
     tab_changes = url_changes = skipped = unreadable = 0
     last_tab = last_url = None
     start = time.monotonic()
@@ -993,16 +985,12 @@ def probe_toast(args: argparse.Namespace, rep: Report) -> int:
                 if last_url is not None and key != last_url:
                     url_changes += 1
                 last_tab, last_url = tab, key
-                watcher.watch(win.hwnd, key)
-                for f in watcher.take(win.hwnd):
-                    flashes.append((f.ts, f.kind, frozenset(arn_tokens(f.lines))))
             slot += args.tick
             _sleep_until(slot)
     except KeyboardInterrupt:
         rep.line("(stopped early)")
     finally:
         stop.set()
-        watcher.stop()
     rep.line("")
     rep.line("SUMMARY")
     gaps = [b - a for a, b in zip(ticks, ticks[1:])]
@@ -1015,13 +1003,10 @@ def probe_toast(args: argparse.Namespace, rep: Report) -> int:
     else:
         rep.line(f"  OCR scans={len(ocr_samples)}  ms median/p95/max={median(ocr_ms):.0f}/{pctl(ocr_ms, 95):.0f}/"
                  f"{max(ocr_ms, default=0):.0f}")
-    kinds = {k: sum(1 for _t, kk, _a in flashes if kk == k) for k in {kk for _t, kk, _a in flashes}}
-    rep.line(f"  FlashWatcher batches={len(flashes)} {kinds or ''} with an ARN-shaped token="
-             f"{sum(1 for _t, _k, found in flashes if found)}  disabled={watcher.disabled or 'no'}")
     rep.line("ARN visibility (times are seconds since the probe started):")
-    for ln in arn_visibility(uia_samples, ocr_samples, flashes, start):
+    for ln in arn_visibility(uia_samples, ocr_samples, start):
         rep.line("  " + ln)
-    rep.line("Fill in blueprint section 12: how long each ARN was visible by UIA vs OCR, and whether FlashWatcher caught it.")
+    rep.line("Fill in blueprint section 12: how long each ARN was visible by UIA vs OCR.")
     return 0
 
 
@@ -1033,10 +1018,10 @@ def _ocr_loop(state: Dict[str, int], stop: threading.Event, samples: List[Tuple[
         from core.vsdc.vsdc_ocr import VSDCOcrEngine
         engine = VSDCOcrEngine()
         if not engine.is_available:
-            rep.line("  OCR is not available on this PC - UIA and FlashWatcher only")
+            rep.line("  OCR is not available on this PC - UIA only")
             return
     except Exception as e:
-        rep.line(f"  OCR could not start ({type(e).__name__}) - UIA and FlashWatcher only")
+        rep.line(f"  OCR could not start ({type(e).__name__}) - UIA only")
         return
     while not stop.is_set():
         hwnd = state["hwnd"]
@@ -1107,7 +1092,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tick", type=float, default=FRAME_TICK_SEC)
     p.set_defaults(run=probe_gate)
 
-    p = sub.add_parser("toast", parents=[common], help="how long an ARN is visible by UIA vs OCR, and FlashWatcher")
+    p = sub.add_parser("toast", parents=[common], help="how long an ARN is visible by UIA vs OCR")
     p.add_argument("--minutes", type=float, default=10)
     p.add_argument("--tick", type=float, default=TOAST_TICK_SEC)
     p.add_argument("--no-ocr", action="store_true")

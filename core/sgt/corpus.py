@@ -12,13 +12,9 @@ unchanged since the last time they were recorded today is not written again.
 
 Format version ("v" field, CORPUS_VERSION below): v1 records (no "v" field - every page recorded
 before 2026-09-27) hold lines only. v2 adds an optional "nodes" field - the same page's node dump
-(core/sgt_i/uia_nodes.read_page_nodes()["docs"]), written beside the lines only while SGT-I is on
-(blueprint 14.2's "shared read" is not adopted yet, so this is an extra read, on SGT-I's own
-account). It is the fuel tools/sgt_lines_equivalence.py's corpus mode checks. load_pages() and
-sgt_replay.py read both versions unchanged - "nodes" is simply absent on v1 (and v2 pages read
-with SGT-I off) and on any page whose extra read failed. v3 (2026-09-30): the same, and a node
-carries "aid" (its HTML id) when the markup sets one - absent on v2 nodes even where the page had
-ids, so tools/sgt_i_id_census.py only counts v3 pages.
+(core/capture/uia_nodes.read_page_nodes()["docs"]) - and v3 (2026-09-30) a node's "aid" (its HTML id).
+Nodes were only written while SGT-I was on; SGT-I is removed, so new pages carry lines only. load_pages()
+and replay read every version unchanged - "nodes" is simply absent where it was never written.
 
 Where: ~/AmanAssociates_Sera/sgt_corpus/pages_YYYY-MM-DD.jsonl - on this PC only, like the
 database. It holds client data (names, PANs, whatever the portal shows), so it is NEVER copied
@@ -111,7 +107,7 @@ class PageRecorder:
                                    "session": session, "portal": portal, "url": url, "title": title,
                                    "source": source, "lines": lines}
             if nodes:
-                rec["nodes"] = nodes             # only while SGT-I is on and the extra read worked
+                rec["nodes"] = nodes
             line = json.dumps(rec, ensure_ascii=False) + "\n"
             if self._bytes + len(line) > MAX_DAY_BYTES:
                 self._full = True

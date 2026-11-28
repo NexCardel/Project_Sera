@@ -12,7 +12,7 @@ from core.sdis import config
 from core.sgt import containers as sc
 from core.sgt.engine import SgtEngine
 from core.sgt.specs.specs import BUILTIN_FIELDS_PATH, SpecStore
-from core.sgt_i import miner
+from core.sdis import drafting as miner
 
 PORTAL = "Fictional Portal"
 URL_A = "https://work.fictional.example/returns/start"

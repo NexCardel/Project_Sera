@@ -19,7 +19,6 @@ Position i is masked in that group when VALUE_CLIENTS (3) clients vote value and
 every link's segment i becomes '{v}'.
 Never mask the host, never mask a segment of letters only that the same client also visited with another value.
 Links not in any masked group map to themselves.
-Do NOT use core/sgt_i atlas.url_hint.
 """
 
 import itertools

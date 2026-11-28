@@ -10,7 +10,7 @@ from core.scc import OutcomeReader, SccCard, WhichOne, pick_rows
 from core.scc.attempts import Attempt
 from core.scc.card import SAVED_ROW_LABEL
 from core.scc.scc_rules import get_rules
-from core.sgt_i.observation import make_observation
+from core.scc.observation import make_observation
 
 ITR = {"id": 3, "name": "Income Tax", "password_column_id": "pw"}
 COMBOS = [{"id": 1, "label": "Combo 1", "value": "Fict#One1"},

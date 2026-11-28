@@ -30,7 +30,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from core.sgt.specs.resolver import resolve_page                                       # noqa: E402
 from core.sgt.specs.specs import BUILTIN_FIELDS_PATH, SpecStore, compose_values, load_registry   # noqa: E402
-from core.sgt_i.uia_nodes import lines_from_nodes                                    # noqa: E402
+from core.capture.uia_nodes import lines_from_nodes                                    # noqa: E402
 
 LOOKBACK = timedelta(minutes=30)
 SESSION_SLACK = timedelta(minutes=2)

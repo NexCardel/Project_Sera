@@ -3,7 +3,7 @@ core/sgt/router_link.py - how the VSDC router builds and drives SGT
 ==================================================================
 SgtLink is a part of core/vsdc/vsdc_router.VSDCRouter (a mixin): the router's SGT state, the SGT half
 of Settings -> Tracker, building the engine (core/sgt/engine) and its capture loop
-(core/sgt/capture/loop) on first use, SGT's tick, attaching SGT-I and SCC-U, and the HUD and
+(core/sgt/capture/loop) on first use, SGT's tick, attaching SCC-U, and the HUD and
 status-demotion callbacks SGT raises. The router keeps everything that is not SGT's: the crosshair
 engines, VSDC247 and VSDC247-V (which also enriches each SGT row before it is saved).
 
@@ -60,10 +60,10 @@ class SgtLink:
         removed, means live). None when it is not set."""
         return sgt_mode_of(os.environ.get("SGT_MODE", ""), unset=None)
 
-    def _apply_sgt_switches(self, sgt: str, sgt_record: bool, sgt_i: bool, scc_detect: bool,
+    def _apply_sgt_switches(self, sgt: str, sgt_record: bool, scc_detect: bool,
                             sdis_record: bool) -> bool:
         """The SGT half of VSDCRouter.apply_engine_settings: SGT off / live, page recording for replay
-        and for SDIS, SGT-I and SCC-U. True when SGT is on."""
+        and for SDIS, and SCC-U. True when SGT is on."""
         sgt_mode = self._env_sgt_mode() or sgt_mode_of(sgt)
         self._sgt_record = bool(sgt_record)
         if self._sgt is not None and getattr(self._sgt, "_recorder", None) is not None:
@@ -71,8 +71,6 @@ class SgtLink:
         self._sdis_record = bool(sdis_record)
         if self._sgt is not None and getattr(self._sgt, "_sdis", None) is not None:
             self._sgt._sdis.enabled = self._sdis_record
-        self._sgt_i_on = bool(sgt_i)
-        self._apply_sgt_i()
         self._scc_on = bool(scc_detect)
         self._apply_scc()
         if sgt_mode == SGT_OFF and self._sgt_mode != SGT_OFF and self._sgt is not None:
@@ -85,23 +83,6 @@ class SgtLink:
             self._drop_capture()
         self._sgt_mode = sgt_mode
         return sgt_mode != SGT_OFF
-
-    def _apply_sgt_i(self) -> None:
-        """Attaches SGT-I to SGT when switched on. One host per run: one that switched itself
-        off after a failure stays off, even if the switch is flipped again."""
-        if self._sgt is None:
-            return
-        on = getattr(self, "_sgt_i_on", False)
-        host = getattr(self, "_sgt_i_host", None)
-        if on and host is None:
-            from core.sgt_i import SgtIntelligence, default_components
-            from core.sgt_i.uia_events import FlashWatcher
-            reader = getattr(self.capture, "_reader", None) if self.capture is not None else None
-            flashes = reader.flashes if reader is not None and hasattr(reader, "flashes") else FlashWatcher()
-            host = self._sgt_i_host = SgtIntelligence(default_components(), flashes=flashes)
-        if host is not None:
-            host.set_enabled(on)
-            self._sgt.set_intelligence(host if on else None)
 
     def set_client_lookup(self, lookup) -> None:
         """lookup(portal, portal user ID) -> {"gstin", "pan"} of the saved client who owns it, or None.
@@ -127,7 +108,7 @@ class SgtLink:
         self._scc_handlers = factory
 
     def _apply_scc(self) -> None:
-        """Attaches SCC-U to SGT when switched on, the same way as SGT-I: one host per run, and
+        """Attaches SCC-U to SGT when switched on: one host per run, and
         one that switched itself off after a failure stays off. The host may be shared with a
         handler that has its own switch (SCK), so the handler list is refreshed on every apply."""
         if self._sgt is None:
@@ -170,7 +151,6 @@ class SgtLink:
                                   on_read=self.health.read_result, on_hits=self.health.hits,
                                   on_ocr_row=lambda: self.health.row("ocr_only"))
             self._sgt.set_digest(getattr(self, "_digest", None))
-            self._apply_sgt_i()
             self._apply_scc()
             if self._verifier is not None:
                 self._sgt.set_verifier(self._verifier)
@@ -214,7 +194,7 @@ class SgtLink:
 
     def _build_reader(self, clock):
         """The capture loop's reader. In process mode it is RemoteReader (core/capture/remote): every UIA
-        read - SGT's, the SDIS recorder's raw reads (WP5) and SGT-I's flash events (WP6) - runs in the
+        read - SGT's, and the SDIS recorder's raw reads (WP5) - runs in the
         capture worker process."""
         mode = self.capture_worker_mode()
         if mode in ("process", "csharp"):
@@ -242,19 +222,12 @@ class SgtLink:
         return reader
 
     def _attach_reader_users(self, reader) -> None:
-        """WP5 / WP6: the SDIS recorder and SGT-I's flash listener use the capture worker when there is
-        one, and their own UIA objects (as before) when there is not."""
+        """WP5: the SDIS recorder uses the capture worker when there is one, and its own UIA objects
+        (as before) when there is not."""
         sdis = getattr(self._sgt, "_sdis", None) if self._sgt is not None else None
         remote = hasattr(reader, "read_raw")
         if sdis is not None and hasattr(sdis, "set_reader"):
             sdis.set_reader(reader.read_raw if remote else None)
-        host = getattr(self, "_sgt_i_host", None)
-        if host is not None and hasattr(host, "set_flashes"):
-            if remote:
-                host.set_flashes(reader.flashes)
-            else:
-                from core.sgt_i.uia_events import FlashWatcher
-                host.set_flashes(FlashWatcher())
 
     def _drop_capture(self) -> None:
         """SGT is off: the loop's reader lanes close and the heartbeat reads the old reader again."""

@@ -125,7 +125,6 @@ class SgtEngine(Boundaries, Reading, DraftBuilder, Identity, Merging, Demotion, 
         self,
         store: Optional[SpecStore] = None,
         read_uia: Optional[Callable[[int], Dict[str, Any]]] = None,
-        read_nodes: Optional[Callable[[int], Dict[str, Any]]] = None,
         dispatched_ids: Optional[Callable[[], Iterable[str]]] = None,
         log_dir: Optional[Path] = None,
         clock: Optional[Callable[[], float]] = None,
@@ -136,7 +135,6 @@ class SgtEngine(Boundaries, Reading, DraftBuilder, Identity, Merging, Demotion, 
         stats: Any = None,
         state_path: Optional[Path] = None,
         alert_unattributed: Optional[Callable[[str, str], Any]] = None,
-        intelligence: Any = None,
         scc: Any = None,
         sdis: Any = None,
         ask_demotion: Optional[Callable[[Dict[str, Any]], Any]] = None,
@@ -162,9 +160,7 @@ class SgtEngine(Boundaries, Reading, DraftBuilder, Identity, Merging, Demotion, 
         # SDIS's own recorder (core.sdis.recorder.SdisRecorder), or None. It is only offered the
         # pages SGT's change gate let through, after SGT's own read; see _observe.
         self._sdis = sdis
-        # SGT-I (core.sgt_i.SgtIntelligence), or None. It only ever gets copies; see _hand_to_sgt_i.
-        self._sgt_i = intelligence
-        # SCC-U (core.scc.SccHost), or None. Copies only, like SGT-I; see _hand_to_scc.
+        # SCC-U (core.scc.SccHost), or None. It only ever gets copies; see _hand_to_scc.
         self._scc = scc
         # VSDC247-V verifier for payload verification enrichment
         self._verifier = None
@@ -195,13 +191,6 @@ class SgtEngine(Boundaries, Reading, DraftBuilder, Identity, Merging, Demotion, 
                 # Ticked radio buttons / checkboxes too: a filing type is often a radio choice.
                 return uia_text.read_page_text(hwnd, include_selection=True)
         self._read_uia = read_uia
-        # SGT-I's own extra read (blueprint 14.2's "shared read" is not adopted yet): only ever
-        # called for the corpus, only while SGT-I is on - see _nodes_for_recording.
-        if read_nodes is None:
-            def read_nodes(hwnd: int) -> Dict[str, Any]:
-                from core.sgt_i.uia_nodes import read_page_nodes
-                return read_page_nodes(hwnd)
-        self._read_nodes = read_nodes
         self._dispatched_ids = dispatched_ids or (lambda: ())
         self._log_dir = log_dir
         # Idle and parking maths run on a monotonic clock (a wall-clock jump must not end or keep a
@@ -247,10 +236,6 @@ class SgtEngine(Boundaries, Reading, DraftBuilder, Identity, Merging, Demotion, 
         return now + (time.time() - time.monotonic()) if self._monotonic else now
 
     # ── What is attached ─────────────────────────────────────────────────────────
-    def set_intelligence(self, host: Any) -> None:
-        """Attaches SGT-I's host (or None). It never changes what the Core captures."""
-        self._sgt_i = host
-
     def set_client_lookup(self, lookup: Optional[Callable[[str, str], Optional[Dict[str, Any]]]]) -> None:
         """Attaches the saved-client lookup by portal user ID (or None)."""
         self._resolve_client = lookup
@@ -326,14 +311,13 @@ class SgtEngine(Boundaries, Reading, DraftBuilder, Identity, Merging, Demotion, 
             return None
 
     def wants_read(self, hwnd: int) -> bool:
-        """SGT-I / SCC-U ask for another read of the session in view in this window (advisory, as
+        """SCC-U asks for another read of the session in view in this window (advisory, as
         inside _observe; the capture loop's change gate asks this)."""
         try:
             s = self._sessions.get(hwnd)
             if s is None:
                 return False
-            sgt_i, scc = self._sgt_i, self._scc
-            return bool((sgt_i is not None and sgt_i.wants_read(s.session_id))
-                        or (scc is not None and scc.wants_read(s.session_id)))
+            scc = self._scc
+            return bool(scc is not None and scc.wants_read(s.session_id))
         except Exception:
             return False

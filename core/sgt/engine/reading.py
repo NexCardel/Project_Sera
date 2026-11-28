@@ -2,7 +2,7 @@
 core/sgt/engine/reading.py - one page read into the session that asked for it
 =============================================================================
 The change gate (observe), a finished read from the capture loop (absorb), blind pages and OCR,
-the source policy, and handing a frozen copy of the page to SDIS, SGT-I and SCC-U.
+the source policy, and handing a frozen copy of the page to SDIS and SCC-U.
 """
 
 from __future__ import annotations
@@ -31,10 +31,7 @@ class Reading:
         h = frame_hash(frame)
         changed = (read is not None or self._url_changed or h is None or h != s.last_hash
                    or (now - s.last_read) >= REREAD_AFTER_SEC)
-        sgt_i = self._sgt_i    # one read: Settings may detach it from another thread mid-tick
-        if not changed and sgt_i is not None:
-            changed = sgt_i.wants_read(s.session_id)   # SGT-I may only ask for MORE reads
-        scc = self._scc        # one read, as sgt_i
+        scc = self._scc        # one read: Settings may detach it from another thread mid-tick
         if not changed and scc is not None:
             changed = scc.wants_read(s.session_id)     # SCC-U too: at most 30 s after a copy
         prev_hash, prev_read = s.last_hash, s.last_read
@@ -125,8 +122,7 @@ class Reading:
                       in_view: bool) -> Any:
         """One page read of `s`, from its lines on. in_view: `s` is the window's session in view (not
         one set aside or ended since the read was asked: then it never switches the window's session)."""
-        sgt_i = self._sgt_i    # one read: Settings may detach it from another thread mid-tick
-        scc = self._scc        # likewise; also the host the page is handed to below
+        scc = self._scc        # one read: Settings may detach it mid-tick; the host the page is handed to below
         self._diag["reads"] += 1
         self._diag["portal"] = portal or "?"
         if source == "uia" and is_blind(lines):
@@ -162,27 +158,21 @@ class Reading:
         self._ev_ctx = {"tab": tab, "source": source, "late": not in_view, "lag": self._ev_lag}
         try:
             return self._absorb_page(hwnd, s, portal, url, title, tab, lines, source, docs, own_read,
-                                     now, h, in_view, sgt_i, scc)
+                                     now, h, in_view, scc)
         finally:
             self._policy = SOURCE_POLICY["uia"]
             self._ev_ctx = dict(EV_IDLE)
 
     def _absorb_page(self, hwnd: int, s: Session, portal: str, url: str, title: str, tab: Optional[str],
                      lines: List[str], source: str, docs: Optional[List[Any]], own_read: bool, now: float,
-                     h: Any, in_view: bool, sgt_i: Any, scc: Any) -> Optional[PageResult]:
+                     h: Any, in_view: bool, scc: Any) -> Optional[PageResult]:
         policy = self._policy
         today = self._today()
         if not in_view:
             self._trail(s, "late", tab)
-        # The capture loop's read carries the nodes of the same read: no second read for them.
-        nodes = (list(docs or []) or None) if source == "uia" else None
         if self._recorder is not None:
-            record_nodes = self._recorder.enabled and sgt_i is not None and sgt_i.active
-            if own_read:
-                nodes = self._nodes_for_recording(hwnd) if record_nodes else None
             self._recorder.record(session=s.session_id, portal=portal, url=url, title=title,
-                                  source=source, lines=lines, ts=self._stamp(now), today=today,
-                                  nodes=nodes if record_nodes else None)
+                                  source=source, lines=lines, ts=self._stamp(now), today=today)
         sdis = self._sdis
         try:
             if sdis is not None and sdis.enabled and in_view:
@@ -308,40 +298,7 @@ class Reading:
         if scc is not None:    # the one read above: Settings may detach it mid-tick
             self._hand_to_scc(scc, s, portal, url, title, source, lines, res, registry, now, today, hwnd)
         self._save_state()
-        if self._sgt_i is not None:
-            self._hand_to_sgt_i(s, portal, url, title, source, lines, res, registry, now, today, hwnd,
-                                nodes if source == "uia" else None)
         return res
-
-    def _nodes_for_recording(self, hwnd: int) -> Optional[List[List[Dict[str, Any]]]]:
-        """The page's node dump for the corpus (sgt_corpus format v2) - an extra read, never
-        allowed to disturb capture: any failure here is silent, same as a recorder failure."""
-        try:
-            return list((self._read_nodes(hwnd) or {}).get("docs") or []) or None
-        except Exception:
-            return None
-
-    def _hand_to_sgt_i(self, s: Session, portal: str, url: str, title: str, source: str,
-                       lines: List[str], res: PageResult, registry: Any, now: float, today: date,
-                       hwnd: int = 0, nodes: Optional[List[Any]] = None) -> None:
-        """SGT-I (core/sgt_i) gets a frozen copy of the page the Core has just finished with.
-        It runs on its own thread; nothing it does can come back here (blueprint 14.2). `nodes`
-        is the node tree the recorder already read for this page, if any - never an extra read."""
-        try:
-            if not self._sgt_i.active:
-                return
-            from core.sgt_i import make_observation
-            obs = make_observation(
-                session_id=s.session_id, portal=portal, url=url, title=title, source=source, lines=lines,
-                result=res, profile={k: p.get("value", "") for k, p in s.profile.items()},
-                draft=s.draft.values(registry.current_rules), ts=now, today=today.isoformat(),
-                nodes=nodes)
-            seen = getattr(self._sgt_i, "window_seen", None)
-            if seen is not None:
-                seen(hwnd, obs)     # step 9: what flashed in this (scope-gated) window since the last read
-            self._sgt_i.submit(obs)
-        except Exception as e:
-            self._echo(f"[SGT-I] page not handed over: {e}")
 
     def _hand_to_scc(self, scc: Any, s: Session, portal: str, url: str, title: str, source: str,
                      lines: List[str], res: PageResult, registry: Any, now: float, today: date,
@@ -351,7 +308,7 @@ class Reading:
         try:
             if not scc.active:
                 return
-            from core.sgt_i.observation import make_observation
+            from core.scc.observation import make_observation
             obs = make_observation(
                 session_id=s.session_id, portal=portal, url=url, title=title, source=source, lines=lines,
                 result=res, profile={k: p.get("value", "") for k, p in s.profile.items()},

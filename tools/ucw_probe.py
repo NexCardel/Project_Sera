@@ -131,7 +131,7 @@ def _ms(fn, repeats: int) -> Tuple[float, Any]:
 def probe_pages(repeats: int, worker: Any) -> List[Dict[str, Any]]:
     from core.capture import scope, uia_text, windows
     from core.capture.rawfilter import control_view_of
-    from core.sgt_i import uia_nodes
+    from core.capture import uia_nodes
 
     uia, client = _uia()
     rows: List[Dict[str, Any]] = []

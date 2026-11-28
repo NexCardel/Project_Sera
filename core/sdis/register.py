@@ -1,8 +1,8 @@
 """
 core/sdis/register.py - Part Q: a datapoint the user picked becomes an SGT field spec on every PC
 =================================================================================================
-draft_spec() drafts the spec the way the SGT-I miner drafts a mined one (core/sgt_i/miner.py
-draft_field): SDIS supplies the label, the value type and the values' shapes. The row goes into
+draft_spec() drafts the spec with core/sdis/drafting.py
+(draft_field): SDIS supplies the label, the value type and the values' shapes. The row goes into
 the synced `sdis_fields` table (sera_db/sdis.py); every PC then writes the active rows with
 write_fields_file() to <Sera data>/sdis_fields.json, which core/sgt/specs/specs.SpecStore loads
 after the built-in file and the local override.
@@ -30,7 +30,7 @@ SECTIONS = {"profile": (PROFILE, "profile"), "dataset": (CURRENT, "dataset"),
             "others": (CURRENT, "info"), "info": (CURRENT, "info")}
 NAME_PREFIX = "sdis."                          # spec names never land on a built-in spec's name
 
-# SDIS value type -> the SGT-I miner's type. label / sentence / control have no drafted pattern:
+# SDIS value type -> the drafting type. label / sentence / control have no drafted pattern:
 # such a datapoint is not registered (never a guessed pattern). A period gets the shape pattern
 # of the values seen (a container's period field must be capturable).
 MINER_TYPES = {"text": "text", "number": "number", "amount": "amount", "date": "date", "code": "code",
@@ -38,7 +38,7 @@ MINER_TYPES = {"text": "text", "number": "number", "amount": "amount", "date": "
                "yes/no": "yes/no", "period": "code"}
 
 
-MIXED_SHAPES = "mixed shapes"                  # the miner's Drop reason that "register anyway" overrides
+MIXED_SHAPES = "mixed shapes"                  # drafting's Drop reason that "register anyway" overrides
 
 
 class NotRegistrable(ValueError):
@@ -50,7 +50,7 @@ def _get(obj: Any, name: str, default: Any = None) -> Any:
 
 
 def shape_of(text: str) -> str:
-    from core.sgt_i.pairs import mask_shape
+    from core.sdis.drafting import mask_shape
     return mask_shape(" ".join(str(text).split()))
 
 
@@ -87,7 +87,7 @@ def _taken_fields(base_paths: Sequence[Path]) -> set:
 def field_name(label: str, taken: Iterable[str]) -> str:
     """A lower_case field name from the label that never lands on an existing field (it would
     merge into that field's captures)."""
-    from core.sgt_i.miner import _slug
+    from core.sdis.drafting import _slug
     taken = set(taken)
     base = _slug(label)[:36]
     name, n = base, 2
@@ -104,7 +104,7 @@ def draft_spec(datapoint: Any, memories: Sequence[Any], portal: str, container: 
     refuses the drafted spec beside the existing ones. `loose` is the user's override for values
     with no common shape ("mixed shapes"): the spec then takes any one-line value beside the label."""
     from core.sgt.specs import specs as sgt_specs
-    from core.sgt_i import miner
+    from core.sdis import drafting as miner
 
     if container not in SECTIONS:
         raise NotRegistrable("unknown container kind")
@@ -235,7 +235,7 @@ def register_field(db: Any, datapoint: Any, memories: Sequence[Any], portal: str
 
 
 def miner_check(spec: Dict[str, Any], base: Sequence[Path], section: str = PROFILE) -> Optional[str]:
-    from core.sgt_i import miner
+    from core.sdis import drafting as miner
     return miner.check_spec(section, spec, base)
 
 

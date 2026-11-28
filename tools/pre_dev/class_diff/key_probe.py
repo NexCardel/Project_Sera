@@ -1,9 +1,9 @@
 """
-tools/pre_dev/class_diff/key_probe.py - PRE-DEV TEST copy of tools/sgt_i_key_probe.py
-===================================================================================
-Pre-development test for class-path comparison (compare.py beside this file). Same probe as
-tools/sgt_i_key_probe.py, plus: it reads the page link from the browser's address bar and writes
-a JSON of the raw-view nodes next to the .txt, which compare.py reads.
+tools/pre_dev/class_diff/key_probe.py - PRE-DEV TEST UIA key probe
+=========================================================================
+Pre-development test for class-path comparison (compare.py beside this file). A UIA key
+probe that also reads the page link from the browser's address bar and writes a JSON of the
+raw-view nodes next to the .txt, which compare.py reads.
 
 Standalone diagnostic, like tools/vsdc_uia_probe.py. NOT wired into the app. Strictly a read:
 never types, clicks or submits anything.
@@ -43,7 +43,7 @@ Usage:
     python tools/pre_dev/class_diff/key_probe.py --delay 15 --title "GST"
     python tools/pre_dev/class_diff/key_probe.py --timing        # cost of SGT reading the raw view
 
-TIMING (--timing): reads the page with SGT's OWN reader (core/sgt_i/uia_nodes.read_page_nodes -
+TIMING (--timing): reads the page with SGT's OWN reader (core/capture/uia_nodes.read_page_nodes -
 the same properties production caches, not this probe's extra ones) --rounds times in each view,
 control and raw alternating so neither gets a warmer cache, and prints the milliseconds (median,
 90th percentile, worst), elements and texts per view and the raw/control ratio. Writes nothing.
@@ -82,8 +82,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from core.sgt_i import uia_nodes                                                        # noqa: E402
-from core.sgt_i.uia_nodes import _cached                                                # noqa: E402
+from core.capture import uia_nodes                                                        # noqa: E402
+from core.capture.uia_nodes import _cached                                                # noqa: E402
 from tools.vsdc_uia_probe import BROWSER_EXE_NAMES, CONTROL_TYPE_NAMES, get_foreground_info  # noqa: E402
 from tools.vsdc_x_html_sample_test import find_hwnd_by_title_substring                  # noqa: E402
 

@@ -28,7 +28,7 @@
      "expect": "Sample Trading Co"
     }
    ],
-   "note": "Drafted by the SGT-I miner; examples are fictional.",
+   "note": "Drafted by Sera; examples are fictional.",
    "name": "mined.income_tax.gender"
   },
   {
@@ -56,7 +56,7 @@
      "expect": "Sample Trading Co"
     }
    ],
-   "note": "Drafted by the SGT-I miner; examples are fictional.",
+   "note": "Drafted by Sera; examples are fictional.",
    "name": "mined.income_tax.address"
   },
   {
@@ -84,7 +84,7 @@
      "expect": "Sample Trading Co"
     }
    ],
-   "note": "Drafted by the SGT-I miner; examples are fictional.",
+   "note": "Drafted by Sera; examples are fictional.",
    "name": "mined.income_tax.residential_status"
   },
   {
@@ -112,7 +112,7 @@
    "counter_examples": [
     "ABCDEFGH2345ABCDEFGH2345"
    ],
-   "note": "Drafted by the SGT-I miner; examples are fictional.",
+   "note": "Drafted by Sera; examples are fictional.",
    "name": "mined.income_tax.aadhaar_number"
   }
  ]

@@ -34,7 +34,7 @@ if str(ROOT) not in sys.path:
 from tools.sera_tool_common import actor_name as _actor, app_dir_default, app_is_running, open_database as _open_database  # noqa: E402,F401
 from core.sgt.specs.resolver import resolve_page                    # noqa: E402
 from core.sgt.specs.specs import BUILTIN_FIELDS_PATH, SpecStore, compose_values, load_registry   # noqa: E402
-from core.sgt_i.uia_nodes import lines_from_nodes                 # noqa: E402
+from core.capture.uia_nodes import lines_from_nodes                 # noqa: E402
 
 DAY = "2026-10-06"
 TODAY = date(2026, 10, 6)
