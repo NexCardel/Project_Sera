@@ -23,6 +23,8 @@ from bisect import bisect_left, bisect_right
 from difflib import SequenceMatcher
 from typing import Any, Callable, Dict, Hashable, List, Optional, Sequence, Tuple
 
+from core.sdis.keys import path_of
+
 AMBIGUOUS_MARGIN = 0.5
 _MAX_CELLS = 40000
 
@@ -129,8 +131,8 @@ def _look_alikes(xs: List[int], ys: List[int],
 
 
 def shape(e: Dict[str, Any]) -> str:
-    """An element's key without its sibling counters - what it IS, not which one it is."""
-    return _COUNTER.sub("", e["key"])
+    """An element's key path without its sibling counters - what it IS, not which one it is."""
+    return _COUNTER.sub("", path_of(e["key"]))
 
 
 def _common(a: Sequence[Hashable], b: Sequence[Hashable]) -> List[Tuple[int, int]]:

@@ -93,6 +93,20 @@ def test_incremental_counts_equal_a_fresh_rebuild(caps, tmp_path):
            [(d["key"], d["relevance_pct"]) for d in store.load(fresh)["datapoints"]]
 
 
+def test_a_saved_state_carries_its_key_paths_to_a_fresh_process(caps, tmp_path):
+    st = tmp_path / "memory.json.gz"
+    _write(caps, A1, _rec("A"))
+    _write(caps, B1, _rec("B"))
+    mine.mine(caps, st)
+    keys.PATHS.clear()                                        # a new process: only the file knows the paths
+    _write(caps, C1, _rec("A", 3))
+    r = mine.mine(caps, st)
+    keys.PATHS.clear()
+    f = mine.mine(caps, tmp_path / "fresh.json.gz", rebuild=True)
+    assert r["processed"] == 1 and not r["rebuilt"] and r["verdicts"] == f["verdicts"]
+    assert [(d["key"], d["relevance_pct"]) for d in store.load(st)["datapoints"]] ==            [(d["key"], d["relevance_pct"]) for d in store.load(tmp_path / "fresh.json.gz")["datapoints"]]
+
+
 def test_cancel_after_the_first_client_keeps_it_and_resumes(caps, tmp_path):
     for stamp, rec in ((A1, _rec("A")), (B1, _rec("B")), (C1, _rec("A", 3))):
         _write(caps, stamp, rec)

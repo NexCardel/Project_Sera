@@ -152,6 +152,8 @@ def load(path, snapshot=None, record=None, split=True):
 
     rec = json.loads(path.read_text(encoding="utf-8"))
     if rec.get("comp_page"):
+        from core.sdis.keys import adopt
+        adopt(rec)                                        # the comp page's short keys -> their paths
         meta = _meta(rec, path, "comp", None, "comp page")
         labels = _comp_labels(rec) if split else None     # split=False: the whole comp page as one doc
         if labels:
@@ -365,6 +367,14 @@ def _group_els(raw, nodes, ox, oy):
 _COUNTER = re.compile(r"\[\d+\]")
 
 
+def _key_path(key):
+    """A node's key as the page shows it: its full path (keys are short IDs, the path is kept aside)."""
+    if not key:
+        return key
+    from core.sdis.keys import path_of
+    return path_of(key)
+
+
 def _outline_els(raw, nodes, ox, oy):
     """--outline: every container (a node with children and a box, in the view) outlined. Each carries
     its depth, how many drawn texts it holds, and two shape ids: its key without the [n] counters
@@ -391,7 +401,7 @@ def _outline_els(raw, nodes, ox, oy):
     els = []
     for n in sorted(conts, key=lambda n: (-n["rect"][2] * n["rect"][3], n["i"])):
         f = flat[n["i"]] if n["i"] < len(flat) else {"key": "", "loose": "", "depth": 0}
-        sh = _COUNTER.sub("", f["key"])
+        sh = _COUNTER.sub("", _key_path(f["key"]))
         lo = _COUNTER.sub("", f["loose"])
         x, y, w, h = n["rect"]
         els.append({"k": n["i"], "t": n["type"], "kind": "ol", "x": x - ox, "y": y - oy, "w": w, "h": h,
@@ -436,7 +446,7 @@ def _section(k, raw, comp_view, groups=False, outline=False, cards=False):
     skipped = {}
     for n in nodes:
         row = {"i": n["i"], "depth": n["depth"], "t": n["type"], "id": n["id"], "cls": n["cls"],
-               "name": n["name"], "value": n["value"], "aria": n["aria"], "key": n["key"],
+               "name": n["name"], "value": n["value"], "aria": n["aria"], "key": _key_path(n["key"]),
                "origin": n["origin"], "first": n["first"], "last": n["last"], "values": n["values"],
                "present": n["present"], "box": n["rect"], "drawn": n["drawn"], "why": n["why"],
                "b": None}

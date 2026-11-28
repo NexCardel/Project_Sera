@@ -49,6 +49,7 @@ _REPO = str(Path(__file__).resolve().parents[3])
 if _REPO not in sys.path:
     sys.path.insert(0, _REPO)
 
+from core.sdis.keys import path_of  # noqa: E402
 from core.sdis.labels import value_type  # noqa: E402
 
 CONTROL_KIND = {"Button": "button", "SplitButton": "button", "MenuItem": "button", "Hyperlink": "link",
@@ -81,7 +82,7 @@ def card_leaves(card: int, nodes: List[Dict[str, Any]], flat: List[Dict[str, Any
                 kids: Dict[int, List[int]]) -> List[Dict[str, Any]]:
     """The card's leaves in page order: kind, path below the card, block (the card's direct child holding
     the leaf), text (memory only) and node index."""
-    base = flat[card]["key"] if card < len(flat) else ""
+    base = path_of(flat[card]["key"]) if card < len(flat) else ""
     out: List[Dict[str, Any]] = []
 
     def drawn_below(i):
@@ -92,7 +93,7 @@ def card_leaves(card: int, nodes: List[Dict[str, Any]], flat: List[Dict[str, Any
             n = nodes[c]
             b = c if block is None else block
             if n["text_drawn"] or (n["box_drawn"] and not drawn_below(c)):
-                key = flat[c]["key"] if c < len(flat) else ""
+                key = path_of(flat[c]["key"]) if c < len(flat) else ""
                 rel = key[len(base):].lstrip(" /") if key.startswith(base) else key
                 out.append({"k": c, "kind": _kind(n, nodes), "path": _strip(rel), "block": b,
                             "text": " ".join(n["text"].split())})
@@ -252,15 +253,15 @@ _DATA_TEXT_KINDS = frozenset({
 
 def _rel_path(node_idx: int, card_idx: int, flat: List[Dict[str, Any]]) -> str:
     """Stripped key of node_idx relative to card_idx."""
-    base = flat[card_idx]["key"] if card_idx < len(flat) else ""
-    key = flat[node_idx]["key"] if node_idx < len(flat) else ""
+    base = path_of(flat[card_idx]["key"]) if card_idx < len(flat) else ""
+    key = path_of(flat[node_idx]["key"]) if node_idx < len(flat) else ""
     rel = key[len(base):].lstrip(" /") if base and key.startswith(base) else key
     return _strip(rel)
 
 
 def _card_shape_step(card_idx: int, flat: List[Dict[str, Any]]) -> str:
     """The card container's own key step (type, id, classes), stripped of [n] counters."""
-    key = flat[card_idx]["key"] if card_idx < len(flat) else ""
+    key = path_of(flat[card_idx]["key"]) if card_idx < len(flat) else ""
     return _strip(key.rsplit(" / ", 1)[-1]) if key else ""
 
 

@@ -95,7 +95,7 @@ def load_pages() -> List[Dict[str, Any]]:
     pages, have = [], set()
     for folder in (OUT, CAPS):
         for p in sorted(folder.glob("comp_*.json")):
-            rec = json.loads(p.read_text(encoding="utf-8"))
+            rec = keys.adopt(json.loads(p.read_text(encoding="utf-8")))
             if rec.get("comp_page") and (rec.get("session"), C.page_key(rec)) not in have:
                 have.add((rec.get("session"), C.page_key(rec)))
                 pages.append(rec)

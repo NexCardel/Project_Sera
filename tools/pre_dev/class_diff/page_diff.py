@@ -96,7 +96,7 @@ def load_side(arg: str, page: Optional[str] = None) -> Side:
     if not p.exists() and not p.suffix:
         comps = []
         for c in _comps_of(arg):
-            rec = json.loads(c.read_text(encoding="utf-8"))
+            rec = keys.adopt(json.loads(c.read_text(encoding="utf-8")))
             if rec.get("comp_page") and (page is None or cmp.page_key(rec) == page):
                 comps.append((c, rec))
         if not comps:
@@ -109,7 +109,7 @@ def load_side(arg: str, page: Optional[str] = None) -> Side:
         return Side(comps[0][1], comps[0][0].name)
     if not p.exists():
         raise SystemExit(f"{arg}: no such file")
-    rec = json.loads(p.read_text(encoding="utf-8"))
+    rec = keys.adopt(json.loads(p.read_text(encoding="utf-8")))
     if rec.get("capture") and "snapshots" in rec:
         ap, _ = sd.comp_from_capture(p)
         rec = sd.comp_record(ap)
@@ -131,7 +131,7 @@ def latest_pair(page: str) -> Tuple[Side, Side]:
     """--page alone: the latest comp page of the link vs the latest of another client (compare.py --comp)."""
     comps = []
     for p in sorted(OUT_DIR.glob("comp_*.json")):
-        rec = json.loads(p.read_text(encoding="utf-8"))
+        rec = keys.adopt(json.loads(p.read_text(encoding="utf-8")))
         if rec.get("comp_page") and cmp.page_key(rec) == page:
             s = Side(rec, p.name)
             comps.append((s, ids_of(s)))

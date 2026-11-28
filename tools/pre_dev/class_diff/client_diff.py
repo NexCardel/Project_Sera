@@ -67,6 +67,7 @@ import card_match                                     # noqa: E402
 import cards                                          # noqa: E402
 import snapshot_diff as sd                            # noqa: E402
 import page_structure                                 # noqa: E402
+from core.sdis import keys                           # noqa: E402
 from core.sdis.align import align, pair_moved, shape  # noqa: E402
 from core.sdis.labels import NEVER_LABEL_CTYPES, _label, composites, element_type  # noqa: E402
 
@@ -89,7 +90,7 @@ def load(path) -> Dict[str, Any]:
     path = Path(path)
     rec = json.loads(path.read_text(encoding="utf-8"))
     if rec.get("comp_page"):
-        return rec
+        return keys.adopt(rec)
     if rec.get("capture") or "snapshots" in rec:
         ap, _ = sd.comp_from_capture(path)
         return sd.comp_record(ap)
@@ -113,7 +114,7 @@ def other_for(path: Path, rec: Dict[str, Any], folder: Path = None) -> Tuple[Opt
         if p.resolve() == path.resolve():
             continue
         try:
-            r = json.loads(p.read_text(encoding="utf-8"))
+            r = keys.adopt(json.loads(p.read_text(encoding="utf-8")))
         except ValueError:
             continue
         if not r.get("comp_page") or C.page_key(r) != page or r.get("session") == rec.get("session"):

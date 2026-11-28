@@ -89,6 +89,8 @@ def load(path):
         return sd.comp_record(ap), "rebuilt from the capture"
     if not rec.get("comp_page"):
         raise ValueError(f"{path.name} is not a comp page or a capture")
+    from core.sdis.keys import adopt
+    adopt(rec)
     if all("seen" in n for n in rec.get("nodes") or []):
         return rec, ""
     cap = path.with_name("capture_" + path.name[len("comp_"):]) if path.name.startswith("comp_") else None
@@ -283,6 +285,8 @@ def build(rec, source="", note="", structure_dir=None):
     """(html, summary). summary holds counts only. structure_dir: where the structure files are
     (None = output/)."""
     from core.sdis.align import shape
+    from core.sdis.keys import adopt, path_of
+    adopt(rec)
     struct = _structure(rec, structure_dir)
     docs = render._comp_docs(rec, split=False)     # every node, indexed like rec["nodes"] (not per page)
     raw = docs[0]
@@ -309,7 +313,7 @@ def build(rec, source="", note="", structure_dir=None):
         info[str(k)] = {"t": n["type"], "text": n["text"], "seen": c["seen"], "steps": c["steps"],
                         "values": c.get("values") or [], "first": c.get("first"), "last": c.get("last"),
                         "approx": bool(c.get("approx")), **story(c, n_snap),
-                        "tech": {"key": c.get("key"), "id": n["id"], "cls": n["cls"], "box": n["rect"],
+                        "tech": {"key": path_of(c.get("key") or ""), "id": n["id"], "cls": n["cls"], "box": n["rect"],
                                  "origin": c.get("origin"), "index": k}}
         st = struct.get(shape(c)) if struct and c.get("key") else None
         if st:

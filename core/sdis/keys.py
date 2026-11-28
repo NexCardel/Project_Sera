@@ -13,6 +13,9 @@ Each step is: element type, + "#id" when the element has a stable id, + ".classe
 n-th child OF THE SAME PARENT with that same step. Counting per parent (not across the page)
 means a new element only renumbers its own siblings, never the rest of the page.
 
+The "key" a node carries is the SHORT ID of that path (8 characters, see short_key); the path itself
+is kept aside in PATHS and read with path_of(key).
+
 Class names that go into a key:
 * tokens holding a digit are dropped (often generated: "c-3", "mat-input-7");
 * STATE tokens are dropped - classes a page flips while you use it (ng-valid -> ng-invalid,
@@ -192,6 +195,93 @@ def text_of(n: Dict[str, Any]) -> str:
 VIEW = "raw"
 
 
+# ---- Short keys (2026-11-28) --------------------------------------------------------------------
+# A node's "key" is a SHORT ID of its address (the path above): 8 characters, the same for the same
+# path in every read, session and process (a hash, not a counter). The full path is kept aside in
+# PATHS (ID -> path); path_of() looks it up. Code that only compares keys uses the ID as it is; code
+# that reads the address (shape, prefixes, steps) goes through path_of(). Files store the paths once,
+# as a tree (path_table: each ID -> its parent's ID + its own last step); adopt() reads them back.
+# A string that is not a known ID is taken as a path itself: old files and hand-built test nodes keep
+# full paths in "key", and adopt() turns those into IDs.
+PATHS: Dict[str, str] = {}
+_ID_LEN, _ID_LONG = 8, 13            # base32 characters: 40 bits; 65 bits on the rare clash
+
+
+def _hash_id(path: str, n: int) -> str:
+    import base64
+    import hashlib
+    raw = hashlib.blake2b(path.encode("utf-8"), digest_size=(n * 5 + 7) // 8).digest()
+    return base64.b32encode(raw).decode("ascii").lower()[:n]
+
+
+def short_key(path: str) -> str:
+    """The short ID of a path, registered in PATHS. Two different paths never share an ID: on a clash
+    (about once in 10^12 pairs) the later path gets a longer one."""
+    for n in (_ID_LEN, _ID_LONG):
+        k = _hash_id(path, n)
+        have = PATHS.get(k)
+        if have is None:
+            PATHS[k] = path
+            return k
+        if have == path:
+            return k
+    raise ValueError(f"key clash for {path!r}")
+
+
+def as_key(key_or_path: str) -> str:
+    """A key as it is compared: a full path (it holds " / ", which no short ID does) becomes its short
+    ID; a short ID stays. For keys saved before short keys (an SCA fingerprint, an old comp file)."""
+    return short_key(key_or_path) if key_or_path and " / " in key_or_path else key_or_path
+
+
+def path_of(key: str) -> str:
+    """The full path of a key: looked up when it is a short ID, else the string itself (already a path)."""
+    return PATHS.get(key, key) if key else ""
+
+
+def path_table(ids: Iterable[str]) -> Dict[str, List[str]]:
+    """The paths of these IDs for a file: {ID: [parent ID, last step]}; a root (or a key whose parent is
+    not a node) is [\"\", whole path]. The parents are in the table too, so every path rebuilds."""
+    table: Dict[str, List[str]] = {}
+    todo = [k for k in ids if k]
+    while todo:
+        k = todo.pop()
+        if k in table:
+            continue
+        p = path_of(k)
+        head, sep, step = p.rpartition(" / ")
+        if sep and " / " in head:
+            pid = short_key(head)
+            table[k] = [pid, step]
+            todo.append(pid)
+        else:
+            table[k] = ["", p]
+    return table
+
+
+def adopt(rec: Any, nodes_field: str = "nodes") -> Any:
+    """Read a record's path table back into PATHS, and give nodes that still hold a full path in "key"
+    (a file from before short keys) their short ID. Returns rec. Only a comp page or a record with a
+    path table is touched; anything else (a read, a capture) is returned as it is."""
+    if not isinstance(rec, dict) or not (rec.get("comp_page") or isinstance(rec.get("paths"), dict)):
+        return rec
+    table = rec.get("paths")
+    if isinstance(table, dict):
+        def full(k: str, guard: int = 0) -> str:
+            if k in PATHS:
+                return PATHS[k]
+            pid, step = table[k]
+            p = step if not pid or guard > 500 else f"{full(pid, guard + 1)} / {step}"
+            PATHS[k] = p
+            return p
+        for k in table:
+            full(k)
+    for n in rec.get(nodes_field) or []:
+        if isinstance(n, dict) and isinstance(n.get("key"), str):
+            n["key"] = as_key(n["key"])
+    return rec
+
+
 def sgt_view(doc: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Only the nodes SGT's control view has, each re-parented to its nearest kept ancestor.
     A doc without any "sgt" mark (an old read) is returned unchanged."""
@@ -212,10 +302,11 @@ def sgt_view(doc: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 def flatten(rec: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Every raw-view node of a key_probe read, in page order, each with:
-    key, loose (see module doc), parent (index into this list, -1 = none), depth, cls (the
+    key (the short ID of the path - path_of(key) gives the path), loose (see module doc), parent (index into this list, -1 = none), depth, cls (the
     cleaned classes), type, text (a text that only repeats its parent's is blanked: Chromium lists
     a heading's text twice), node (the raw node)."""
     out: List[Dict[str, Any]] = []
+    heads: List[str] = []                       # each node's full path (its key is the short ID of it)
     for d, doc in enumerate(rec.get("docs") or []):
         if VIEW == "sgt":
             doc = sgt_view(doc)
@@ -233,11 +324,12 @@ def flatten(rec: Dict[str, Any]) -> List[Dict[str, Any]]:
             lc = loose_seen.setdefault(parent, Counter())
             sc[step] += 1
             lc[typ] += 1
-            head, lhead = (out[parent]["key"], out[parent]["loose"]) if parent >= 0 else (f"D{d + 1}", f"D{d + 1}")
+            head, lhead = (heads[parent], out[parent]["loose"]) if parent >= 0 else (f"D{d + 1}", f"D{d + 1}")
             text = text_of(n)
             if parent >= 0 and text == out[parent]["text"]:
                 text = ""
-            out.append({"node": n, "key": f"{head} / {step}[{sc[step]}]", "loose": f"{lhead} / {typ}[{lc[typ]}]",
+            heads.append(f"{head} / {step}[{sc[step]}]")
+            out.append({"node": n, "key": short_key(heads[-1]), "loose": f"{lhead} / {typ}[{lc[typ]}]",
                         "parent": parent, "depth": out[parent]["depth"] + 1 if parent >= 0 else 0,
                         "cls": cls, "type": typ, "text": text})
     return out

@@ -118,7 +118,7 @@ def check(status: str, latest_type: str, previous_type: str, label: str = "") ->
 
 def flat_of(rec: Dict[str, Any]) -> List[Dict[str, Any]]:
     """A read's flat list, or a comp page's nodes (snapshot_diff.py) as they are."""
-    return rec["nodes"] if rec.get("comp_page") else flatten(rec)
+    return keys.adopt(rec)["nodes"] if rec.get("comp_page") else flatten(rec)
 
 
 def compare(latest: Dict[str, Any], previous: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -389,7 +389,7 @@ def main_comp(stamp_out: bool = True, cards_mode: bool = False) -> int:
     compared anyway, with a warning)."""
     comps = []
     for p in sorted(OUT_DIR.glob("comp_*.json")):
-        rec = json.loads(p.read_text(encoding="utf-8"))
+        rec = keys.adopt(json.loads(p.read_text(encoding="utf-8")))
         if rec.get("comp_page"):
             comps.append((p, rec, client_ids(_Comp(rec))))
     if not comps:

@@ -89,7 +89,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
 from compare import value_type, write_csv                     # noqa: E402
-from keys import LEARNED_FILE, flatten, is_state_token, learn, page_slug   # noqa: E402
+from keys import LEARNED_FILE, flatten, is_state_token, learn, page_slug, path_table   # noqa: E402
 import link_map                                                  # noqa: E402
 from align import align, pair_moved, shape                     # noqa: E402
 
@@ -524,9 +524,13 @@ class AnchorPage:
 
 
 def comp_record(ap: AnchorPage) -> Dict[str, Any]:
+    """The comp page as written to comp_*.json. Nodes carry short keys; "paths" holds their full paths
+    once, as a tree (keys.path_table; keys.adopt reads it back)."""
+    nodes = ap.comp_flat()
     return {"comp_page": True, "session": ap.session, "page": ap.page, "browser": ap.browser,
             "anchor": ap.anchor_mode, "settled_at": ap.settled_at,
-            "snapshots": len(ap.log), "nodes": ap.comp_flat(), "log": ap.log, "pages": ap.page_summary()}
+            "snapshots": len(ap.log), "nodes": nodes, "log": ap.log, "pages": ap.page_summary(),
+            "paths": path_table(e["key"] for e in nodes)}
 
 
 COMP_FIELDS = ["order", "origin", "batch", "first", "last", "present", "left", "came_back", "element", "value_type",

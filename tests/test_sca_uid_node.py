@@ -91,6 +91,15 @@ def test_the_picked_node_is_found_again_with_a_new_uid():
     assert why == "found" and uid_node.uid_of(n, fp) == "29PQRST5678K1Z2"
 
 
+def test_a_fingerprint_saved_with_the_full_key_path_is_still_found_by_key():
+    from core.sdis import keys
+    fp = fp_of(one_page(), 2)
+    old = dict(fp, key=keys.path_of(fp["key"]), anchor="no such label", id="")   # saved before short keys
+    assert " / " in old["key"]
+    n, why = uid_node.find(one_page(uid="29PQRST5678K1Z2", user_id="renamed"), old)
+    assert why == "found" and n["id"] == "renamed"
+
+
 def test_an_inserted_box_of_the_same_kind_does_not_move_the_pick():
     fp = fp_of(one_page(), 2)
     n, why = uid_node.find(one_page(banner=True), fp)
