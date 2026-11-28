@@ -1,6 +1,7 @@
 # SDIS rework experiments: progress and open problems
 
-Last updated: 2026-11-25 (card match, match groups and group decode; the page map and comp page pages;
+Last updated: 2026-11-28 (experiment 6, pairing by position vs serial order: section 6.10; the maxPage
+concept, design only: section 6.11). Before that: 2026-11-25 (card match, match groups and group decode; the page map and comp page pages;
 the changelog; page diff and client diff; the arrangement experiment removed: section 6.9). Before that:
 2026-11-13 (experiment 5, the three finders run on the recorder corpus: section 6.8, not yet reviewed by
 the owner); 2026-10-17 (experiment 4, container shapes over the whole page,
@@ -75,7 +76,9 @@ this note. The October count was 71 pass (cards 29, render 16, align 26), with o
 an unrelated reason (P-X1, section 7).
 
 **What a comp page node holds** (the input to every method): `id`, `parent`, `depth`, `type`, `text`,
-`key` (a path such as `Group[2]/Text[1]`, with sibling counters), `loose` (the key without counters),
+`key` (an 8-character ID of a path such as `Group[2]/Text[1]`, with sibling counters; since 28 Nov the
+path itself sits once in the file's `paths` table and `keys.path_of(key)` gives it back), `loose` (the
+path with element types only),
 `cls`, `values` (every text it showed), `present`, `left` / `came_back` (snapshot counts), and the raw
 UIA fields (`rect` = screen box, automation `id`, `role`, `aria`, and so on).
 
@@ -693,6 +696,91 @@ are two clients.
   pair where both sides hold one-sided content of the same shape.
 - **The sample is small.** It is 2 links and at most 3 sessions per link, with no Firefox, no GST dashboard
   tiles and no bank cards.
+
+### 6.11 Concept: maxPage, one picker page per link (2026-11-28, design only)
+
+**Nothing here is built or measured yet.** This records the owner's design and the decisions taken with
+it.
+
+**The problem.** The picker must show the owner one page per link to pick datapoints from. Clients'
+copies of a link differ: one client has fields, cards or a whole section another lacks. Picking from one
+client's page misses what only other clients have. Picking from a merged page risks the capture worker
+taking a node from a page that does not truly hold that field.
+
+**The idea (owner's).** Each link has one **maxPage**: the fullest structure seen for it across clients.
+The first capture of a link becomes its maxPage. A later client whose page holds the same nodes plus
+extras replaces it. A tree that no earlier page had goes onto a page of its own, not into the main page.
+A capture almost never satisfies "holds every node" literally (an empty optional field, a status shown
+only to some clients), so the rule works piece by piece, as below.
+
+#### 6.11.1 How a capture is folded in
+
+Every comparison is on **structure only**: shape, path and labels. Values are blinded, as in experiment
+6. The steps run in this order:
+
+1. **Repeating elements first.** Card detection and group structure (section 6.9.1) reduce every record
+   set (cards, table rows) to one **generalized card** per match group. maxPage holds the skeleton, never
+   the copies, so 3 cards against 30 is no difference. Doing this first removes the largest source of
+   false "extras". A record set with several match groups (GST tiles with and without a status) is one
+   card with a primary group plus variant groups: the same front/back split as the page (6.11.2), one
+   level down.
+2. **Layers out.** Menus and popups drawn over the page (`find_layers`, section 6.9.2) are not page
+   structure. They are left out, so a client with a menu open does not grow maxPage.
+3. **Fixed elements.** Page-unique nodes are paired by serial + rescue (section 6.10: all 489 truth pairs
+   paired, no error).
+4. **Dynamic elements.** What is still unpaired is sorted:
+
+| Unpaired | Rule | Effect |
+|---|---|---|
+| maxPage node the capture lacks | stays; count the clients that lacked it | **optional** flag ("on the page for 4 of 6 clients"); the picker can warn the datapoint may be absent |
+| capture extra, **anchored** (parent paired, and at least one paired neighbour) | added into maxPage at that spot; the paired neighbours fix its place | shown in place, marked "some clients only" |
+| capture extra, **unanchored** (parent not paired) | goes to a separate backend page (variant), recording what it attaches to | its own page; expected to be rare |
+
+When a capture holds the whole maxPage, it becomes the **base drawing**: a real page with the most
+content. Extras from other clients are drawn at their anchor from the capture they came from. So the
+picker only ever shows geometry that was really captured, never an invented layout.
+
+#### 6.11.2 Backend and frontend
+
+- **Backend maxPage:** one link can hold **several pages (variants)**, one for each kind of node tree
+  the link really gives. Each variant is a real structure built from real captures.
+- **Frontend maxPage:** the one page the user sees and picks from. It is the primary tree plus the rarer
+  nodes, shown in place where they are anchored.
+
+This keeps the fields JSON unambiguous, and the capture worker never takes a node from a tree that does
+not hold that field.
+
+#### 6.11.3 Decisions
+
+1. **Frontend-to-backend mapping is automatic.** A pick is stored once, against the frontend node, with a
+   map `{variant: node}` for every variant that holds it. The map is not hand-made. It is what the pairing
+   already produces each time a capture is folded in (6.11.1): every paired node gets its variant's entry
+   at no extra cost. Picks are keyed by node shape and path, so they survive a change of base drawing.
+   The parts automation cannot settle alone:
+   - **look-alikes inside cards**: these are mapped through the generalized card's slot, not page order
+     (section 6.10's in-card truth);
+   - **wrong pairs**: these are the over-pairing risk of section 6.10. The guard is the same condition as
+     the anchored rule (parent already paired) and needs the same real page pair to prove it;
+   - **the "prove" step** (section 6.9.8): before a pick is saved, run its map over the whole corpus. A
+     variant where the field resolves to zero or several nodes is reported, not saved.
+2. **The capture worker checks the variant first.** For a live page it first decides which backend
+   variant the page is, then reads only the fields mapped in that variant. **A live page that fits no
+   variant captures nothing and is logged.** It never falls back to the closest variant.
+3. **One rule for "new variant" and "next page".** An unanchored tree making a new variant, and the comp
+   page pages split (`SPLIT_SHARE` / `MIN_PAGE_TEXTS` / `BACK_SHARE`, section 6.9.2), are the same
+   question: is this another screen of the link? They must use one rule, and its cut-offs are measured
+   (rule 3).
+
+#### 6.11.4 Open, and next
+
+- **How rare are unanchored extras?** Count it with `client_diff` on the capture pairs we have: how often
+  one side holds the other whole, and how often the rest is only anchored extras and optional nodes.
+- The variant-check rule (decision 2) needs a measured cut-off: how alike a live page must be to a
+  variant.
+- Folding back: when a new base drawing absorbs a tree that sat on a variant, that variant is rechecked
+  and removed if it is now empty.
+- Privacy: maxPage, its variants and the map hold structure only, no client values (rule 6). The base
+  drawing keeps a real page's boxes, never its texts.
 
 ## 7. Other open SDIS problems (outside the cards work)
 
