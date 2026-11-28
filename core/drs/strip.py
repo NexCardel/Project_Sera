@@ -178,15 +178,33 @@ def build_filing_strips(db, clients: list[dict]) -> dict[int, list[StripChip]]:
     order = {f["canon_form"]: i for i, f in enumerate(form_defs)}
     names = {f["canon_form"]: f["form"] for f in form_defs}
 
+    # Parsing forms and periods (regexes) was over half the build: the same few labels repeat
+    # across thousands of captures, and every capture is read twice (here and per client).
+    form_memo: dict[str, str] = {}
+    period_memo: dict[tuple, date | None] = {}
+
+    def form_of(h: dict) -> str:
+        portal = str(h.get("portal") or "")       # entry_form reads only the portal
+        f = form_memo.get(portal)
+        if f is None:
+            f = form_memo[portal] = _canon_form(h)
+        return f
+
+    def end_of(h: dict, f: str) -> date | None:
+        k = (str(h.get("period_label") or ""), f)
+        if k not in period_memo:
+            period_memo[k] = period_key(k[0], f)
+        return period_memo[k]
+
     # the current period of every form: the latest any client has captured
     latest: dict[str, date] = {}
     form_counts: dict[str, int] = {}
     for h in every:
-        f = _canon_form(h)
+        f = form_of(h)
         if f not in order:
             continue
         form_counts[f] = form_counts.get(f, 0) + 1
-        end = period_key(str(h.get("period_label") or ""), f)
+        end = end_of(h, f)
         if end and (f not in latest or end > latest[f]):
             latest[f] = end
 
@@ -211,7 +229,7 @@ def build_filing_strips(db, clients: list[dict]) -> dict[int, list[StripChip]]:
         pan = _resolve_pan(client, mcl_cols, pan_ids, gst_ids)
         seen, grouped = set(), {}
         for h in (by_pan.get(pan, []) if pan else []) + by_cid.get(cid, []):
-            f = _canon_form(h)
+            f = form_of(h)
             if f not in latest:
                 continue
             arn = str(h.get("arn") or "").strip().upper()
@@ -233,7 +251,7 @@ def build_filing_strips(db, clients: list[dict]) -> dict[int, list[StripChip]]:
         chips: list[StripChip] = []
         for f in forms:
             entries = grouped.get(f, [])
-            placed = [(period_key(str(h.get("period_label") or ""), f), h) for h in entries]
+            placed = [(end_of(h, f), h) for h in entries]
             placed = [(e, h) for e, h in placed if e]
             if placed:
                 newest = max(placed, key=lambda p: (p[0], _capture_time(str(p[1].get("created_at") or ""))))[1]

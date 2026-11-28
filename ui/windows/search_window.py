@@ -734,12 +734,13 @@ class SearchWindow(WidthAware, QWidget):
             self.results_table.horizontalHeader().setSectionsClickable(True)
             self.results_table.setUpdatesEnabled(True)
 
-    # The strips read every tracker capture; reuse them until master.db or rawPayload.db is written
-    # in this process, and for at most this long (another PC's sync is not seen otherwise).
+    # The strips read every tracker capture; reuse them until master.db (audit log and activity
+    # breadcrumbs aside) or rawPayload.db is written in this process, and for at most this long
+    # (another PC's sync is not seen otherwise).
     STRIPS_FOR_S = 60.0
 
     def _filing_strips(self, clients):
-        gen = getattr(self.db, "data_generation", None)
+        gen = getattr(self.db, "content_generation", None) or getattr(self.db, "data_generation", None)
         raw = getattr(self.db, "raw_generation", None)
         key = (gen() if callable(gen) else None, raw() if callable(raw) else None)
         cached = getattr(self, "_strip_cache", None)

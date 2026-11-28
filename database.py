@@ -141,6 +141,8 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
             conn.commit()
             if conn.total_changes:
                 self._note_write()
+                if not getattr(getattr(self, "_local", None), "bookkeeping", False):
+                    self._note_content_write()
                 self._mark_seal_needed("master")
         except sqlite3.IntegrityError as e:
             conn.rollback()
@@ -176,6 +178,27 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         numbers = nothing written in between (another program writing the file is not seen -
         callers cap how long they trust it)."""
         return _WRITE_GENERATION.get(self._generation_key(), 0)
+
+    def _note_content_write(self) -> None:
+        key = self._generation_key() + "|content"
+        with _WRITE_GENERATION_LOCK:
+            _WRITE_GENERATION[key] = _WRITE_GENERATION.get(key, 0) + 1
+
+    def content_generation(self) -> int:
+        """Like data_generation(), but bookkeeping writes (the audit log, activity breadcrumbs;
+        see _bookkeeping_writes) do not move it - for caches of data those writes never change."""
+        return _WRITE_GENERATION.get(self._generation_key() + "|content", 0)
+
+    @contextmanager
+    def _bookkeeping_writes(self):
+        """Commits made on this thread inside the block move data_generation() only."""
+        local = self._local
+        prev = getattr(local, "bookkeeping", False)
+        local.bookkeeping = True
+        try:
+            yield
+        finally:
+            local.bookkeeping = prev
 
     def _raw_generation_key(self) -> str:
         return os.path.normcase(os.path.abspath(self.raw_db_path))

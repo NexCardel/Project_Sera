@@ -17,7 +17,7 @@ class ClientsMixin:
     def record_client_activity(self, client_id: int, action_type: str, detail: str = ""):
         """Records a client interaction (e.g. GST, ITR, Viewed, Copied, Edited)."""
         now = time.time()
-        with self._connect() as conn:
+        with self._bookkeeping_writes(), self._connect() as conn:
             # 1. Insert into recent activity log
             conn.execute(
                 "INSERT INTO client_recent_activity (client_id, action_type, detail, timestamp) VALUES (?, ?, ?, ?)",

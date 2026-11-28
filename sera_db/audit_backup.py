@@ -25,7 +25,7 @@ class AuditBackupMixin:
                 detail = "Manual assist triggered"
             elif action == "autofill":
                 detail = "Autofill triggered"
-        with self._connect() as conn:
+        with self._bookkeeping_writes(), self._connect() as conn:
             conn.execute(
                 """INSERT INTO audit_log (ts, actor, action, client_id, service_id, detail)
                    VALUES (?, ?, ?, ?, ?, ?)""",

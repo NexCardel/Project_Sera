@@ -142,6 +142,15 @@ class TestSearchGridReuse(unittest.TestCase):
         self.db.get_mcl_columns()
         assert self.db.data_generation() == before
 
+    def test_audit_and_activity_writes_leave_the_content_generation(self):
+        # the Filing status strips are keyed on it: viewing a client must not rebuild them
+        content, data = self.db.content_generation(), self.db.data_generation()
+        self.db.log_action("test", "view", client_id=1)
+        self.db.record_client_activity(1, "Copied")
+        assert self.db.content_generation() == content and self.db.data_generation() > data
+        self.db.add_client({self.pan_col: "XYZAB9876C"}, "", [], actor="test")
+        assert self.db.content_generation() > content
+
     def test_a_typed_search_is_cleared_and_redrawn(self):
         self.win.search_box.setText("ABC")
         self.win._on_search_changed()
