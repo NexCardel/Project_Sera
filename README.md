@@ -2,22 +2,12 @@
 
 Internal credential vault, browser autofill tool, and File Submission Tracker for Aman Associates.
 
-This README is the quick orientation page. The detailed implementation and architectural documentation files are located in the `docs/` folder:
+**The current documentation is in [docv2/](docv2/README.md)** (written 2026-11-28 against v2.13.9).
+The `docs/` folder keeps only the deep design references the code cites and the project-tracking
+files the dev tools read; [docv2/legacy-docs-map.md](docv2/legacy-docs-map.md) says which is which.
 
-- [Codebase Architecture & Node Representation](docs/codebase-architecture-nodes.md) ([PDF Export](docs/codebase-architecture-nodes.pdf))
-- [Project Structure](docs/project-structure.md)
-- [Setup & Installation](docs/setup.md)
-- [Features & Security Controls](docs/features-security.md)
-- [Browser Automation & Extension](docs/browser-automation-extension.md)
-- [File Submission Tracker](docs/file-submission-tracker.md)
-- [Tracker Dump Status Matrix & Storage Architecture](docs/tracker-status-matrix-and-storage.md)
-- [Government API Payload & Interception Matrix](docs/api-payloads-matrix.md)
-- [VSDC — Visual Screen Data Capture Blueprint](docs/Blueprints/Sera_Visual_Screen_Harvester_Blueprint.md)
-- [VSDC-X — UI Automation Exact-Text Capture Guide](docs/vsdc-x-engine-guide.md)
-- [Build & Release Guide](docs/build-release.md)
-- [Operations & LAN Synchronization](docs/operations-sync.md)
-
-For the visual design system, sidebar/navigation states, client-detail layout, and screen-by-screen styling rules, see [docs/Sera_UI.md](docs/Sera_UI.md).
+> The feature notes below are from v2.9.9 and are out of date (the extension no longer captures
+> filings; SGT is the capture engine). See [docv2/overview.md](docv2/overview.md).
 
 ---
 

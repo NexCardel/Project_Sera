@@ -48,6 +48,15 @@ points from captured pages (Sera Distill), and keeps passwords current when they
 | 14 | [troubleshooting.md](troubleshooting.md) | Log files, what each tells you, common problems |
 | — | [legacy-docs-map.md](legacy-docs-map.md) | Status of every document in the old `docs/` folder |
 
+## Blueprints
+
+Plans for features not built yet live in [Blueprint/](Blueprint/). Every new blueprint is written
+there; once a feature is built, the chapter it belongs to describes it as it is.
+
+| File | Feature | Status |
+|------|---------|--------|
+| [Blueprint/attention-recommender-blueprint.md](Blueprint/attention-recommender-blueprint.md) | Sera Insights: the "needs attention" card under autofill cards, and the learning analytics behind it | Proposed 2026-11-28 |
+
 ## Reading order
 
 - **New to the project:** overview → getting-started → architecture → data-model.

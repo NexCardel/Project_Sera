@@ -150,78 +150,13 @@ the capture thread today (the router's `_uia`) is removed.
 
 ### 4.2 Data structures
 
-```python
-# core/vsdc/vsdc_reader.py
-
-@dataclass(frozen=True)
-class ReadContext:
-    seq: int                    # increasing, unique per process run
-    hwnd: int
-    title: str                  # window title at request time (no browser suffix)
-    portal: str                 # "GST Portal" / "Income Tax" / registered portal name
-    url: str                    # sanitized URL the loop believed at request time ("" if none)
-    url_source: str             # "document" | "address_bar" | "title"
-    tab: Optional[str]          # tab id if the loop already knows it (None = worker finds it)
-    frame_sig: Optional[bytes]  # 1024 nibbles, see 4.4 (None = no screenshot)
-    asked_at: float             # time.monotonic()
-    reason: str                 # "url" | "frame" | "periodic" | "burst" | "torn-retry" | "blind-retry" | "wants_read"
-    background: bool            # window was not in front when asked
-
-@dataclass
-class ReadResult:
-    ctx: ReadContext
-    source: str                 # "uia" | "ocr"
-    lines: List[str]
-    docs: List[List[Dict[str, Any]]]   # node lists per in-scope Document (uia only; [] for ocr)
-    doc_urls: List[str]         # Document Value URLs of the documents read (uia only)
-    tab_before: Optional[str]
-    tab_after: Optional[str]
-    url_before: str             # what the worker saw just before reading (document, else address bar)
-    url_after: str
-    started_at: float
-    finished_at: float
-    error: str                  # "" | "no-window" | "uia-init" | "timeout-abandoned" | "exception:<Name>"
-    @property
-    def ms(self) -> float: ...
-    @property
-    def torn(self) -> str:      # "" | "tab" | "url"
-        ...
-    @property
-    def late(self) -> bool:     # finished after the loop stopped waiting (always true now, kept for stats)
-        ...
-```
+*(Code sketch removed 2026-11-28, 38 lines: it was written before the code existed. The real implementation, with its constants, is `core/capture/reader.py`; the sketch is in git history at `825968f`.)*
 
 `ReadContext` is frozen so a result can never be re-pointed at another page.
 
 ### 4.3 The reader
 
-```python
-# core/vsdc/vsdc_reader.py
-
-MAX_LANES = 3                 # watched windows at once (foreground + 2 visible); D6
-WEDGE_SEC = 20.0              # a read running this long is abandoned (keeps today's SLOW_GRACE_SEC)
-MAX_WEDGED_WORKERS = 5        # as today
-PAUSE_SEC = 300.0             # as today
-RESULT_MAX_AGE_SEC = 60.0     # a result older than this is logged and dropped, never absorbed
-LANE_IDLE_SEC = 120.0         # a lane whose window was not asked about for this long is closed
-TAB_TIMEOUT_SEC = 1.0
-PAGE_TIMEOUT_SEC = 3.0        # now means "how long a read may take before the loop is told it is slow"
-                              # (health state "slow"), not "when its result is thrown away"
-
-class PageReader:
-    def __init__(self, backend=None, clock=time.monotonic, diag=vsdc_diag.note): ...
-    def request(self, ctx: ReadContext) -> str:
-        """'started' (a worker took it), 'queued' (that window's lane is busy: ctx replaces any
-        earlier queued ctx for the window), 'paused' (UIA paused), 'no-lane' (MAX_LANES reached
-        and this is a background window)."""
-    def results(self) -> List[ReadResult]:
-        """Every finished read, oldest first, drained. Never blocks."""
-    def inflight(self, hwnd: int) -> Optional[ReadContext]: ...
-    def stats(self) -> Dict[str, Any]:
-        """For the heartbeat and health: reads, max_ms, last_ms, late, queued_replaced,
-        abandoned, stuck, paused, lanes."""
-    def close(self) -> None: ...
-```
+*(Code sketch removed 2026-11-28, 25 lines: it was written before the code existed. The real implementation, with its constants, is `core/capture/reader.py`; the sketch is in git history at `825968f`.)*
 
 A lane:
 
@@ -236,46 +171,12 @@ class _Lane:
 
 `request()` pseudocode:
 
-```
-with lock:
-    if paused and now < paused_until: return "paused"
-    lane = lanes.get(ctx.hwnd)
-    if lane is None:
-        if len(lanes) >= MAX_LANES:
-            if ctx.background: return "no-lane"
-            close the least recently used background lane (abandon its inflight read: it is
-            counted as a result with error="timeout-abandoned" when it comes back, not absorbed)
-        lane = new _Lane(ctx.hwnd)
-    if lane.inflight is not None and not future.done():
-        running = now - inflight.ctx.asked_at
-        if running < WEDGE_SEC:
-            lane.queued = ctx           # latest wins; the old queued ctx is dropped and counted
-            return "queued"
-        # wedged: replace the pool, keep a reference to the old future in `wedged`
-        ... as today's _run_with_timeout: abandoned += 1, wedged list pruned, pause if >= MAX_WEDGED_WORKERS
-    submit _job(ctx) on lane.pool; lane.inflight = (ctx, future); return "started"
-```
+*(Code sketch removed 2026-11-28, 17 lines: it was written before the code existed. The real implementation, with its constants, is `core/capture/reader.py`; the sketch is in git history at `825968f`.)*
 
 The job, on the lane's MTA worker thread (own UIA objects via thread-local, exactly as
 `_get_uia_on_worker` today):
 
-```
-def _job(ctx):
-    started = now()
-    root = uia.ElementFromHandle(ctx.hwnd)                  # "no-window" if it fails
-    tab_before = selected_tab_id_here(root)                 # tab strip cached per thread per hwnd
-    docs, url_before = find_documents_with_urls(root)       # 4.5: one FindAllBuildCache, cache = {IsOffscreen, Value}
-    if not url_before: url_before = address_bar_here(root)  # today's extract_browser_url, moved here
-    in_scope_docs = [d for d in docs if scope.is_in_scope_url(d.url)]   # the privacy gate, per document
-    lines, nodes = [], []
-    for d in in_scope_docs:
-        n = read_cached_subtree(d)                          # uia_nodes.build_cache_request + _walk
-        nodes.append(n); lines.extend(uia_nodes.lines_from_nodes([n], include_selection=True))
-    tab_after = selected_tab_id_here(root)
-    url_after = document_url_here(root) or address_bar_here(root)
-    return ReadResult(ctx, "uia", lines, nodes, [d.url for d in in_scope_docs], tab_before, tab_after,
-                      url_before, url_after, started, now(), "")
-```
+*(Code sketch removed 2026-11-28, 15 lines: it was written before the code existed. The real implementation, with its constants, is `core/capture/reader.py`; the sketch is in git history at `825968f`.)*
 
 When the job finishes, the future's callback appends the result to `self._done` (a deque with a
 lock) and, if `lane.queued` is set, submits it at once. The capture thread never waits on a future.
@@ -295,22 +196,7 @@ Edge cases the implementer must handle:
 
 ### 4.4 Frame signature and the change gate
 
-```python
-# core/vsdc/vsdc_gate.py
-
-GATE_SIZE = 32                   # cells per side
-GATE_LEVELS = 16                 # grey levels per cell
-GATE_MIN_CELLS = 3               # cells that must change for a UIA read (D4)
-FLASH_MIN_CELLS = 8              # cells that must change for an OCR flash read (D4)
-GATE_LEVEL_DELTA = 2             # a cell "changed" when its level moved by at least this
-
-def frame_signature(img) -> Optional[bytes]:
-    """img.convert('L').resize((GATE_SIZE, GATE_SIZE), Image.BOX) then each pixel // (256 // GATE_LEVELS).
-    1024 bytes. None when img is None or conversion fails."""
-
-def cells_changed(a: Optional[bytes], b: Optional[bytes]) -> int:
-    """Count of positions where abs(a[i] - b[i]) >= GATE_LEVEL_DELTA. 1024 when either is None."""
-```
+*(Code sketch removed 2026-11-28, 14 lines: it was written before the code existed. The real implementation, with its constants, is `core/sgt/capture/gate.py`; the sketch is in git history at `825968f`.)*
 
 Why it works: on a 1600x900 client area a cell is 50x28 px. A blinking caret (1x14 px) or one
 typed character (about 8x14 px) moves a cell's average by under one level. A success toast
@@ -374,19 +260,7 @@ ARN key and the next read; the harness has a case for it.
 
 ### 4.7 Visible windows (D6)
 
-```python
-# core/vsdc/vsdc_windows.py
-
-MAX_WATCHED_WINDOWS = 3
-BG_TICK_SEC = 1.0                # a window not in front is considered this often
-
-def browser_windows(foreground: int) -> List[WindowInfo]:
-    """Top-level windows whose process exe is in BROWSER_EXE_NAMES, IsWindowVisible and not
-    IsIconic, with a non-empty title. The foreground window first, then the others by z-order.
-    Capped at MAX_WATCHED_WINDOWS. A window whose rectangle is entirely inside the foreground
-    window's rectangle on the same monitor is left out (it is covered; Chromium builds no tree
-    for it anyway, measured 2026-10-04)."""
-```
+*(Code sketch removed 2026-11-28, 11 lines: it was written before the code existed. The real implementation, with its constants, is `core/capture/windows.py`; the sketch is in git history at `825968f`.)*
 
 The loop treats every returned window exactly like the foreground one today (its own
 `_WindowSession`, its own scope gate, its own lane), except that a background window is only
@@ -396,24 +270,7 @@ is not changed (owner rejected D11, 2026-10-14).
 
 ### 4.8 The loop, step by step (after)
 
-```
-every FRAME_TICK_SEC (0.2 s):                                      # D7
-  results = reader.results(); for r in results: sgt.absorb(r); health.read_result(r)
-  for row in sgt.pending rows: hand one to the worker's filing_captured (as today, one per tick)
-  windows = browser_windows(GetForegroundWindow())                 # cheap Win32
-  for w in windows (background ones only when their BG_TICK is due):
-      ws = window_state[w.hwnd]                                    # replaces _WindowSession for SGT
-      img = screenshot(w.hwnd); sig = frame_signature(img)
-      scope = scope_gate(ws, w)   # last known Document/address URL from the lane's last result,
-                                  # else title grace; a window never verified is not read
-      health.window(w, scope)
-      if not scope.ok: continue
-      sgt.observe_window(w.hwnd, ws.tab, scope.portal, scope.url, w.title)   # session bookkeeping only
-      decide read (4.4) -> reader.request(ReadContext(...))
-      decide OCR flash (5.2) -> ocr_lane.request(img, ctx)
-  health.tick()
-  if health.due(): health.write(...)
-```
+*(Code sketch removed 2026-11-28, 16 lines: it was written before the code existed. The real implementation, with its constants, is `core/sgt/capture/loop.py`; the sketch is in git history at `825968f`.)*
 
 The scope gate before the first read of a window: the loop has no URL yet. It asks the reader
 for a "URL-only" job (`reason="scope"`, documents' Value only, no content). This replaces today's
@@ -480,20 +337,7 @@ measures the real cost of a frame tick so the owner decides with numbers.
 
 `SgtShadow` gains two entry points and keeps `observe()` for replay and tests:
 
-```python
-def observe_window(self, hwnd: int, tab: Optional[str], portal: str, url: str, title: str) -> _Session:
-    """Session bookkeeping for the window in view (tab switch, portal switch, login/logout keywords,
-    idle, parked resume, claim tab) - today's _observe up to and including _claim_tab. No read."""
-
-def absorb(self, result: ReadResult) -> Optional[PageResult]:
-    """Resolve and merge one read. The session is the one that owned (hwnd, tab) when the read was
-    asked for: self._owners[result.ctx.seq] -> session_id, set by request_made(). Found among open
-    sessions, the shelf, or the closed ring. Then today's _observe from `lines = ...` on, with the
-    SOURCE_POLICY of result.source and the torn rules."""
-
-def request_made(self, ctx: ReadContext, s: _Session) -> None:
-    """Remembers which session asked. Entries older than RESULT_MAX_AGE_SEC are dropped."""
-```
+*(Code sketch removed 2026-11-28, 12 lines: it was written before the code existed. The real implementation, with its constants, is `core/sgt/engine/reading.py`; the sketch is in git history at `825968f`.)*
 
 Closed ring: `self._closed: OrderedDict[str, Tuple[float, _Session]]` holds the last
 `CLOSED_RING = 20` ended sessions for `CLOSED_KEEP_SEC = 300` s. A result whose session has
@@ -562,62 +406,11 @@ Everything from today's `_observe` after the read, unchanged, with these additio
 
 ### 7.1 The health record
 
-```python
-# core/vsdc/vsdc_health.py
-
-STATES = ("ok", "no-portal", "slow", "busy-long", "blind", "uia-paused", "stalled", "scope-lost",
-          "specs-silent", "unlisted-portal", "disk", "alerts-unconfigured", "old-build")
-BLIND_ALERT_SEC = 20.0          # in-scope page, no usable text for this long (D8)
-SLOW_ALERT_SEC = 60.0           # reads over PAGE_TIMEOUT_SEC for this long
-SPECS_SILENT_SEC = 300.0        # a session on logged-in pages with zero profile and zero dataset hits for this long
-HEALTH_WRITE_SEC = 60.0
-HUD_REPEAT_SEC = 300.0          # a persisting failure is shown again at most this often (constraint 8)
-PHONE_REPEAT_SEC = 1800.0
-
-@dataclass
-class CaptureHealth:
-    device: str                 # device_name()
-    version: str                # version.APP_VERSION
-    at: str                     # ISO time of the record
-    state: str
-    since: str                  # ISO time the state began
-    detail: str                 # short, no client data, no links outside the portals
-    reads: int; blind: int; busy: int; late: int; abandoned: int; stuck: int
-    ocr_reads: int; ocr_only_rows: int; unattributed_rows: int; rows_sent: int; rows_dead_letter: int
-    blind_sec_today: int; stalled_sec_today: int
-    lanes: int; mem_ws_mb: int
-    pending_update: str         # staged version or ""
-    alerts_configured: bool; scope_extras: int; spec_override: str   # sha1[:8] of the override file or ""
-
-class HealthMonitor:
-    def __init__(self, clock=time.monotonic, hud=None, phone=None, write=None, echo=print): ...
-    def window(self, hwnd, scope_ok: bool, portal: str) -> None
-    def requested(self, ctx) -> None
-    def read_result(self, r: ReadResult, usable: bool) -> None
-    def row(self, kind: str) -> None         # "sent" | "dead_letter" | "unattributed" | "ocr_only"
-    def stall(self, seconds: float) -> None  # from vsdc_diag.watch_worker
-    def tick(self) -> None                   # evaluates the state machine
-    def due(self) -> bool
-    def write(self, extra: Dict[str, Any]) -> CaptureHealth   # calls `write` (settings key), returns the record
-```
+*(Code sketch removed 2026-11-28, 36 lines: it was written before the code existed. The real implementation, with its constants, is `core/vsdc/vsdc_health.py`; the sketch is in git history at `825968f`.)*
 
 State machine, evaluated every tick, highest priority first:
 
-```
-stalled        no tick for STALL_S (from the watch thread)
-uia-paused     reader.stats()["paused"]
-blind          an in-scope window has had no usable text (uia or ocr) for BLIND_ALERT_SEC
-scope-lost     an in-scope-looking window (portal title) has had no readable URL for SCOPE_LOST_SEC (30)
-busy-long      a lane has been inflight for over PAGE_TIMEOUT_SEC continuously for SLOW_ALERT_SEC
-slow           last_ms > PAGE_TIMEOUT_SEC * 1000
-specs-silent   SPECS_SILENT_SEC of reads on a session with no hits at all
-unlisted-portal the tripwire fired this run
-disk           a snapshot, log or dead-letter write failed in the last 10 min
-alerts-unconfigured  AlertSender.enabled is False
-old-build      pending_update != ""
-no-portal      no in-scope window in the last 10 min (informational, never alerted)
-ok
-```
+*(Code sketch removed 2026-11-28, 13 lines: it was written before the code existed. The real implementation, with its constants, is `core/vsdc/vsdc_health.py`; the sketch is in git history at `825968f`.)*
 
 Entering any state other than `ok`, `no-portal`, `slow`, `old-build` raises: one HUD event
 (`"prompt"`, title "Capture paused on this PC", subtitle = the state's plain sentence, 4 s), one
@@ -937,30 +730,7 @@ and the crosshair path takes the URL from the capture loop's last scope result);
 `core/vsdc/vsdc_worker.py` (`check_interval_sec` default becomes `FRAME_TICK_SEC`; burst ticks
 removed; the loop calls `router.evaluate_tick()` as before).
 
-```python
-# core/vsdc/vsdc_capture.py
-FRAME_TICK_SEC = 0.2
-class Platform(Protocol):
-    def foreground(self) -> int
-    def windows(self, foreground: int) -> List[WindowInfo]      # vsdc_windows.browser_windows
-    def screenshot(self, hwnd: int) -> Any                       # VSDCOcrEngine.capture_window_image
-    def is_window(self, hwnd: int) -> bool
-    def now(self) -> float
-
-@dataclass
-class WindowState:
-    hwnd: int; tab: Optional[str] = None; url: str = ""; url_source: str = ""; portal: str = ""
-    scope_verified_at: float = 0.0; last_sig: Optional[bytes] = None
-    last_read_finished: float = 0.0; last_read_ms: float = 0.0; burst_left: int = 0
-    torn_retries: int = 0; blind_retries: int = 0; last_bg_tick: float = 0.0; last_seen: float = 0.0
-
-class CaptureLoop:
-    def __init__(self, platform: Platform, reader: PageReader, sgt: SgtShadow, ocr: VSDCOcrEngine,
-                 health: HealthMonitor, scope=vsdc_scope, clock=time.monotonic): ...
-    def tick(self) -> None                 # section 4.8
-    def end_all(self, reason) -> None
-    def diag(self) -> Dict[str, Any]       # for the heartbeat (replaces router.diag_tick for SGT)
-```
+*(Code sketch removed 2026-11-28, 22 lines: it was written before the code existed. The real implementation, with its constants, is `core/sgt/capture/loop.py`; the sketch is in git history at `825968f`.)*
 
 **Scope gate per window** (`_scope(ws, w)`): the URL comes from the last `ReadResult` of that
 window (`url_after`, source document or address bar) if it is younger than `URL_FRESH_SEC = 2.0`;
@@ -1055,31 +825,7 @@ on the owner's corpus shows only additions (OCR-only rows are new rows, never ch
 `Backend`), `fake_platform.py` (implements WP4's `Platform`), `profiles.py`, `harness.py`; tests
 `tests/test_sgt_sim_profiles.py`, `tests/test_sgt_sim_scenarios.py`.
 
-```python
-# tests/sgt_sim/fake_browser.py
-@dataclass
-class Page:
-    url: str; title: str; lines: List[str]; portal: str
-    read_ms: float = 40.0            # how long a UIA read of it takes
-    wedge: bool = False              # a read never returns
-    blind: bool = False              # UIA sees nothing (canvas)
-    partial_first_read: bool = False # G3: first read after idle returns 2 lines
-    nodes: Optional[list] = None
-
-@dataclass
-class Toast:
-    lines: List[str]; lifetime_sec: float; cells: int = 12      # cells it changes in the frame
-
-class Tab:  id: str; page: Page; toasts: List[Tuple[float, Toast]]
-class Window: hwnd: int; tabs: List[Tab]; selected: int; visible: bool; foreground: bool; monitor: int
-class Browser:
-    clock: VirtualClock
-    windows: List[Window]
-    def show(self, hwnd, tab_id, page) ...; def toast(self, hwnd, toast) ...; def switch_tab(...) ...
-    def alt_tab(self, hwnd) ...; def type_chars(self, n) ...   # changes 1 cell per char
-    def frame(self, hwnd) -> bytes      # a synthetic signature: base + toast cells + typed cells
-    def lines(self, hwnd) -> (lines, tab, url)   # what a UIA read returns at this instant
-```
+*(Code sketch removed 2026-11-28, 23 lines: it was written before the code existed. The real implementation, with its constants, is `tests/sgt_sim/fake_browser.py`; the sketch is in git history at `825968f`.)*
 
 `VirtualClock.advance(sec)` moves time; the fake backend completes a read when
 `started + page.read_ms` has passed, returning the page as it was at `started + read_ms / 2`
@@ -1516,121 +1262,33 @@ the scope allow-list, the privacy rules of the logs, and the process in constrai
 
 ---
 
-## 14. Hand-off notes
+## 14. Hand-off notes (compacted 2026-11-28)
 
-- **WB** (2026-10-14, claude-haiku-5-5): baseline only, no code changed. Full suite via `venv/Scripts/python.exe tools/sgt_never_miss_suite.py` (log `logs/sgt-never-miss/suite-20261014-140145.log`): **T=3078 F=2 S=1**. Pre-existing failures at baseline (not yet diagnosed; a later WP's failure is new only if it is absent here): `tests/test_class_diff_render.py::test_output_paths_never_recorder_or_tracked_folders` and `tests/test_sdis_tables.py::test_command_line_prints_no_values`. Replay baseline: `venv/Scripts/python.exe tools/sgt_replay.py baseline` writes `replay_baseline.json` to `~/AmanAssociates_Sera` (client data, never in the repo); then `diff` after a spec edit, `diff --specs <file>` to try a spec without installing it; `show` and `health` also exist. Use `--days N` and `--corpus DIR` to narrow or relocate. The suite ran for over 10 min on this PC, so run it in the background and watch the log for the `--- T=` line.
-- **WP0** (2026-10-14, claude-sonnet-5-5): built `tools/sgt_probe_pack.py` (read-only, standalone, `sgt_i_key_probe` style) and `tests/test_sgt_probe_pack.py` (7 tests; the two required ones pass). `--help` works. Narrow run: all `tests/test_sgt_*.py` + `tests/test_vsdc_*.py` = 1089 passed, 1 skipped; full suite not run (not required for WP0), so the two WB failures are untouched.
-  - Subcommands: `doc-url`, `read-timing --minutes N [--mta | --two-windows]`, `gate --minutes N`, `toast --minutes N [--no-ocr]`, `switches --minutes N`; each takes `--delay` and `--out`. Report: `~/AmanAssociates_Sera/logs/probe_pack_<date>.txt` (appended per day). Every line is run through `vsdc_alerts.redact_identifiers` on the way in; ARNs are only numbered (ARN-1, ARN-2) and never printed; non-portal URLs appear only as "[out of scope: url, N chars]".
-  - Only a browser window in front on a portal page (`is_in_scope_url`) is ever read; `switches` reads no titles or text, `doc-url` lists every browser window's Document Value (portal addresses only) and, for an open PDF viewer, 20 redacted/clipped lines (`--no-pdf-sample` skips them). Nothing clicks, types, scrolls or focuses. No probe was run: the owner runs them.
-  - Decisions: R10 - `gate` measures the real tick (screenshot + signature ms) and the report says what D7 needs; it does not assume 0.2 s. R9 - `--two-windows` reads two windows of one browser process one after the other, then at once on two MTA threads (`read_page_nodes_here`), and prints a SERIALISED / PARALLEL / PARTLY verdict from wall time vs sum (ratio >= 0.85 serialised, <= 0.65 parallel; pages reading under 150 ms are "too light to tell"). `--mta` swaps the app's own read worker (`vsdc_uia_text._POOL`) to MTA for that run only. Working set comes from ctypes `GetProcessMemoryInfo` (psutil is not installed) for the window's UI process only, not the whole browser tree.
-  - `core/vsdc/vsdc_gate.py` still does not exist (WP7): the probe carries its own copies of `frame_signature` / `cells_changed` and the section 4.4 constants (32x32, 16 levels, delta 2, GATE_MIN_CELLS 3, FLASH_MIN_CELLS 8); WP7 should take its numbers from the owner's `gate` report and keep the two copies identical or have the probe import the new module.
-  - Owner checks added (6, `check-add WP0`): doc-url (D1, C4), read-timing incl. R9 two-windows (D2), read-timing --mta (D2), gate (D4, D7), toast (D5), switches (D1, D4). Each names the exact command and the section 12 rows to fill. Until they come back, WPs that depend on D1/D2/D4/D5/D7 must use the blueprint's stated defaults, not the probe.
-  - Not built (per D9/D11): no downloads watching; `BROWSER_EXE_NAMES` unchanged (no Vivaldi).
-- **WP1** (2026-10-14, claude-sonnet-5-5): capture health built. New `core/vsdc/vsdc_health.py` (`HealthMonitor`, 13 states, `CaptureHealth` record, `health state=...` lines in vsdc.log); `vsdc_alerts.notify_capture_health` (shares the hourly limit with the unattributed alert); `SgtShadow(on_read, on_hits)`; router calls `health.window()` per tick and `tick()` at the end of every tick (wrapper `evaluate_tick` -> `_evaluate_tick`); `vsdc_diag.watch_worker(monitor=)` reports stalls from the watch thread; heartbeat carries `health_state`.
-  - Tests: `tests/test_vsdc_health.py` 33 pass; narrow run (all `test_sgt_*`, `test_vsdc_*`, `test_vsdc247*`) = 1200 passed, 1 skipped. Full suite not run; the two WB failures are untouched.
-  - Deviations: `read_result(usable, ms, source)` not `(r, usable)` (no `ReadResult` yet); monitor takes callables `phone(device, state, detail)` / `alerts_enabled()`; unlisted-portal held 10 min and only phones (router already shows its own prompt); "alerts not set up" HUD notice waits 60 s into the run and has no phone/recovery; entry HUD per state limited to once a minute; HUD goes straight to `_emit_activity` so the stall alert is not buffered behind the stuck tick; uia-paused comes from `vsdc_uia_text.worker_health()["disabled"]`.
-  - Not wired yet: `write` is None until WP12 (record goes to the log only); WP3/WP4 must call `requested()` and fill `lanes`/`late`/`abandoned`/`stuck`/`mem_ws_mb`; WP2's dead letter must call `disk_failed()` and `row("dead_letter")`; `row("sent")`/`row("unattributed")` and `set_pending_update` (WP12) are not called from the router yet.
-  - Owner check added (check 7, `check-add WP1`): HUD wording and D8 timings.
-- **WP2** (2026-10-14, claude-sonnet-5-5): rows survive a locked or failing database. New `core/capture_outbox.py` (`DeadLetter`, `CaptureOutbox`, `REPLAY` queue marker); `main.py`: the worker loop calls `self._outbox.handle(msg)`, `_process_extension_result` now re-raises its DB error (it used to swallow it and return None), start-up replay + 10-min `QTimer` (`_queue_outbox_replay`), `_flush_capture_queue_on_quit` dead-letters the row in flight and the queue when it times out. No `PRAGMA busy_timeout` (R11).
-  - Tests: `tests/test_capture_outbox.py` 17 pass (the 5 named ones, plus a real-DB test that holds a write lock on rawPayload.db for 6.5 s: the first attempt fails after the connection's 5 s wait, the retry lands the row). Narrow run (outbox + replay + all `test_sgt_*` + `test_vsdc_*`) = 1139 passed, 1 skipped. Full suite not run; the two WB failures are untouched.
-  - Files in `~/AmanAssociates_Sera/sgt_shadow/` (same folder as the shadow logs; hold client data, never copy to the repo): `undelivered_rows.jsonl` (retryable, replayed) and `undelivered_rows_held.jsonl` (`why` malformed/error: a retry cannot fix it, never replayed by itself, counted by `DeadLetter.count()` for the digest). `take_all()` leaves `undelivered_rows.jsonl.replaying` until `finish_replay()`, so a crash mid-replay loses nothing.
-  - Decisions: order is kept by making a new row queue behind a non-empty dead letter (it first tries to drain the backlog, at most once per 30 s while the DB keeps failing); non-DB errors are not retried (ValueError -> held "malformed", others -> held "error"; IntegrityError/ProgrammingError/DataError are "not retryable" too); `put` returns a bool instead of None; `default_dir()` mirrors `shadow_dir()` without importing the SGT engine at start-up. Health: `row("dead_letter")` per row sent to the dead letter (not again on re-parks), `disk_failed()` when the put fails. `row("sent")` still not called (WP12).
-  - Note for later WPs: `_process_extension_result` still prints the whole message to stdout on every call (pre-existing; a retry prints it again). Replay reaches the UI through `capture_processed_signal` like a normal row.
-  - Owner check added (check 8, `check-add WP2`): count the dead-letter files after a day on the dev PC.
-- **WP3** (2026-10-14, claude-opus-5-5): reader v2 built, **not wired** (WP4 wires it). New `core/vsdc/vsdc_reader.py`: `ReadContext` (frozen; fields with defaults, `reason="scope"` = URL-only), `ReadResult` (+ `scope_rule`, `url_only`, `url`; `torn` is "" for error results), `PageReader(backend, clock, diag, in_scope)`, `UiaBackend`, `init_com` (`WORKER_APARTMENT="mta"`, D2). Each lane = content worker + scope worker (R2), each its own daemon thread (`_OneThread`, not ThreadPoolExecutor) with its own UIA objects; one queued ctx per worker, URL-only never touches the content queue (R3); a page whose last read (per lane, per `ctx.url`) took > `HEAVY_READ_MS` stays queued while another lane of the same PID reads (R9, stat `held`). Wedge/pause per worker as vsdc_uia_text; only a new wedge can pause. Extra API: `page_ms(hwnd, url)` (for spacing and the flash rule), `paused()`, `close_lane(hwnd)` (call on window gone; a `no-window` result closes the lane itself), `stats(reset)`. Constants incl. `URL_FRESH_SEC=2.0`, `HEAVY_READ_MS=700`.
-  - Helpers: `vsdc_uia_text.selected_tab_id_here / address_bar_here / documents_with_urls` (old `selected_tab_id` and `VSDCRouter.extract_browser_url` now call them; R7 kept: router keeps its own `_uia` and cache). `uia_nodes.build_cache_request(uia, raw_view, properties)` (properties => element scope, live reference kept; `URL_ONLY_PROPERTIES`), `read_cached_subtree` (BuildUpdatedCache per Document), `_nodes_of`. `vsdc_diag.register_reader` / `take_read_stats` (heartbeat `uia_*` from the reader once registered). SDIS untouched (R4).
-  - Decision (recorded): the address-bar fallback reads only on-screen Documents with no URL of their own, never one whose own URL is off the portals. `tools/sgt_lines_equivalence.py` live mode now also reads with the reader v2 and prints its rule/error (no URL, no text).
-  - Tests: `tests/test_vsdc_reader.py` 31 (all WP3/R2/R3/R9 names). `test_flash_ocr_fires_during_a_heavy_read` only proves the reader's inputs (fresh scope + `inflight`); WP4/WP7 must extend it with the real trigger. Narrow run (reader + firefox + replay + all `test_sgt_*`, `test_vsdc_*`, `test_vsdc247*`) = 1252 passed, 1 skipped; uia_nodes, equivalence, sdis_recorder, inject_unknown_gst_arn also green. Full suite not run; the two WB failures untouched.
-  - Owner checks 9, 10: corpus equivalence; three live pages (Edge/Chrome and Firefox) with the v2 line showing `error=none`, `rule=document`.
-  - For WP4: call `reader.results()` every tick, then `request()`; stamp `asked_at` with the reader's clock (age check uses it); `health.requested()` / lanes / abandoned / stuck come from `reader.stats()`; register with `vsdc_diag.register_reader`. Torn results (both kinds, R1) and `timeout-abandoned` are never absorbed.
-- **WP4** (2026-10-14, claude-opus-5-5): capture loop built and wired. New `core/vsdc/vsdc_capture.py` (`Platform`/`WinPlatform`, `WindowState`, `CaptureLoop.tick/end_all/close/paused/diag/health_extra`), `core/vsdc/vsdc_gate.py` (4.4 signature + `cells_changed`, D4 numbers), `core/vsdc/vsdc_windows.py` (`WindowInfo`, foreground-only `browser_windows`; WP10 widens it). Router: `evaluate_tick` = `_crosshair_tick()` (unchanged path, own URL read, R7) then `_run_capture()` while SGT is on; `_sgt_alone` skips the crosshair tick; `_ensure_sgt` replaces `_run_sgt`; `_drop_capture` on SGT off; `capture_platform/backend/clock` are test seams; health.window comes from the loop when SGT is on. Worker: default tick `FRAME_TICK_SEC`; 15 ms burst ticks only with SGT off. `SgtShadow.observe(read=...)` absorbs the loop's read (no second read; nodes reused for the recorder) and `wants_read(hwnd)`; `HealthMonitor.answered()`.
-  - Loop: URL-only read when the URL is 1 s old (`SCOPE_POLL_SEC`, under `URL_FRESH_SEC`, R2); no screenshot or page read before a fresh in-scope URL; title grace 8 s never refreshed; read reasons torn-retry > url/burst (3, 0.3 s apart) > frame (>= 3 cells) > wanted > periodic 5 s > wants_read; spacing `max(0.35, last_ms)`; one page read in flight per window; results taken next tick, `_absorb_compat` -> `observe(read=)` under the read's own URL/tab/title; torn and errored results dropped (R1); `end_all` drops every read asked before it.
-  - Tests: `tests/test_vsdc_capture.py` 18 (all WP4 names + R7 `test_crosshair_path_reads_the_url_with_sgt_off`, R2 `test_scope_stays_fresh_while_a_heavy_read_runs`); adapted router tests in `test_sgt_shadow.py`, `test_sgt_live.py` (via `attach_fake_capture`), `test_sgt_tabs.py` (old `_run_sgt` tab tests replaced by loop tests); `test_vsdc247_integration.Harness` gives the router a blank fake platform. Narrow run: replay + all `test_sgt_*` + `test_vsdc_*` = 1201 passed, 1 skipped; `test_vsdc247*` + sdis_recorder 93 passed. Full suite not run; WB's two failures untouched.
-  - Decisions recorded (3): R7 + crosshair-only burst ticks; `FRAME_TICK_SEC=0.35`, `FRAME_TICK_FAST_SEC=0.2` (R10); scope poll + `observe(read=)` shim. Owner checks 11 (D7 from the gate probe) and 12 (a day on the dev PC: heartbeat `uia_reads`, `uia_late=0`).
-  - For WP5: replace `_absorb_compat` with `sgt.absorb(r)` and delete `observe(read=)`'s compat parts; R1's closed-ring rules are not in the loop yet (it only drops torn/error/ended reads). For WP7: the OCR flash trigger is not wired; the loop still screenshots during a heavy read (`frame`/`frame_seq` keep the frame of each page read) and `test_flash_ocr_fires_during_a_heavy_read` needs the real trigger. `blind_retries`/`last_bg_tick` are placeholders for WP5/WP8/WP10.
-- **WP5** (2026-10-14, claude-opus-5-5): SGT absorbs by provenance. `core/sgt/sgt_shadow.py`: `observe_window(hwnd, tab, portal, url, title)` (bookkeeping only; None on a logout page), `request_made(ctx, s)` (`_owners[seq] = [session id, asked_at, cut]`, pruned by age 60 s / 500), `absorb(result, frame, ocr, now, blind_retries)` -> PageResult / None / `BLIND_RETRY`; `observe()` kept = `_observe_window` + change gate + read + the same `_absorb_lines`. `SOURCE_POLICY` (5.2) via `self._policy` per read; `NO_OCR_PORTALS` gone (OCR on every portal); `ocr_skips` stays 0 and left the `session_end` stats; diag gains `dropped`. `_Slot.evidence_source/first_seen_as` -> `raw_payload.source` and the crash snapshot. `_finish` puts sessions in `_closed` (20, 300 s).
-  - R1: torn (both kinds), error, too old, unknown owner -> dropped. A session's unanswered reads are **cut** when it ends by anything but idle / "window closed", and on another client's PAN/GSTIN in the same tab (not on a new tab's first page). A late read for a shelved or idle-ended session lands there (`late_absorbed_after_end`); one that names another client there is not absorbed. R6: OCR never sets profile/identity, fills only empty non-status pieces, never clears/closes/completes the draft, creates a row or raises a status only when its own dataset has an ARN; no follow, no demotion, no owner stamps; a UIA read of the same ARN turns `evidence_source` "ocr" -> "uia".
-  - Loop (`vsdc_capture.py`): `observe_window` every in-scope tick (owner of the next read; logout page = no read), `request_made` after each page request, `_absorb` (calls `observe_window` with the read's URL first when it is the newest, then `absorb`); `blind-retry` reason (quick, `ws.blind_retries`, reset by URL change or a non-blind read). `sgt_replay.py` now builds `ReadResult`s and goes observe_window -> request_made -> absorb; every golden session replays identically.
-  - Tests: new `tests/test_sgt_absorb.py` 20 (all WP5 names with R1/R6 replacements + idle-ring, cut, unasked-result). Changed: `test_sgt_gst_fixes` (-> `test_a_blind_gst_page_is_sent_to_ocr_add_only`), `test_vsdc_diag` (-> `..._as_ocr_read`), `test_sgt_shadow` (`test_blind_page_falls_back_to_ocr` now expects no profile, an ocr row; router tests on `absorb`), `test_sgt_live`, `test_vsdc_capture` (FakeSgt has the new API). Narrow run: replay + all `test_sgt_*` + `test_vsdc_*` + vsdc247_integration + sdis_recorder all pass (1 skip); scc_*, vsdc247, capture_outbox pass. Full suite not run; WB's two failures untouched.
-  - Decisions recorded (3): which boundaries cut; R6 in the draft; absorb's clock/blind counter/logout details (`s.last_read` on SGT's clock). Owner check 13: `tools/sgt_replay.py diff` on the real corpus must show only "newly written" lines.
-  - For WP6/WP7/WP8: an OCR lane result is just `ReadResult(source="ocr")` through `absorb` (policy applies); the blind-page OCR still runs synchronously inside `absorb` on the read's own frame. Health is not told about drops yet (diag `dropped` only). WP9 still owns D13 (`IDLE_END_SEC` is 2 h here).
-- **WP6** (2026-10-14, claude-sonnet-5-5): the simulation harness and the six day profiles. All profiles pass at full size (zero missed, zero mis-attributed); a negative control (0.05 s toast) proves the harness can fail.
-  - Harness `tests/sgt_sim/` (`fake_browser`, `fake_backend`, `fake_platform`, `harness`, `pages`, `profiles`): the real PageReader, CaptureLoop and SgtShadow on a virtual clock (`SimThread` runs jobs inline, futures complete through the clock's event list; no threads, no sleeps). A profile writes the whole day as functions of time; fictional data only. `problems()`/`assert_profile()` check missed, under-stated, mis-attributed, invented within `ASSERT_WITHIN_SEC = 10`. Options: `known=` clients allowed on screen, `allow_missed=` for never-mix-only scenarios, `real=True` sleeps each step.
-  - Tests: `tests/test_sgt_sim_profiles.py` (6 profiles + 1 xfail + 2 real-sleep, skipped unless `SGT_SIM_REAL` is set), `tests/test_sgt_sim_scenarios.py` (37: R1 x2, R2 x3, A2/A3/A5/A6/A7/A10, B1-B4 B6, C1 C2 C3 C8, D1 D13 D14 D6, E1 E5 E7 E9, F1 F3 F4, G3 G4, H2). Narrow run: replay + all `test_sgt_*` + `test_vsdc_*` 1228 passed, 3 skipped, 5 xfailed. Flake seen once, not mine: `test_sgt_i_pairs` "18%" can appear by chance in encrypted bytes. Full suite not run; WB's two failures untouched.
-  - xfail(strict), each names its closer: R2 toast during a 5 s read, C1 heavy-page flash (WP7); C8 and profile 3 background success (WP10); `test_d1_harsh_both_tabs_unread_before_the_first_switch` is an OPEN FINDING (tab never read before a second tab joins the session in view; its later ack lands in the other client's session; rare; WP9).
-  - Two product bugs the sim found and I fixed (never-wrong-client / never-miss): (1) `SgtShadow._absorb_result` now drops a read whose `tab_before` is not one of the owner session's tabs (two same-URL tabs: the tab switched before the loop learned it, so tab 0's ack landed under tab 1's client); (2) `CaptureLoop` clears `pending_seq` after `WEDGE_SEC` when the reader has no read in flight (the abandoned wedged read never answers, the loop was blind for `RESULT_MAX_AGE_SEC` = 60 s).
-  - Not expressed (need WP9/WP10 or another layer): A1, A8, B5, C7, D2, D3, D4, E6, G1, H3. Decisions: page shade is a counter, not a hash (stable per page); the sim never reads a password field. Owner check 14: the two real-sleep profile runs (about 18 min).
-  - For WP7: the toast xfails (R2, C1) turn green when the OCR flash trigger lands; remove the markers then. For WP10: C8 and `test_profile_3_background_success_is_caught`.
-- **WP7** (2026-10-14, claude-sonnet-5-5): the OCR triggers of 5.1 and the OCR lane. The two toast xfails (R2 toast in a 5 s read, C1 heavy page) are green and their markers are gone; thresholds stay at the D4 defaults.
-  - `core/vsdc/vsdc_gate.py`: `flash_wanted(cells, uia_inflight, uia_ms, uia_paused)`, `FLASH_UIA_SLOW_MS = 700`, `green_boxes(img)` (vsdc247's `find_green_boxes`, lazy import), `new_green_box(before, after)`. `core/vsdc/vsdc_ocr_lane.py` (new): `OcrLane(engine, clock)`, `request(img, ctx)` (False inside `OCR_MIN_GAP_SEC = 1.0` per window, with the engine unavailable, or with 4 scans pending), `results()` as `ReadResult(source="ocr")`, 30 s stuck guard. The probe pack's gate copy is unchanged and still identical.
-  - `core/vsdc/vsdc_capture.py`: `_ocr_trigger` runs on every in-scope frame, even when UIA is paused or the lane is busy; `_ocr_wanted` gives "paused" or "flash"; a new green box gives "green". A refused scan stays due for 3 s and is asked again. `ocr_asked/absorbed/dropped` are in `diag()` as `loop_ocr_*`.
-  - Two decisions: (1) an OCR picture has no tab bracketing, and the loop's tab is up to 1 s old, so the scan is held until the first clean read that began after the picture; same tab absorbs, another tab (or 4 s of silence) drops it. The scan asks an immediate scope read to confirm. Found by `test_b1_tab_switch_mid_read`. (2) A toast arrives in the tick of the navigation that carries it, before any read is in flight, so a change of 8+ cells arms the flash for `OCR_ARM_SEC = 1.0 s`.
-  - Tests: `test_vsdc_gate.py` (8), `test_vsdc_ocr_lane.py` (8), 10 new in `test_vsdc_capture.py` (trigger, retry, tab-proof, drop, end_all, close), the extended `test_flash_ocr_fires_during_a_heavy_read`, and `test_c1_toast_one_second_on_heavy_page_is_caught_by_ocr` (2 s read, 1 s toast). Narrow run: 146 passed, 2 skipped, 3 xfailed, plus the other sgt/vsdc files 1111 passed, 1 skipped. Full suite not run.
-  - Owner check 15: the D4 thresholds against WP0's gate histogram on a real PC (`tools/sgt_probe_pack.py gate`). Residual risk: a tab switched away and back within about 2 s around the picture could still be attributed to the first tab. R1 cuts and `_other_client` still apply.
-  - For WP8/WP9: OCR results carry `ctx.reason` of "flash", "green" or "paused"; the lane has no health hook yet. For WP10: OCR runs only on the window the loop sees in front; background windows are its job.
-- **WP8** (2026-10-14, claude-sonnet-5-5): blind pages on every portal, finished. Most of the switch was already done by WP5/WP7 (no `NO_OCR_PORTALS` in code, no HUD line "OCR is off here"); WP8 adds the per-day count and the docs.
-  - `core/sgt/sgt_health.py`: `SpecStats.data["ocr_rows"]` = {portal: {day: n}} (loaded, pruned and saved like the other keys), `record_ocr_only_row(portal, day)`, `ocr_only_rows(day, portal=None)`, and `summary()` gains `ocr_only_rows` per portal (also for a portal with OCR rows but no reads). `record_read` already counted `ocr` reads and is unchanged.
-  - `core/sgt/sgt_shadow.py`: new `on_ocr_row` callback; `_merge_values` calls it and `stats.record_ocr_only_row` once, when an add-only (OCR) read creates a slot (a row only OCR has seen; later UIA confirmation does not uncount it). Router wires it to `health.row("ocr_only")`, so `CaptureHealth.ocr_only_rows` now fills (it was never fed before).
-  - Docs: dated note at the top of `docs/sgt-gst-fixes-plan.md` (its WP4 is superseded by section 5.2 + R6). History in the report and in this blueprint keeps the old name on purpose.
-  - Tests: new `test_ocr_only_rows_are_counted_per_day` (`test_sgt_reliability.py`) and `test_an_ocr_only_row_is_counted_for_the_digest_and_a_uia_row_is_not` (`test_sgt_absorb.py`); `test_a_portal_turning_blind_to_ui_automation_is_noticed` kept and green. Narrow run: all `test_sgt_*` + `test_vsdc_*` = 1259 passed, 3 skipped, 3 xfailed; replay green. Full suite not run; WB's two failures untouched.
-  - Decision: "OCR-only row" = a row first created by OCR (counted at creation), not "still unconfirmed at day end"; it is the number a digest wants (how often the safety net, not UIA, made the row). Owner check 16: look at `ocr_rows` in `spec_stats.json` after a GST day.
-  - For WP9/WP14: the daily digest (7.3) should read `SpecStats.ocr_only_rows(day)` and `summary()`; the OCR lane still has no health hook of its own (its reads count through `absorb`).
-- **WP9** (2026-10-14, claude-sonnet-5-5): identity persistence (6.4, D13). Idle is 4 h (`IDLE_END_SEC`, reason "idle 4 hr", router `_SESSION_IDLE_TIMEOUT_SEC` = 4 h), resume window 12 h (`RESUME_WINDOW_SEC`).
-  - `core/sgt/sgt_shadow.py`: `window_idle(hwnd)` parks, `window_gone(hwnd)` ends without parking, `_park`, `_resume_by_client` (called from `_sighted` on a session's first client page: same PAN/GSTIN and portal, any window, newest wins, draft pieces adopted only when no shared piece differs). Parked entries are saved in `sessions_state.json` under `"parked"` (wall stamp + gap, since the process clock means nothing after a restart) and `_recover` restores those inside the window without finishing them; they are marked `_restored` so a recycled hwnd never resumes them, only a client page does. `end_all` no longer drops parked clients. Idle maths run on `time.monotonic` (`_stamp` turns it back into wall time for the page corpus); a new `_Session` now defaults `started`/`last_seen` to 0.0 and `_observe_window` stamps them.
-  - `core/vsdc/vsdc_router.py`: `_prune_stale_sessions` calls `window_idle` if `IsWindow(hwnd)` else `window_gone`. `core/vsdc/vsdc_capture.py`: `_window_gone` calls `window_gone`.
-  - Tests: 9 new (7 in `TestIdleResume`, 2 router-prune plus the 4 h guard in `test_sgt_boundaries.py`), "2 hr" strings and `FakeSgt.window_gone` updated. Narrow run: all `test_sgt_*` + `test_vsdc_*` = 1269 passed, 3 skipped, 3 xfailed. Full suite not run. The xfail `test_d1_harsh_both_tabs_unread_before_the_first_switch` is untouched.
-  - Decision: parked identity (PAN/GSTIN and the draft) stays on disk up to 12 h. Owner check 17 asks the owner to confirm that.
-  - For WP10+: parked entries are keyed by the hwnd they idled in; a restored one has a meaningless hwnd and matches by client only.
-- **WP10** (2026-10-14, claude-opus-5-5): visible windows that are not in front (D6; D11 rejected, `BROWSER_EXE_NAMES` and `vsdc_scope.json` untouched). C8 and profile 3 (background success) xfails are green, markers gone.
-  - `core/vsdc/vsdc_windows.py`: `top_windows` (EnumWindows z-order; visible, not minimised, not cloaked; DWM frame bounds; titles via `GetWindowTextW` only, so a hung window cannot block; pid->exe cache) feeds the pure `pick_windows(foreground, tops)`: front first, then uncovered browser windows (portal-titled first, then z-order), cap `MAX_WATCHED_WINDOWS = 3`. Covered = hidden by the union of windows above it (rect subtraction, `COVER_SLACK_PX = 2`); click-through/tool windows cover nothing; hung (`IsHungAppWindow`) and off-monitor windows are never watched behind. Any Win32 failure falls back to the front window alone. ~1 ms per call measured on the dev PC.
-  - `core/vsdc/vsdc_capture.py`: the WP4 `BG_TICK_SEC` cadence and `ctx.background` were already there; added: heartbeat `front/page/in_scope` stay the front window's (`bg=<n>` new), tripwire only for the front window, a background window counts for health only on a fresh Document URL and never raises scope-lost, and each absorbed read (page and OCR) first calls `health.reading(hwnd)` (new `HealthMonitor.reading`) so `read_result` lands on the right window. Lane cap/eviction and R9 (same PID) were already in the reader and apply to background lanes as they are.
-  - Sim: `Window.rect`, `Browser.z_order_at`, `focus(t, None, other_rect=...)` (another program in front, maximised by default, so old profiles behave as before), `FakeBackend.spans` (pid, start, end); `FakePlatform.windows` runs the real `pick_windows`.
-  - Tests: new `tests/test_vsdc_windows.py` (13); `test_sgt_sim_scenarios.py` +5 (c8 control behind Excel, out-of-scope background never read, d10 signing dialog, R9 for a background window, b6 now also side by side); `test_vsdc_capture.py` +6; `test_vsdc_health.py` +1. Run: replay + all `test_sgt_*` + `test_vsdc_*` = 1296 passed, 3 skipped, 1 xfailed (the D1 harsh open finding); vsdc247 + probe pack 85 passed. Full suite not run; WB's two failures untouched.
-  - Decisions recorded (3): covered = union above (not only the foreground); portal-titled windows first under the cap; health/tripwire/heartbeat rules above. Owner checks 18 (the D6 STOP: a day with it on, CPU, heartbeat `bg` and lanes, no false blind) and 19 (a real filing on a second monitor; control behind a maximised Excel).
-  - For WP11+: a background window is `WindowInfo.background=True` and gets every rule of the front one except the tripwire; `diag()["bg"]` counts them. PrintWindow (`capture_window_image`) is the background screenshot; a covered window is not in the list at all.
-- **WP11** (2026-10-14, claude-sonnet-5-5): recovery from list and status pages (6.5, R5). `latest_period_only` is unchanged: a list page already gave only its latest period, so five cards make one row.
-  - `core/sgt/sgt_shadow.py`: `_merge_values(..., recovered=)`; `_merge` passes `recovered=not whole`, so a slot born from a `start`-card record gets `evidence_source = first_seen_as = "recovered"` (ITR cards, e-Verify picker, GST calendar too). A later whole-page UIA read with a non-conflicting ARN moves `evidence_source` to `"uia"` and keeps `first_seen_as`. `ui/windows/tracker_dump_window.py`: `_first_seen_note` adds "First seen: list page (recovered)" to the row detail.
-  - `core/sgt/sgt_fields.json`: `gst_track_return_status` (complete, self-tested, `"disabled": true`, every label a GUESS) and `itr_filed_returns_history` (stub, disabled). `itr_dataset_cards` already reads View Filed Returns, so the ITR golden pins that live spec. Form pattern lists real GST forms only (a noisy "GSTR38" was accepted by a looser one).
-  - Tests (+16): goldens `gst_track_return_status` (runs with an `"enable"` overlay; `test_sgt_replay.py` `store_for`) and `itr_filed_returns_history`, both with `first_seen_as`; resolver 2 (thinning without an ack, specs ship disabled; the examples test skips field-less disabled stubs); absorb 3; sim F2 and D2 (`Harness(specs=[...])` takes overlays); tracker note 1. Narrow run: replay + all `test_sgt_*` + `test_vsdc_*` + `test_tracker_dump_status` = 1322 passed, 3 skipped, 1 xfailed (the D1 harsh open finding). Full suite not run.
-  - Decisions: marking lives in `_merge` (kind, not case); the GST spec stays off in the product until the labels are confirmed.
-  - Owner check 20: paste label lines (no values) into `docs/sgt-recovery-spec-notes.md`, enable the GST spec, run `tools/sgt_replay.py diff`.
-  - For WP12+: "recovered" is a `source` value in `raw_payload`, not a status; the ladder is untouched. An enabled GST list spec would also mark `recovered` on the calendar; nothing reads the mark except the row detail.
-- **WP12** (2026-10-14, claude-sonnet-5-5): fleet health view and the mandatory update path (7.2 to 7.4, D10, D12). Never set `mandatory` in `version.json` (owner check 21).
-  - Sharing (`core/vsdc/vsdc_health.py`): the app setting `capture_health_sync_min` (1 to 60, default 15; `SYNC_MIN_DEFAULT`, `SYNC_MIN_RANGE`) sets how often the record reaches `capture_health:<device_id>`; a state change shares at once, and the first record after start-up is shared. `write()` still logs the local `vsdc.log` line once a minute (`due()` unchanged) and calls the writer only when `sync_due()`. New record fields `blind_sec_yesterday`, `stalled_sec_yesterday` (copied at day rollover) and `sync_min`; still under 1 KB.
-  - `main.py`: the capture thread's writer puts a `fleet_health.HealthWrite` on the capture queue; the worker saves it (3 tries, then drops it), so the capture thread never touches the database; it is not a tracker row, never dead-lettered, skipped by the quit flush. `_apply_vsdc_engine_settings` re-reads the interval on every settings save.
-  - `core/fleet_health.py` (new): reads every `capture_health:*` row, colours it (fresh = interval + 3 min, silent after max(10, 2 x interval), failure states red, slow/alerts-unconfigured/old-build amber, quiet states that went silent grey "off", older than 7 days grey "last seen") and makes the Copy report text (device names, builds, states, counts; redacted).
-  - Settings > Tracker (`ui/dialogs/unified_settings_dialog.py`): spin box for the interval, the PC table (worst first), Refresh, Copy report, and yesterday's digest text. Saved with the other bulk settings.
-  - Digest (`core/sgt/sgt_digest.py`, new): `build_digest` always gives 7 lines of counts and PC names: blind or stalled PCs, rows without a client, rows only OCR saw, rows not saved, ITR "Submitted (Not Verified)" older than 7 days, old builds, PCs without phone alerts. `DailyDigest` runs on the admin PC only (a PC with no office counts as admin), once a day, saves `capture_digest_text` and `capture_digest_day`, and returns the HUD event "Capture digest ready". `SgtShadow._daily_health_check` runs it first (before the alert rules), logs `{"event":"digest", counts}` and calls `_notify("prompt", ...)`. The router keeps the digest if SGT is not built yet (`set_digest`, like `_client_lookup`).
-  - Mandatory update (`core/update_agent.py`): `is_mandatory` (strict `true`), 30 s idle at once, never while `captures_busy` or `sessions_open` (SGT `sessions_open()`: a session with content touched within `SESSION_QUIET_SEC` = 10 min), same 2 closes a day. `should_announce` gives one HUD event per staged version ("Update vX ready", "Sera restarts itself when idle"). `build_tools/updater/sera_update_agent.ps1` copies `mandatory` into `pending.json`. The health record's `pending_update` is now filled.
-  - Tests: new `tests/test_fleet_health.py` (22: `test_health_key_is_written_on_change_and_every_n_minutes`, panel colours incl. 60 min interval, copy report with no client data, two PCs seeing each other, digest categories, once a day, admin only, old unverified count, `sessions_open`, the SGT hook, an offscreen Settings page); `tests/test_update_agent.py` +5. Narrow run: all `test_sgt_*` 877 passed, 2 skipped, 1 xfailed; all `test_vsdc_*` 434 passed, 1 skipped; `test_fleet_health` + `test_update_agent` + settings dialog tests green. Full suite not run.
-  - Decisions (4): the `HealthWrite` queue item (no signal hop); counts-only digest text; panel thresholds scale with each record's interval; digest counters are "since each PC last started", yesterday's blind/stalled come from the rollover copy. Owner checks 21 (set `mandatory: true` on the release with WP1 to WP5), 22 (look at the panel and wording on a real PC), 23 (an update staged on a real PC).
-  - For WP13+: a digest or panel line reads only fields of `FleetRow` / `Digest.counts`; do not add a client-bearing field to the health record.
-- **WP13** (2026-10-14, claude-sonnet-5-5): live soak tool and pass/fail (8.1 kind 3, 8.2 layer 1). Only reads the app's own logs; the 5 h soaks are owner checks 24 and 25.
-  - `tools/sgt_soak_report.py` (standalone, `--start/--end` or `--hours`, `--expected FILE`, `--root DIR`): reads `logs/vsdc.log(.1)` beats, `logs/memory.log(.1)` and `sgt_shadow/sgt_shadow_<day>.jsonl`; prints a table with PASS/FAIL/n/a per row and exits 0/1/2. Rows: data (beats about 1 a minute), missed submissions, p95 read time, working set growth, stalls, beat gaps over 3 min (a gap holding a worker stop/start line is counted apart), abandoned workers; then info rows (slowest read, minutes not ok, dropped reads, late reads, rows created / OCR-only, sessions and reads).
-  - `tools/sgt_i_uia_node_bench.py --soak [--hours N] [--expected-out F]`: one fictional GST-style page in Edge via Playwright (loads only): a row every 60 s, an 8 s toast with a fictional ARN every 300 s (`AA<DDMMYY><serial>Z`), writes the ARNs file for `--expected`, prints the report command. Playwright is now imported inside the functions that use it; the old bench usage `[repeats]` is unchanged.
-  - Tests: `tests/test_sgt_soak_report.py` 7 (`test_pass_fail_from_fixture_logs`, `test_report_holds_no_identifiers`, empty window, restart gap, rolled log, bad args, soak page). Run: replay + all `test_sgt_*` + `test_vsdc_*` = 1318 passed, 3 skipped, 1 xfailed (the D1 harsh open finding). Full suite not run.
-  - Decisions (2): read time = p95 of the beats' `uia_last_ms` (beats with reads), first vs last segment (1 h each, a third of the window under 3 h), pass if last <= max(2 x first, 100 ms floor); a missed submission = an `--expected` ARN with no dataset event / session_end payload in the window at Submitted or higher (Draft = under-stated, also FAIL). The report prints counts and the expected file's line numbers, never an ARN; the text also goes through `redact_identifiers`.
-  - Not measurable from the logs, so not rows: the "within 10 s" delay and wrong-client rows (the fixtures and sim profiles cover them); `uia_abandoned` is per run, so a restart resets it (the "replaced its worker" lines are counted too).
-  - Owner checks 24 (dev PC, mock pages) and 25 (office PC, real work): numbers only into `docs/sgt-never-miss-soak.md` (not created; it is the owner's record). For WP14: nothing in section 11 names a soak test id; the layer 1 live soak row points at this tool.
-- **WP14** (2026-10-14, claude-haiku-5-5): scenario sweep of section 11 and 10a. No code or tests changed. Files: this blueprint (section 11 rows A8, D1, D3, D4, D12, H4), `docs/sgt-blueprint.md` (dated "Superseded in part" paragraph at the end of 10a), `docs/sgt-idle-resume-plan.md` (superseded note at the top). `docs/sgt-gst-fixes-plan.md` already had its note from WP8.
-  - Tests: `test_sgt_replay.py` + all `test_sgt_*` + `test_vsdc_*` = 1318 passed, 3 skipped, 1 xfailed (the D1 finding, below). `test_fleet_health.py` 22 passed. The two WB failures are not in these files and were not run.
-  - Named tests that do not exist (marked, not written): `test_a8_sgt_i_never_uses_a_lane` (A8 is Partial), `test_d3_popup_without_address_bar` (D3 Partial), `test_d12_full_screen_window_is_scoped_by_document_url` (D12 Partial). `test_d4_tab_dragged_to_new_window_resumes_draft` is replaced by `test_a_new_window_naming_the_same_client_resumes_its_draft` (D4 stays Closed).
-  - Open finding: D1 is Partial because `test_d1_harsh_both_tabs_unread_before_the_first_switch` is still an xfail.
-  - H4 no longer cites `busy_timeout` (R11). Decisions recorded: mark the missing tests rather than write them; keep the D1 xfail.
-  - Owner checks: none added. D3 and D12 are covered by the WP0 `doc-url` probe (popup, full screen; section 12).
-  - Next WP: the four missing tests and the D1 xfail are the open items; nothing else in section 11 is unconfirmed.
-- **WPR** (2026-10-14, claude-opus-5-5): final review of all 31 commits since `restore-point/pre-sgt-never-miss` against report section 2, 10/10a and 8.2. Constraints 1-12 hold: the diff has no input, focus or network calls and no AI; screenshots and reads happen only after an in-scope URL; R1-R13 named tests exist (removed ones are gone); D9/D11 not built; the privacy grep found only the fictional fixtures already used before the tag (`ABCPD1234E`, sequential ARNs/acks, sim clients) and portal or `example.*` URLs; the new code logs error types and counts only.
-  - Fixed (3): (1) **D1 harsh wrong-client row** (`core/sgt/sgt_shadow.py` `_absorb_page`): a tab that joined an unnamed session stays provisional until a client is named, and splits into its own session if its page names one while other tabs share the session. The xfail is now a passing test; the other tab's ack is unattributed, never wrong. Section 11 D1 is Closed. (2) **Mandatory update was slower than a normal one** (`core/update_agent.py`): with a session open (true all day while a portal page is in front) it returned None even after hours of idle. Now the 30 s path applies only with no session open; otherwise the usual rules apply. (3) **The daily digest ran on the capture thread** (a full tracker read plus settings writes, on the first portal page of the day). It now runs on its own thread, and its counts reach the log and pill on the next tick.
-  - Added the 8.2 layer-3 test `test_missed_toast_is_recovered_from_filed_list` (in `tests/test_sgt_sim_scenarios.py`, not a new `test_sgt_sim_recovery.py`); `tests/test_fleet_health.py` +1, `tests/test_update_agent.py` +1.
-  - Tests: full suite (`logs/sgt-never-miss/suite-20261014-184315.log`, started before the fixes) T=3361 F=2 S=4. The 2 failures are WB's baseline ones. After the fixes: all `test_sgt_*` + `test_vsdc_*` + fleet/update/outbox = 1376 passed, 3 skipped, 0 xfailed; scc/vsdc247/sdis_recorder/tracker_dump/appid = 288 passed; replay green.
-  - Decisions (4) recorded; owner checks 26 (D12 timing) and 27 (two logins side by side) added.
+Everything was built on 2026-10-14 (WP15 not built, owner decision D9). One line per WP; the full
+notes are in git history (`git show 825968f:docs/sgt-never-miss-blueprint.md`, §14). Module paths
+are today's (UCW and the engine split moved several of them).
 
-### Merge readiness (WPR, 2026-10-14)
+| WP | Built | Lives in (today) |
+|----|-------|------------------|
+| WB | Baseline only | — |
+| WP0 | Probe pack: the measurements only a real PC can take | `tools/sgt_probe_pack.py` |
+| WP1 | Capture health: 13 states, `CaptureHealth` record, HUD event, phone alert, `health state=` lines | `core/vsdc/vsdc_health.py`, `vsdc_alerts.py` |
+| WP2 | Rows never lost: retry + dead letter, replayed at start-up and every 10 min | `core/capture_outbox.py`, `main.py` |
+| WP3 | Reader v2: tickets (`ReadContext`/`ReadResult`), MTA lanes, cached read, torn detection, Document URL | `core/capture/reader.py` |
+| WP4 | Capture loop out of the router, behind a `Platform` seam | `core/sgt/capture/loop.py` |
+| WP5 | SGT absorbs by provenance (`observe_window`, `request_made`, `absorb`), late results, source policy | `core/sgt/engine/reading.py` |
+| WP6 | Simulation harness and the six day profiles (zero missed, zero mis-attributed) | `tests/sgt_sim/` |
+| WP7 | OCR triggers of 5.1 and the OCR lane | `core/sgt/capture/ocr_lane.py`, `gate.py` |
+| WP8 | Blind pages read by OCR on every portal (no `NO_OCR_PORTALS`) | `core/sgt/engine/reading.py` |
+| WP9 | Identity persistence: idle 4 h, resume window 12 h | `core/sgt/engine/policy.py`, `identity.py`, `persistence.py` |
+| WP10 | Visible windows that are not in front (D6; D11 rejected) | `core/capture/windows.py` |
+| WP11 | Recovery from list and status pages (6.5, R5) | specs + `core/sgt/engine/merge.py` |
+| WP12 | Fleet health view and the mandatory update path (D10, D12) | `core/fleet_health.py` |
+| WP13 | Live soak tool, pass/fail from the app's own logs | `tools/sgt_soak_report.py` |
+| WP14 | Scenario sweep of §11 and §10a (docs only) | this file |
+| WPR | Final review: constraints 1–12 hold (no input into the browser, no new data leaving the PC) | — |
 
-All of it is on `main` (owner's choice); "merge" here means "ready to release".
-
-- **Done:** WP0-WP14 built as sections 4-7 plus 10/10a describe; WP15 not built (D9). Simulation: 6 profiles with zero missed and zero mis-attributed, about 40 scenarios. Replay goldens unchanged except the two new list-page goldens (R5: one row each).
-- **Failed / not met:** the two WB baseline failures (`test_class_diff_render::test_output_paths_never_recorder_or_tracked_folders`, `test_sdis_tables::test_command_line_prints_no_values`) are outside this project and still fail. 8.2 deviations: no `tests/test_sgt_sim_health.py`; the health states are tested one by one in `tests/test_vsdc_health.py` (there is no "wedged" state: "stalled" covers it, and "old-build" is information only). The digest test lives in `tests/test_fleet_health.py`. The tests named in section 11 but never written: `test_a8_sgt_i_never_uses_a_lane`, `test_d3_popup_without_address_bar`, `test_d12_full_screen_window_is_scoped_by_document_url` (A8/D3/D12 Partial). The GST Track Return Status recovery spec ships disabled (check 20).
-- **Measured nowhere yet:** nothing ran on a real browser. Every threshold is still a blueprint default: D4 gate, D7 tick 0.35 s (R10), D5 spacing, D8 timings.
-- **Owner checks still open (all 27 "Not run"):** before release: 13 (replay diff on the real corpus), 9-10 (equivalence, Document URL / MTA), 12 (a day on the dev PC), 24 (5 h dev soak), 1-6 (probe pack, section 12), 14 (real-sleep profiles). After a release: 18-19 (background windows), 25 (office soak), 7, 15, 16, 17, 22, 23, 27. Release steps: 11 (D7), 20 (GST list spec), 21 and 26 (D12).
-- **Release steps (D12 mandatory flag):** (1) run checks 13, 9/10, 12 and 24 on the dev PC; (2) sweep the outgoing diff for real PAN/GSTIN/ARN/names, since the repo is public; (3) bump `version.py`, `installer_setup.iss` and both extension manifests together, then build with `build_tools/build_package.py` and Inno Setup; (4) publish the GitHub release `v<ver>` with the installer, and only then update `version.json` on main; (5) D12: set `"mandatory": true` in that `version.json` (check 21). Read check 26 first: the agent and app code that obey the flag ship in this release, so PCs on the old build update under the old rules this time. Push this release by hand on the all-day PCs, or accept up to 8 h. The flag takes full effect from the next release. (6) Afterwards watch Settings > Tracker > Capture health until every PC shows the new build (checks 22, 23).
+**Merge readiness (WPR):** built as §4–7 plus §10/10a describe. At merge time nothing had run on a
+real browser, so every threshold was a blueprint default (D4 gate, D7 tick 0.35 s per R10, D5
+spacing, D8 timings) and the 27 owner checks were "Not run". Release rule kept: never set
+`mandatory` in `version.json` for this (owner check 21).
