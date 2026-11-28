@@ -27,6 +27,9 @@ groups the containers of one page by shape and reads the groups the way a person
   structure    (card_match.group_structure): each slot at the median box of its copies, coloured by role,
                dashed when not in every card, extras in orange, with each card of the group beside it.
                Hovering a slot lights it in every card. Kinds and boxes only, no page text.
+  diff         the HTML's "Diff" tab (card_tiers.py): each set's cards in variants - exact (the main
+               variant), slight (score >= card_tiers.SLIGHT_MIN), off (filtered out) - with every change
+               against the main card listed and drawn. Kinds, paths and boxes only, no page text.
 
 Nothing here knows a portal, a class name or a wording. Deterministic: the same input gives the same
 bytes. The console gets counts, sizes and the last two steps of each shape (template class names) - no
@@ -200,8 +203,15 @@ def infer(pc: Dict[str, Any], match: bool = True, match_min: Optional[float] = N
                      "texts": [e["nt"] for e in insts], "members": [e["k"] for e in insts],
                      "layout": layout(insts), "lift": lift, "inner": inner,
                      "match": card_match.match_set([e["k"] for e in insts], pc["nodes"], pc["flat"], group_min)
-                     if match and "nodes" in pc else None})
+                     if match and "nodes" in pc else None,
+                     "tiers": _tiers([e["k"] for e in insts], pc) if match and "nodes" in pc else None})
     return {"sets": sets, "merges": _loose_merges(pc, groups, anc), "repeated": len(repeated), "boxes": boxes}
+
+
+def _tiers(members: List[int], pc: Dict[str, Any]) -> Dict[str, Any]:
+    """card_tiers.tier_set for one record set (the Diff tab). Imported here: card_tiers imports this module."""
+    import card_tiers
+    return card_tiers.tier_set(members, pc["nodes"], pc["flat"])
 
 
 def _lined_up(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
@@ -645,6 +655,7 @@ TEMPLATE = r"""<!doctype html>
     <button class="tabbtn on" id="tab-map" data-tab="map">Shape map</button>
     <button class="tabbtn" id="tab-gstruct" data-tab="gstruct">Group structure</button>
     <button class="tabbtn" id="tab-groups" data-tab="groups">Group decode &amp; anomalies <span class="cnt" id="tab-groups-cnt"></span></button>
+    <button class="tabbtn" id="tab-diff" data-tab="diff">Diff <span class="cnt" id="tab-diff-cnt"></span></button>
   </span>
   <span id="map-ctrls">
     <label><input type="checkbox" id="showparts" checked> parts and nested lists</label>
@@ -673,6 +684,19 @@ TEMPLATE = r"""<!doctype html>
   <div id="groups"></div>
 </div>
 <div class="gwrap" id="view-groups"></div>
+<div class="gwrap gs" id="view-diff">
+  <div class="legend">Each set's cards in variants: cards in one variant are exactly alike inside (same leaves, kinds, paths, corners within the tolerance).
+    The biggest variant is the main one; every other variant is diffed against it and scored.
+    <span class="sw" style="border-color:#2f9e44;background:rgba(47,158,68,.25)"></span>exact
+    <span class="sw" style="border-color:#f08c00;background:rgba(240,140,0,.25)"></span>slight
+    <span class="sw" style="border-color:#e03131;background:rgba(224,49,49,.25)"></span>off (filtered out)
+    · drawing: <span class="sw" style="border-color:#868e96;background:rgba(134,142,150,.25)"></span>same
+    <span class="sw" style="border-color:#f08c00;background:rgba(240,140,0,.3)"></span>moved
+    <span class="sw" style="border-color:#1971c2;background:rgba(25,113,194,.3)"></span>extra
+    <span class="sw" style="border-color:#ae3ec9;background:rgba(174,62,201,.3)"></span>kind / path changed
+    <span class="sw" style="border-color:#e03131;border-style:dashed"></span>missing (main card's box)</div>
+  <div id="diffs"></div>
+</div>
 <script>
 const D = /*DATA*/null;
 const NS = 'http://www.w3.org/2000/svg';
@@ -999,7 +1023,7 @@ let curTab = 'map', grpSetFilter = null;
 function switchTab(tab, setIdx) {
   curTab = tab;
   if (setIdx !== undefined) grpSetFilter = setIdx;
-  for (const t of ['map', 'gstruct', 'groups']) {
+  for (const t of ['map', 'gstruct', 'groups', 'diff']) {
     document.getElementById('tab-' + t).classList.toggle('on', t === tab);
     if (t !== 'map') document.getElementById('view-' + t).classList.toggle('on', t === tab);
   }
@@ -1007,11 +1031,13 @@ function switchTab(tab, setIdx) {
   document.getElementById('map-ctrls').style.display = tab === 'map' ? '' : 'none';
   document.getElementById('grp-ctrls').style.display = tab === 'groups' ? '' : 'none';
   if (tab === 'groups') renderGroupTab();
+  if (tab === 'diff') renderDiffTab();
   try { localStorage.setItem('shape_map_tab', tab); } catch (e) {}
 }
 document.getElementById('tab-map').addEventListener('click', () => switchTab('map'));
 document.getElementById('tab-gstruct').addEventListener('click', () => switchTab('gstruct'));
 document.getElementById('tab-groups').addEventListener('click', () => switchTab('groups'));
+document.getElementById('tab-diff').addEventListener('click', () => switchTab('diff'));
 
 function svgEl(tag, attrs) {
   const e = document.createElementNS(NS, tag);
@@ -1352,7 +1378,99 @@ document.getElementById('showbp').addEventListener('change', e => {
   document.querySelectorAll('.gsvg-box').forEach(el => el.classList.toggle('off', !e.target.checked));
 });
 document.getElementById('onlyanom').addEventListener('change', () => { if (curTab === 'groups') renderGroupTab(); });
-try { const t = localStorage.getItem('shape_map_tab'); if (t === 'gstruct' || t === 'groups') switchTab(t); } catch (e) {}
+// ── Diff tab (card_tiers.py) ────────────────────────────────────────────────
+const TIER_COL = {exact: '#2f9e44', slight: '#f08c00', off: '#e03131'};
+const MARK_COL = {same: '#868e96', moved: '#f08c00', extra: '#1971c2', kind: '#ae3ec9', path: '#ae3ec9'};
+function diffItems(d) {
+  const out = [];
+  d.missing.forEach(m => out.push(['missing', m.kind + ' @ ' + (m.path || '.')]));
+  d.extra.forEach(e => out.push(['extra', e.kind + ' @ ' + (e.path || '.')]));
+  d.kind.forEach(k => out.push(['kind', k.from + ' → ' + k.to + ' @ ' + (k.path || '.') + (k.to_path !== k.path ? ' → ' + (k.to_path || '.') : '')]));
+  d.path.forEach(p => out.push(['path', p.kind + ': ' + (p.from || '.') + ' → ' + (p.to || '.')]));
+  d.moved.forEach(m => out.push(['moved', m.kind + ' @ ' + (m.path || '.') + ' by ' + m.by[0] + ', ' + m.by[1] + ' px']));
+  return out;
+}
+function diffDrawing(dr) {
+  const maxW = 260, sc = Math.min(1, maxW / Math.max(1, dr.w), 200 / Math.max(1, dr.h));
+  const s = svgEl('svg', {width: Math.max(20, Math.round(dr.w * sc)), height: Math.max(20, Math.round(dr.h * sc)),
+                          viewBox: '0 0 ' + Math.max(1, dr.w) + ' ' + Math.max(1, dr.h)});
+  s.appendChild(svgEl('rect', {x: 0, y: 0, width: Math.max(1, dr.w), height: Math.max(1, dr.h), fill: '#fff', stroke: '#868e96', 'stroke-width': 1 / sc}));
+  dr.missing.forEach(b => s.appendChild(svgEl('rect', {x: b[0], y: b[1], width: Math.max(1, b[2]), height: Math.max(1, b[3]),
+    fill: 'none', stroke: '#e03131', 'stroke-width': 2 / sc, 'stroke-dasharray': (5 / sc) + ' ' + (3 / sc)})));
+  dr.leaves.forEach(b => { const c = MARK_COL[b[4]] || '#868e96';
+    const r = svgEl('rect', {x: b[0], y: b[1], width: Math.max(1, b[2]), height: Math.max(1, b[3]), fill: c,
+      'fill-opacity': b[4] === 'same' ? .25 : .35, stroke: c, 'stroke-width': 1.5 / sc});
+    const t = svgEl('title', {}); t.textContent = b[4]; r.appendChild(t); s.appendChild(r); });
+  return s;
+}
+function renderDiffTab() {
+  const root = document.getElementById('diffs');
+  if (root.dataset.done) return;
+  root.dataset.done = '1';
+  const sets = D.sets.map((s, i) => ({s, i})).filter(x => x.s.tiers);
+  if (!sets.length) {
+    root.appendChild(el_('div', 'how', D.sets.length ? 'No diff data (run shape_map.py without --no-match).' : 'No record sets detected on this page.'));
+    return;
+  }
+  const tot = {exact: 0, slight: 0, off: 0};
+  sets.forEach(({s}) => { for (const k in tot) tot[k] += s.tiers.counts[k]; });
+  const sum = el_('div', 'gsum');
+  [sets.length + ' set(s)', tot.exact + ' exact', tot.slight + ' slight', tot.off + ' off'].forEach(t => sum.appendChild(el_('span', 'gpill', t)));
+  sum.appendChild(el_('span', 'meta', 'slight when score ≥ ' + sets[0].s.tiers.slight_min + ' % · corner tolerance ' + sets[0].s.tiers.tol + ' px'));
+  root.appendChild(sum);
+  sets.forEach(({s, i}) => {
+    const T = s.tiers, col = PAL[i % PAL.length];
+    const card = el_('div', 'gcard'); card.style.borderLeftColor = col;
+    const head = el_('div', 'ghead');
+    const ht = el_('div');
+    ht.appendChild(el_('span', 'title', 'Set ' + i + ' · ' + s.tail));
+    ht.appendChild(el_('div', 'sub', s.layout.kind + ' · ' + T.cards.length + ' cards · ' + T.variants.length + ' variant(s) · kept ' + T.kept.length));
+    head.appendChild(ht);
+    const pills = el_('div');
+    ['exact', 'slight', 'off'].forEach(k => { const p = el_('span', 'gpill', T.counts[k] + ' ' + k);
+      p.style.borderColor = TIER_COL[k]; p.style.color = TIER_COL[k]; pills.appendChild(p); });
+    const onMap = el_('button', 'gpill btn', 'show on map');
+    onMap.addEventListener('click', () => { switchTab('map'); sel = i; apply(); highlight([], col); });
+    pills.appendChild(onMap);
+    head.appendChild(pills);
+    card.appendChild(head);
+    T.variants.forEach((v, vi) => {
+      const isMain = vi === T.main, tc = TIER_COL[v.tier];
+      const row = el_('div', 'gbody'); row.style.borderTop = '1px dashed var(--line)'; row.style.padding = '8px 0';
+      const box = el_('div', 'gsvg-box'); box.appendChild(diffDrawing(v.draw)); row.appendChild(box);
+      const main = el_('div', 'gmain');
+      const h = el_('div'); h.style.fontWeight = 600;
+      const tag = el_('span', 'chip', isMain ? 'main · exact' : v.tier); tag.style.borderColor = tc; tag.style.color = tc;
+      h.appendChild(tag);
+      h.appendChild(document.createTextNode(' v' + vi + ' · ' + v.cards.length + ' card(s) · ' + v.leaves + ' leaves · ' + v.score.toFixed(1) + ' %'));
+      main.appendChild(h);
+      const cs = el_('div', 'found', 'cards: ' + v.cards.map(k => 'c' + s.members.indexOf(k)).join(', '));
+      cs.style.cursor = 'pointer'; cs.title = 'light these cards on the map';
+      cs.addEventListener('click', () => { switchTab('map'); sel = i; apply(); highlight(v.cards, tc); });
+      main.appendChild(cs);
+      const items = diffItems(v.diff);
+      if (isMain) main.appendChild(el_('div', 'found', 'the reference every other variant is diffed against'));
+      else if (!items.length) main.appendChild(el_('div', 'found', 'no change'));
+      else {
+        const tb = el_('table', 'gtable');
+        const hr = el_('tr'); ['change', 'what'].forEach(t => hr.appendChild(el_('th', '', t))); tb.appendChild(hr);
+        items.forEach(([k, txt]) => { const tr = el_('tr'); const td = el_('td', '', k);
+          td.style.color = k === 'missing' ? '#e03131' : (MARK_COL[k] || ''); td.style.fontWeight = 600;
+          tr.appendChild(td); tr.appendChild(el_('td', '', txt)); tb.appendChild(tr); });
+        main.appendChild(tb);
+      }
+      row.appendChild(main);
+      card.appendChild(row);
+    });
+    root.appendChild(card);
+  });
+}
+(function initDiffTabBadge() {
+  let sl = 0, off = 0;
+  D.sets.forEach(s => { if (s.tiers) { sl += s.tiers.counts.slight; off += s.tiers.counts.off; } });
+  if (sl || off) document.getElementById('tab-diff-cnt').textContent = '(' + sl + ' slight · ' + off + ' off)';
+})();
+try { const t = localStorage.getItem('shape_map_tab'); if (t === 'gstruct' || t === 'groups' || t === 'diff') switchTab(t); } catch (e) {}
 </script>
 </body>
 </html>
