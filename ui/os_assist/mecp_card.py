@@ -281,10 +281,10 @@ class MecpCard(DockCard):
         px = css_px
         scc = getattr(self, "scc", False)
         return f"""
-            QWidget {{ font-family: 'Segoe UI'; }}
+            QWidget {{ font-family: 'Calibri'; }}
             QFrame#card {{
                 background: #161B22; border: {max(1, px(1.5))}px solid {"#2E9B5F" if scc else "#30363D"};
-                border-radius: {px(10)}px; color: #F0F6FC; font-family: 'Segoe UI'; font-size: {px(13)}px;
+                border-radius: {px(10)}px; color: #F0F6FC; font-family: 'Calibri'; font-size: {px(13)}px;
             }}
             QLabel {{ background: transparent; }}
             QLabel#badge {{
@@ -315,14 +315,14 @@ class MecpCard(DockCard):
             }}
             QPushButton#copy {{
                 background: #238636; color: #FFFFFF; border: none; border-radius: {px(5)}px;
-                padding: {px(6)}px {px(12)}px; font-family: 'Segoe UI'; font-size: {px(12)}px; font-weight: 600;
+                padding: {px(6)}px {px(12)}px; font-family: 'Calibri'; font-size: {px(12)}px; font-weight: 600;
             }}
             QPushButton#copy:hover {{ background: #2EA043; }}
             QPushButton#copy[copied="true"] {{ background: #1F6FEB; }}
             QPushButton#copy:disabled {{ background: rgba(35, 134, 54, 0.5); color: rgba(255, 255, 255, 0.5); }}
             QPushButton#worked {{
                 background: transparent; color: #4CF9B7; border: 1px solid #2E9B5F; border-radius: {px(5)}px;
-                padding: {px(4)}px {px(10)}px; font-family: 'Segoe UI'; font-size: {px(11)}px; font-weight: 600;
+                padding: {px(4)}px {px(10)}px; font-family: 'Calibri'; font-size: {px(11)}px; font-weight: 600;
             }}
             QPushButton#worked:hover {{ background: #12261D; }}
             QPushButton#worked:disabled {{ color: rgba(76, 249, 183, 0.6); border-color: rgba(46, 155, 95, 0.6); }}
@@ -333,7 +333,7 @@ class MecpCard(DockCard):
             QLabel#note[stop="true"] {{ background: #3A1515; border-color: #F85149; }}
             QPushButton#none {{
                 background: transparent; color: #C9D1D9; border: 1px solid #484F58; border-radius: {px(5)}px;
-                padding: {px(5)}px {px(10)}px; font-family: 'Segoe UI'; font-size: {px(11)}px; font-weight: 600;
+                padding: {px(5)}px {px(10)}px; font-family: 'Calibri'; font-size: {px(11)}px; font-weight: 600;
             }}
             QPushButton#none:hover {{ background: #21262D; }}
             QLabel#toast {{

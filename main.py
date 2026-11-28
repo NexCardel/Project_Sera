@@ -2526,7 +2526,7 @@ class SeraApp:
                 border: 1px solid #2E9B5F;
                 border-radius: 6px;
                 padding: 6px;
-                font-family: 'Segoe UI', Arial, sans-serif;
+                font-family: 'Calibri', 'Segoe UI', Arial, sans-serif;
                 font-size: 13px;
             }
             QMenu::item {

@@ -144,8 +144,8 @@ def write_settings(mode: str, value: float | None = None) -> None:
 # turns it off. Like the scale it is stored in QSettings and applies at the next start.
 KEY_SHARP_TEXT = "sharp_text"
 GDI_PLATFORM_ARG = "windows:fontengine=gdi"
-APP_FONT_FAMILY = "Segoe UI"
-APP_FONT_PX = 13   # 10 pt was 13.33 px at 96 DPI; a whole pixel size keeps glyphs on the grid
+APP_FONT_FAMILY = "Calibri"
+APP_FONT_PX = 14   # Calibri runs small; 14 px matches Segoe UI 13 px. A whole pixel size keeps glyphs on the grid
 
 
 def read_sharp_text() -> bool:
@@ -178,7 +178,7 @@ def platform_args(argv: list[str], enabled: bool, platform: str = sys.platform,
 
 
 def make_app_font(sharp: bool = True):
-    """The application-wide font: Segoe UI at a whole pixel size, fully hinted when sharp text is on."""
+    """The application-wide font: Calibri at a whole pixel size, fully hinted when sharp text is on."""
     from PySide6.QtGui import QFont
     font = QFont(APP_FONT_FAMILY)
     font.setPixelSize(APP_FONT_PX)
