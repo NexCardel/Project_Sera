@@ -8,7 +8,7 @@ import random
 
 from core.sgt.engine import IDLE_END_SEC, IDLE_REASON, RESUME_WINDOW_SEC, SgtEngine
 from core.vsdc import vsdc_router
-from test_sgt_shadow import (FILED_URL, GST, ITR, LOGIN_URL, LOGOUT_URL, PROFILE_PAGE, PROFILE_URL, Rig,
+from test_sgt_engine import (FILED_URL, GST, ITR, LOGIN_URL, LOGOUT_URL, PROFILE_PAGE, PROFILE_URL, Rig,
                              filed_page, frame)
 
 EMAIL = "Email"

@@ -10,7 +10,7 @@ allowed to switch reader. This tool is the actual gate check, in three modes:
   synthetic (always runs)  - built-in fixture pages, read by BOTH functions from the same
                               in-memory element tree (a fake UIA layer, no browser or COM). No
                               window needed, so this mode always has something to check and is
-                              the one tests/test_sgt_lines_equivalence.py runs on every commit.
+                              the one to run after a change to either line reader.
   corpus    (best effort)  - pages already recorded by core/sgt/corpus.py that also carry a
                               node dump. Nothing does yet (that's W2-4); until then this mode
                               reports 0 comparable records rather than failing.

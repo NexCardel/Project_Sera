@@ -1,6 +1,6 @@
 """
-test_dump_injection.py
------------------------
+dump_injection.py
+-----------------
 Manual dev tool: sends a mock extension capture to Project Sera's WebSocket bridge
 (ui/ws_bridge.py), the same way the real Chrome extension would. Not an automated test - it
 just prints whether delivery worked; run it by hand with the app open.
@@ -10,9 +10,9 @@ Presents the Chrome extension's own Origin, computed from sera_extension/manifes
 would from the real extension.
 
 Usage:
-  python tests/test_dump_injection.py [client_id] [portal_name]
+  python tools/dump_injection.py [client_id] [portal_name]
 Example:
-  python tests/test_dump_injection.py 432 "Income Tax Portal"
+  python tools/dump_injection.py 432 "Income Tax Portal"
 """
 
 import json

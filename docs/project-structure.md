@@ -106,6 +106,7 @@ project_sera/
 |   |       `-- mca_protocol.js
 |   `-- manifest.json              # Extension permissions & content script definitions
 |-- tools/                         # Diagnostic, probe, and gap testing utilities
+|   |-- dump_injection.py          # Manual dev tool: sends a mock capture over the WebSocket bridge
 |   |-- sgt_replay.py              # CLI tool for replaying SGT page recordings, diffing specs, and health inspection
 |   |-- vsdc_uia_probe.py          # Standalone Chromium accessibility tree dump tool
 |   |-- vsdc_console_watch.py      # Standalone CLI capture runner for live testing
@@ -119,12 +120,11 @@ project_sera/
 |-- tests/
 |   |-- sgt_golden/                # Golden session JSON fixtures for deterministic SGT test assertions
 |   |-- test_page_gst_submission.html # Standalone GST filing & modal simulation test harness
-|   |-- test_dump_injection.py     # Manual dev tool: sends a mock capture over the WebSocket bridge
 |   |-- test_ws_bridge.py          # App<->extension WebSocket bridge tests (origin trust, dispatch, reply routing)
 |   |-- test_sgt_reliability.py    # Noise, corruption, and OCR-degradation robustness tests
 |   |-- test_sgt_replay.py         # Golden dataset deterministic replay runner
 |   |-- test_sgt_resolver.py       # Label-value proximity and pattern extraction tests
-|   |-- test_sgt_shadow.py         # SGT shadow mode worker, session lifecycle, and recovery tests
+|   |-- test_sgt_engine.py         # SgtEngine: per-window sessions, lifecycle, recovery, router wiring
 |   |-- test_sgt_tracker_rows.py   # SGT tracker row formatting and schema consistency tests
 |   |-- test_memory_tuning.py      # Process memory footprint benchmarks and leak assertions
 |   |-- test_startup_speed.py      # App startup timeline and stage benchmarks

@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 from core.sgt.engine import MISSING_CLEAR_SEC
 
-from test_sgt_shadow import GST, ITR, PROFILE_PAGE, PROFILE_URL, WIZ_PI, WIZ_STATUS, Rig, frame
+from test_sgt_engine import GST, ITR, PROFILE_PAGE, PROFILE_URL, WIZ_PI, WIZ_STATUS, Rig, frame
 
 GSTIN = "29ABACD1191FAZK"
 WELCOME = "https://services.gst.gov.in/services/auth/fowelcome"

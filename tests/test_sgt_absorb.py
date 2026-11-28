@@ -11,7 +11,7 @@ from core.sgt.engine import BLIND_RETRIES, BLIND_RETRY, IDLE_END_SEC, MISSING_CL
 from core.capture.reader import ReadContext, ReadResult
 
 from test_sgt_gst_fixes import GSTIN, R3B, client as gst_client, r3b_page
-from test_sgt_shadow import (FILED_URL, GST, ITR, LOGIN_URL, LOGOUT_URL, PROFILE_PAGE, PROFILE_URL, Rig,
+from test_sgt_engine import (FILED_URL, GST, ITR, LOGIN_URL, LOGOUT_URL, PROFILE_PAGE, PROFILE_URL, Rig,
                              filed_page, frame)
 
 PAN_A = "ABCPD1234E"                          # PROFILE_PAGE's client

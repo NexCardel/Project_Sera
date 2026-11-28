@@ -12,7 +12,7 @@ import security
 from core.dataset_key import compute_dataset_key as key
 from core.sgt.engine import SgtEngine, Session
 from database import SeraDatabase
-from test_sgt_shadow import GST, PROFILE_PAGE, PROFILE_URL, SUBMITTED, WIZ_PI, WIZ_STATUS, Rig
+from test_sgt_engine import GST, PROFILE_PAGE, PROFILE_URL, SUBMITTED, WIZ_PI, WIZ_STATUS, Rig
 import test_sgt_gst_fixes as G
 
 PAN = "ABCPD1234E"

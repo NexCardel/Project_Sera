@@ -1,6 +1,6 @@
 """
-SGT shadow mode: the per-window session it builds, when it reads, what it logs - and that it
-never changes what the live pipeline does. All identifiers are fictional.
+SgtEngine (core/sgt/engine): the per-window session it builds, when it reads, what it logs, and the
+router wiring around it. (This file was test_sgt_shadow.py before shadow mode was removed.) All identifiers are fictional.
 """
 import json
 import os

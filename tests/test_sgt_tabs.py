@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from core.sgt.engine import session_from_json, session_to_json
 from test_sgt_boundaries import GST_A, GST_B, GST_LOGIN, GST_LOGOUT, GST_WELCOME, _shade, ends
-from test_sgt_shadow import GST, Rig, frame
+from test_sgt_engine import GST, Rig, frame
 
 T1, T2, T3 = "42.1.4.0.0.783", "42.1.4.0.0.891", "42.1.4.0.0.914"
 DASH = "https://return.gst.gov.in/returns/auth/dashboard"
