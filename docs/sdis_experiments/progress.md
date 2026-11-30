@@ -1,7 +1,7 @@
 # SDIS rework experiments: progress and open problems
 
-Last updated: 2026-11-28 (experiment 6, pairing by position vs serial order: section 6.10; the maxPage
-concept, design only: section 6.11). Before that: 2026-11-25 (card match, match groups and group decode; the page map and comp page pages;
+Last updated: 2026-11-29 (maxPage built as a pre-dev tool: section 6.11.5). Before that: 2026-11-28
+(experiment 6, pairing by position vs serial order: section 6.10; the maxPage concept: section 6.11). Before that: 2026-11-25 (card match, match groups and group decode; the page map and comp page pages;
 the changelog; page diff and client diff; the arrangement experiment removed: section 6.9). Before that:
 2026-11-13 (experiment 5, the three finders run on the recorder corpus: section 6.8, not yet reviewed by
 the owner); 2026-10-17 (experiment 4, container shapes over the whole page,
@@ -697,10 +697,11 @@ are two clients.
 - **The sample is small.** It is 2 links and at most 3 sessions per link, with no Firefox, no GST dashboard
   tiles and no bank cards.
 
-### 6.11 Concept: maxPage, one picker page per link (2026-11-28, design only)
+### 6.11 maxPage, one picker page per link (designed 2026-11-28, built 2026-11-29)
 
-**Nothing here is built or measured yet.** This records the owner's design and the decisions taken with
-it.
+6.11.1 to 6.11.4 record the owner's design and the decisions taken with it. 6.11.5 says what was built,
+where the build had to settle something the design left open, and what is still open. **Nothing is
+measured yet.**
 
 **The problem.** The picker must show the owner one page per link to pick datapoints from. Clients'
 copies of a link differ: one client has fields, cards or a whole section another lacks. Picking from one
@@ -781,6 +782,64 @@ not hold that field.
   and removed if it is now empty.
 - Privacy: maxPage, its variants and the map hold structure only, no client values (rule 6). The base
   drawing keeps a real page's boxes, never its texts.
+
+#### 6.11.5 Built (29 Nov, `max_page.py`, pre-dev)
+
+`tools/pre_dev/class_diff/max_page.py` folds each capture of a link into `output/maxpage_<page>.json` and
+draws `maxpage_<page>.html`: the main page, plus one next page per backend variant. Commands: `fold FILE...`
+(comp, capture or `reads_*.jsonl`), `view`, `pick LINK FRONT_ID --name`, and `read FILE` (the capture
+worker's read). Test: `tests/test_class_diff_max_page.py` (17 pass, fictional fixtures).
+
+**As designed:**
+- Repeats are collapsed first: each match group of every repeat (record sets, sibling groups, table rows)
+  is kept as one card, the one with the most leaves, which records how many copies it stood for.
+- Layers are left out (`find_layers`).
+- Pairing is serial, then the guarded rescue.
+- Missing nodes become optional (seen < of), and an extra block with a paired sibling is added inline.
+- A capture that holds the whole variant is its base drawing. Inserted nodes keep an offset from an
+  anchor node, so they follow a new base.
+- Picks are stored once against a frontend id, with a `{variant: node}` map that folding fills in. The
+  prove step runs on every pick after every fold.
+- `read` decides the variant first. A page that fits none reads nothing and is logged. A pick inside a
+  card reads the value in every copy of that card (same path below the card).
+
+**Settled in the build (owner to confirm):**
+1. **Which blocks are new sections.** The design said a new tree is "unanchored" when its parent is not
+   paired. But the topmost node of an extra block always has a paired parent, so that rule never fires.
+   Following the owner's example (the "Refund details" block goes to the next page), a block is a **new
+   section** when nothing beside it is paired, **or** when it alone passes the comp page split rule. The
+   capture becomes a new backend variant when its new sections, together, pass that rule. Below the rule,
+   a section with no paired sibling goes in under its parent, drawn as "loose".
+2. **One rule (decision 3).** The rule is `snapshot_diff`'s own `SPLIT_SHARE` (20 %) and `MIN_PAGE_TEXTS`
+   (10): the same constants, not a copy, so the two can only change together. They are still not measured.
+3. **Main page + section + more.** Such a capture fits the section's variant best, so it becomes that
+   variant's base. Folding back (6.11.4) only happens when the main page grows until a variant's section is
+   no longer another screen of it. A first build that let such a capture take over the main page was
+   dropped: every capture of a variant would have collapsed the variant.
+4. **Pairs must agree with the tree.** A pair is kept only when the two parents are partners too, so no
+   node sits in two places. On the ITR pair this lost no pair (176 of 177).
+5. **Privacy.** Texts are kept as hashes, for pairing only. A text becomes a plain label only when two
+   **identified** clients (by PAN / GSTIN) show it the same. A page with no ids is an unknown client and
+   never makes a label, because two sessions may be one client. `fold --sessions-are-clients` overrides
+   this when the owner knows they are different clients. A value two clients really share (a period both
+   filed) does become a label: it is a template text by SDIS's own definition.
+
+**On real captures:**
+- **ITR itrStatus, 2 Edge sessions:** 177 nodes after the collapse (10 repeats; one sibling group split
+  into match groups). The second capture paired 176 of 177. 3 nodes are optional and 2 were added inline.
+  There is no second variant.
+- **GST dashboard:** 1 capture, 91 nodes.
+- Both were folded in under a second.
+- No capture pair we have produces a backend variant, so variants, folding back and "fits no variant"
+  are proved only on fictional fixtures.
+
+**Still open:**
+- The views window has no maxPage button yet (command line only).
+- Picks are made by frontend id on the command line. The page shows each node's id and the command, but
+  there is no click-to-pick yet.
+- Card extras: the kept card is the fullest copy, so a slot that only another copy has is not in the
+  maxPage.
+- The capture worker (`core/`) does not use it yet (rule 7: pre-dev first).
 
 ## 7. Other open SDIS problems (outside the cards work)
 
