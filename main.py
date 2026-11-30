@@ -1525,6 +1525,7 @@ class SeraApp:
             on_clear=self._sck_hide,
             on_outcome=self._sck_outcome,
             on_unregistered=self._sck_show,
+            enabled=self._sck_enabled,
         )
         self._sck_watcher = watcher
         return watcher
@@ -1551,7 +1552,8 @@ class SeraApp:
     def _sck_show(self, failure):
         """SCC-U's thread: a login was refused, or an ID Sera does not know was typed. Open an
         attempt and ask for the new-password card: a docked desktop card in OS mode, the in-page
-        card in the browser otherwise. The desktop holds the candidate until the outcome is known."""
+        card in the browser otherwise. The desktop holds the candidate until the outcome is known.
+        Returns False when no card could be shown, so the watcher does not wait on it."""
         import automation
         try:
             os_mode = automation.assist_engine() == "os"
@@ -1568,8 +1570,10 @@ class SeraApp:
                 attempt_id=attempt.attempt_id, kind=kind, user_id=attempt.user_id, identity=identity)
             if not ok:
                 self._sck_attempts_registry().close(attempt)
+            return bool(ok)
         except Exception as exc:
             print(f"[main._sck_show error] {type(exc).__name__}")
+            return False
 
     def _sck_hide(self, failure):
         """SCC-U's thread: the service's dashboard page was reached. The watcher also reports

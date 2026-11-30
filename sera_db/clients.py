@@ -416,18 +416,32 @@ class ClientsMixin:
             return None
         clean_pan = str(pan).strip().upper()
         with self._connect() as conn:
-            cur = conn.execute(
+            # 1. The internal-PK column: the client whose own ID this is. A firm that keeps a
+            #    partner's PAN in another column must never win over the partner's own row.
+            row = conn.execute(
                 """SELECT cv.client_id FROM client_values cv
                    JOIN clients c ON c.id = cv.client_id
                    JOIN mcl_columns mc ON mc.id = cv.column_id
-                   WHERE c.is_archived = 0 AND UPPER(TRIM(cv.value)) = ?
-                   LIMIT 1""",
+                   WHERE c.is_archived = 0 AND mc.is_internal_pk = 1 AND UPPER(TRIM(cv.value)) = ?
+                   ORDER BY cv.client_id LIMIT 1""",
                 (clean_pan,)
-            )
-            row = cur.fetchone()
-            if not row:
+            ).fetchone()
+            if row:
+                return self._fetch_client_full(conn, row[0])
+            # 2. Any other (non-password) column - only when exactly one client holds the value;
+            #    an ambiguous match names no client rather than an arbitrary one.
+            ids = [r[0] for r in conn.execute(
+                """SELECT DISTINCT cv.client_id FROM client_values cv
+                   JOIN clients c ON c.id = cv.client_id
+                   JOIN mcl_columns mc ON mc.id = cv.column_id
+                   WHERE c.is_archived = 0 AND UPPER(TRIM(cv.value)) = ?
+                     AND LOWER(mc.label) NOT LIKE '%pass%'
+                   LIMIT 2""",
+                (clean_pan,)
+            ).fetchall()]
+            if len(ids) != 1:
                 return None
-            return self._fetch_client_full(conn, row[0])
+            return self._fetch_client_full(conn, ids[0])
 
     def get_client_pan(self, client_or_id) -> str:
         """Resolves 10-character PAN for a client, checking MCL PAN column, values, or deriving from GSTIN."""
