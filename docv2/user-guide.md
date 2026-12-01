@@ -37,7 +37,8 @@ The landing page: a spreadsheet-style grid of clients with the MCL columns marke
 - **Filing status strip**: per client, chips such as `[GSTR-1 · Jun 26]` coloured by the status
   ladder — the latest two captured periods per form, then the current period if it fits (see
   reports.md). It is **off by default**: the last column is then **Services** (service dots). Turn
-  it on with the *Filing status* switch in the **Columns** menu and the column becomes Filing status.
+  it on with the *Filing status* switch in the **Columns** menu (admin mode only) and the column
+  becomes Filing status. The Columns menu is hidden in staff mode: column visibility is an admin choice.
 - **Cell formatting**: right-click → fill colour / text colour / custom / clear; undo and redo.
   Colours replicate to every PC.
 - **Quick-Copy**: click a value to copy it (columns allowed in Options → Quick-Copy Fields).

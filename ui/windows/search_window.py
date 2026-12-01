@@ -193,7 +193,7 @@ class SearchWindow(WidthAware, QWidget):
 
         self.btn_columns = LabelledAction(
             "Columns", variant="secondary", icon="mdi.view-column-outline", chevron=True,
-            tooltip="Which columns show here (same switches as Settings → Main screen)")
+            tooltip="Which columns show on the admin screen, and Filing status (admin only)")
         self.btn_columns.clicked.connect(self._show_columns_menu)
         self.page_header.add_action(self.btn_columns)
 
@@ -806,6 +806,8 @@ class SearchWindow(WidthAware, QWidget):
             self.db.bulk_update_mcl_visibility(ids)
 
     def _show_columns_menu(self):
+        if not getattr(self, "is_admin_mode", False):
+            return          # admin only: the button is hidden in staff mode, and this is the second lock
         field = self._flag_field()
         cols = self.db.get_mcl_columns()
         state = {c["id"]: bool(c.get(field, 1)) for c in cols}
@@ -863,8 +865,8 @@ class SearchWindow(WidthAware, QWidget):
         scroll.setMinimumWidth(260)
         scroll.setFixedHeight(min(rows.sizeHint().height() + 2, max(160, int(self.height() * 0.6))))
         card.add_widget(scroll)
-        note = QLabel("Admin mode: writes the admin-view flag of each column." if self.is_admin_mode
-                      else "Writes the same per-column flag as Settings → Main screen.", card)
+        note = QLabel("Writes the admin-view flag of each column (the staff screen is set in "
+                      "Settings → Main screen).", card)
         note.setWordWrap(True)
         note.setProperty("class", "HintText")
         card.add_widget(note)
@@ -1302,6 +1304,10 @@ class SearchWindow(WidthAware, QWidget):
         for btn in admin_buttons:
             if btn is not None:
                 btn.setVisible(active)
+        # Column visibility is an admin decision (the staff screen must never be able to unhide, say,
+        # the password columns): the Columns menu is admin-only, like Settings -> Main screen.
+        if getattr(self, "btn_columns", None) is not None:
+            self.btn_columns.setVisible(active)
         if hasattr(self, "results_table") and not getattr(self, "_building", False):
             self._reload_filters()
             self._on_search_changed()
