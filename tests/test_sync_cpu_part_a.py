@@ -277,6 +277,22 @@ def test_poke_ends_the_back_off(cluster):
     assert n1.device_id not in eng._unreachable
 
 
+# ---------------------------------------------------------------- Part E activity line
+
+@windows_only
+def test_activity_line_counts_sessions_that_moved_nothing(cluster):
+    h = cluster(2)
+    n0, n1 = h.nodes
+    _add_clients(n0, 4, "ACT")
+    assert n0.sync_with(n1).ok                              # moves 4 changes
+    assert n0.sync_with(n1).ok                              # moves nothing: still counted
+    eng = n0.engine
+    assert eng._log_activity(now=eng._activity["since"] + 1) is None    # not due yet
+    line = eng._log_activity(force=True)
+    assert "2 sessions (2 dialled, 0 answered), 0 failed, 1 moved data, 4 sent" in line
+    assert "2 sessions" not in eng._log_activity(force=True)            # counters start again
+
+
 # ---------------------------------------------------------------- A5 stall checks
 
 @windows_only
