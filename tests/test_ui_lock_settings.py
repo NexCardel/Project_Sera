@@ -204,7 +204,7 @@ def test_main_screen_visibility_reaches_the_search_grid_after_save(env):
     win = SearchWindow(db)
     try:
         heads = [win.results_table.horizontalHeaderItem(i).text() for i in range(win.results_table.columnCount())]
-        assert heads == ["NAME OF COMPANY", "PAN", "Filing status"]
+        assert heads == ["NAME OF COMPANY", "PAN", "Services"]    # Filing status switch is off by default
     finally:
         S.dispose(win)
 

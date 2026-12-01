@@ -44,7 +44,7 @@ def test_toggle_writes_the_staff_flag_only(world):
     target = next(cid for cid, on in before.items() if on)
 
     def act(switches):
-        assert len(switches) == len(before)
+        assert len(switches) == len(before) + 1        # one per column, plus the Filing status switch
         switches[list(before).index(target)].setChecked(False)
         QApplication.processEvents()
 
@@ -54,6 +54,32 @@ def test_toggle_writes_the_staff_flag_only(world):
     assert {k: v for k, v in after.items() if k != target} == {k: v for k, v in before.items() if k != target}
     assert _flags(db, "admin_show_in_search") == admin_before
     assert seen == [1]
+
+
+def test_filing_status_switch_is_off_by_default_and_swaps_the_last_column(world):
+    db, win = world
+    t = win.results_table
+    last = lambda: t.horizontalHeaderItem(t.columnCount() - 1).text()
+    assert db.get_setting("show_filing_status") is None and last() == "Services"
+    seen = []
+    win.columns_changed.connect(lambda: seen.append(1))
+    n = len(_flags(db, "show_in_search"))
+
+    def act(switches):
+        assert not switches[n].isChecked()
+        switches[n].setChecked(True)
+        QApplication.processEvents()
+
+    _open_menu(win, act)
+    assert db.get_setting("show_filing_status") == "1" and last() == "Filing status" and seen == [1]
+
+    def act_off(switches):
+        assert switches[n].isChecked()
+        switches[n].setChecked(False)
+        QApplication.processEvents()
+
+    _open_menu(win, act_off)
+    assert db.get_setting("show_filing_status") == "0" and last() == "Services" and seen == [1, 1]
 
 
 def test_last_visible_column_cannot_be_switched_off(world):

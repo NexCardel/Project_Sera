@@ -154,8 +154,8 @@ class SearchWindow(WidthAware, QWidget):
     CONTENT_CAP = 380
 
     def _size_to_content(self, mcl_cols, remeasure=True):
-        """Every column but Filing status takes the width its content needs (header included, capped
-        at CONTENT_CAP, never under its minimum); Filing status, the one flexible column, gets the rest.
+        """Every column but the last (Filing status / Services) takes the width its content needs (header
+        included, capped at CONTENT_CAP, never under its minimum); the last, the one flexible column, gets the rest.
         When the grid is too narrow for all of that, the fitted columns shrink toward their minimums.
         A search keeps the widths measured on the full list, so columns do not jump while typing."""
         t = self.results_table
@@ -573,8 +573,9 @@ class SearchWindow(WidthAware, QWidget):
             services = self.db.get_services()
             self._cached_services = services
         
+        show_filing = self._filing_status_on()
         headers = [col["label"] for col in mcl_cols]
-        headers.append("Filing status")
+        headers.append("Filing status" if show_filing else "Services")
 
         self.results_table.setUpdatesEnabled(False)
         self.results_table.setSortingEnabled(False)
@@ -597,7 +598,7 @@ class SearchWindow(WidthAware, QWidget):
             service_dots = {s["id"]: _SERVICE_DOTS[i % len(_SERVICE_DOTS)] for i, s in enumerate(services)}
 
             client_ids = [c["id"] for c in clients]
-            strips = self._filing_strips(clients)
+            strips = self._filing_strips(clients) if show_filing else {}   # off: the strips are not even built
             fmt_map = self.db.get_cell_formatting_for_clients(client_ids)
             recent_acts = self.db.get_recent_client_activities(max_age_seconds=1800)
             
@@ -670,7 +671,8 @@ class SearchWindow(WidthAware, QWidget):
 
                     self.results_table.setItem(r, c_idx, item)
                     
-                # Filing status column (one-row DRS); a client with nothing tracked keeps its service dots.
+                # Last column: "Filing status" (one-row DRS) when the switch is on, else "Services" (dots).
+                # A client with nothing tracked keeps its service dots either way.
                 # The cell keeps the old "services" key so existing cell formats still apply.
                 client_svc_ids = client.get("service_ids", [])
                 svc_names = [services_map[s_id] for s_id in client_svc_ids if s_id in services_map]
@@ -787,6 +789,15 @@ class SearchWindow(WidthAware, QWidget):
     def _flag_field(self):
         return "admin_show_in_search" if getattr(self, "is_admin_mode", False) else "show_in_search"
 
+    # app_settings key behind the Columns-menu switch; absent / "0" = off (the last column is Services)
+    FILING_STATUS_KEY = "show_filing_status"
+
+    def _filing_status_on(self) -> bool:
+        try:
+            return str(self.db.get_setting(self.FILING_STATUS_KEY, "0")).strip() == "1"
+        except Exception:
+            return False
+
     def _write_column_flags(self, state):
         ids = [cid for cid, on in state.items() if on]
         if getattr(self, "is_admin_mode", False):
@@ -826,6 +837,21 @@ class SearchWindow(WidthAware, QWidget):
             row = SettingRow(col["label"], control=sw, width="auto")
             row.set_first(i == 0)
             rows_lay.addWidget(row)
+
+        # the built-in last column: Filing status (on) or Services (off, the default)
+        def filing_toggled(on):
+            if on == self._filing_status_on():
+                return
+            self.db.set_setting(self.FILING_STATUS_KEY, "1" if on else "0")
+            self._on_search_changed()
+            self.columns_changed.emit()
+
+        filing_sw = Switch(checked=self._filing_status_on(),
+                           tooltip="On: the last column shows Filing status. Off: it shows Services.")
+        filing_sw.toggled.connect(filing_toggled)
+        filing_row = SettingRow("Filing status", control=filing_sw, width="auto")
+        filing_row.set_first(not cols)
+        rows_lay.addWidget(filing_row)
         lock_last()
         scroll = QScrollArea(card)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -1300,7 +1326,7 @@ class SearchWindow(WidthAware, QWidget):
     def _grid_state(self):
         gen = getattr(self.db, "data_generation", None)
         return (gen() if callable(gen) else None, self.service_filter.currentData(),
-                bool(getattr(self, "is_admin_mode", False)))
+                bool(getattr(self, "is_admin_mode", False)), self._filing_status_on())
 
     def _grid_is_current(self) -> bool:
         drawn = getattr(self, "_drawn_grid", None)

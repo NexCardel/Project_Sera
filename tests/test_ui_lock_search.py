@@ -79,7 +79,7 @@ def test_columns_fit_their_content_and_hold_while_searching(world):
     for c in range(n):
         assert widths[c] == max(min(t.content_width(c), win.CONTENT_CAP), t._spec(c)["minimum"] or 0)
         assert t._spec(c)["max_share"] is None
-    assert t._spec(n)["width"] is None                                   # Filing status flexes
+    assert t._spec(n)["width"] is None                                   # the last column (Services) flexes
     QTest.keyClicks(win.search_box, "Bravo")
     QTest.qWait(300)
     assert _shown_ids(win) == [ids["B"]]
@@ -339,13 +339,26 @@ def test_every_column_sorts(world):
 
 # ---- R1.1/R1.6 header + the actions act on the intended client ------------------------------
 
-def test_header_is_every_visible_mcl_column_plus_filing_status(world):
+def test_header_is_every_visible_mcl_column_plus_services_by_default(world):
     db, ids, win = world
-    assert _header(win) == [c["label"] for c in db.get_mcl_columns()] + ["Filing status"]
-    # with nothing tracked yet the cell falls back to the client's services
-    services_col = _col(win, "Filing status")
+    # the Filing status switch is off by default: the last column is Services
+    assert _header(win) == [c["label"] for c in db.get_mcl_columns()] + ["Services"]
+    services_col = _col(win, "Services")
     assert win.results_table.item(_row_of(win, ids["A"]), services_col).text() == "GST, Income Tax"
     assert win.results_table.item(_row_of(win, ids["B"]), services_col).text() == ""
+
+
+def test_filing_status_switch_turns_the_last_column_into_filing_status(world):
+    db, ids, win = world
+    db.set_setting("show_filing_status", "1")
+    win._on_search_changed()
+    assert _header(win) == [c["label"] for c in db.get_mcl_columns()] + ["Filing status"]
+    # with nothing tracked yet the cell falls back to the client's services
+    col = _col(win, "Filing status")
+    assert win.results_table.item(_row_of(win, ids["A"]), col).text() == "GST, Income Tax"
+    db.set_setting("show_filing_status", "0")
+    win._on_search_changed()
+    assert _header(win)[-1] == "Services"
 
 
 def test_row_actions_are_admin_only_and_act_on_the_current_client(world):
