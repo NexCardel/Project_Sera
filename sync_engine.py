@@ -116,6 +116,7 @@ MAX_ADDRESSES_PER_ROUND = 3
 ONLINE_SECONDS = 60.0
 DIGEST_MIN_INTERVAL_SECONDS = 600.0     # at most once per peer every 10 minutes (P3-7a)
 DIGEST_COMPUTE_TIMEOUT = 5.0            # a slower replica read replies "busy" instead of blocking
+UNREACHABLE_BACKOFF_MAX_SECONDS = 600.0  # an unreachable PC is dialled 40 s, 80 s, ... up to 10 min apart (A4)
 
 DBS = ("master", "raw")
 _STREAM_SUFFIX = {"master": ":m", "raw": ":r"}
@@ -281,6 +282,11 @@ class SyncEngine:
         self._apply_locks = {w: threading.Lock() for w in DBS}
         self._peers: dict[str, dict] = {}
         self._backoff: dict[str, float] = {}
+        # device_id -> (failures in a row, last failure, next timer try), all time.monotonic() (A4)
+        self._unreachable: dict[str, tuple] = {}
+        # A session received changes since the last stall check (A5). True at start-up so gaps
+        # already in the change log get timed.
+        self._stalls_due = True
         self._gaps: dict[str, tuple] = {}          # stream -> (vector, first_seen, have_up_to)
         self._stall_reported: set[tuple] = set()
         self._digest_last: dict[str, float] = {}   # device_id -> last digest exchange (monotonic)
@@ -300,6 +306,11 @@ class SyncEngine:
         self._poke_out = threading.Event()
         self._poke_sender: Optional[threading.Thread] = None
 
+        # Per-thread kept-open connections and own-vector cache (A2/A3). Bumping _conn_gen
+        # retires every thread's connections at its next use.
+        self._local = threading.local()
+        self._conn_gen = 0
+
         with self._conn("master") as conn:
             sync_discovery.ensure_address_book_table(conn)
             sync_admin.ensure_members_table(conn)
@@ -308,14 +319,98 @@ class SyncEngine:
 
     @contextmanager
     def _conn(self, which: str):
-        """Private autocommit connection (never runs the sealer)."""
-        import sync_capture
-        path = self.db.db_path if which == "master" else self.db.raw_db_path
-        conn = sync_capture._open(path, self.db.hex_key, 5.0)
+        """Private autocommit connection (never runs the sealer).
+
+        Inside ``_keeping_conns()`` (the scheduler thread for its whole life, and any thread for
+        the length of one session) there is one connection per thread and DB file, kept open so
+        its page cache survives between queries (sync CPU blueprint A2: opening an encrypted
+        connection per query was ~18% of the app's CPU). Outside it, as before, each block opens
+        and closes its own connection, so nothing holds the DB files open between sessions
+        (start-up swaps, go-live and restore move them). A transaction a caller left open is
+        rolled back here, as closing the connection used to do. A connection that raised is
+        closed and reopened on next use. A nested ``_conn`` for the same file on the same thread
+        gets its own short-lived connection, so it can never end the outer block's transaction."""
+        busy = getattr(self._local, "busy", None)
+        if busy is None:
+            busy = self._local.busy = set()
+        if which in busy or not self._keeping():
+            import sync_capture
+            conn = sync_capture._open(self._db_path(which), self.db.hex_key, 5.0)
+            try:
+                yield conn
+            finally:
+                conn.close()
+            return
+        conn = self._thread_conn(which)
+        busy.add(which)
+        ok = False
         try:
             yield conn
+            ok = True
         finally:
-            conn.close()
+            busy.discard(which)
+            if ok:
+                try:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                except Exception:
+                    ok = False
+            if not ok:
+                self._drop_thread_conn(which)
+
+    def _keeping(self) -> bool:
+        return getattr(self._local, "keep", 0) > 0
+
+    @contextmanager
+    def _keeping_conns(self):
+        """While inside, this thread's ``_conn`` blocks share kept-open connections; they are
+        closed when the outermost block on this thread ends (A2)."""
+        local = self._local
+        local.keep = getattr(local, "keep", 0) + 1
+        try:
+            yield
+        finally:
+            local.keep -= 1
+            if local.keep == 0:
+                self._close_thread_conns()
+
+    def _db_path(self, which: str) -> str:
+        return self.db.db_path if which == "master" else self.db.raw_db_path
+
+    def _thread_conn(self, which: str):
+        import sync_capture
+        local = self._local
+        if getattr(local, "gen", None) != self._conn_gen:
+            self._close_thread_conns()
+            local.conns = {}
+            local.gen = self._conn_gen
+        path = self._db_path(which)
+        entry = local.conns.get(which)
+        if entry is not None and entry[0] != path:
+            self._drop_thread_conn(which)
+            entry = None
+        if entry is None:
+            entry = (path, sync_capture._open(path, self.db.hex_key, 5.0))
+            local.conns[which] = entry
+        return entry[1]
+
+    def _drop_thread_conn(self, which: str) -> None:
+        conns = getattr(self._local, "conns", None) or {}
+        entry = conns.pop(which, None)
+        if entry is not None:
+            try:
+                entry[1].close()
+            except Exception:
+                pass
+        cache = getattr(self._local, "vectors", None)
+        if cache is not None:
+            cache.pop(which, None)
+
+    def _close_thread_conns(self) -> None:
+        """Closes this thread's connections (other threads close theirs on next use or exit)."""
+        for which in list((getattr(self._local, "conns", None) or {}).keys()):
+            self._drop_thread_conn(which)
+        self._local.vectors = {}
 
     def _mode(self) -> str:
         return self.db.get_sync_mode()
@@ -337,11 +432,31 @@ class SyncEngine:
             return 0
 
     def own_vectors(self) -> dict:
-        """``{stream: max_seq}`` of both DB files."""
+        """``{stream: max_seq}`` of both DB files.
+
+        Kept in memory per DB file and re-read only when the file changed since the last read
+        (sync CPU blueprint A3). ``PRAGMA data_version`` changes whenever any other connection,
+        in this process or another, commits to the file, and ``total_changes`` covers this
+        connection's own writes, so no writer (sealer, apply, shadow, another process) has to
+        remember to update the cache."""
         out = {}
         for which in DBS:
             with self._conn(which) as conn:
-                out.update({o: int(s) for o, s in conn.execute("SELECT origin, max_seq FROM _sync_vector")})
+                if not self._keeping():
+                    out.update({o: int(s) for o, s in conn.execute("SELECT origin, max_seq FROM _sync_vector")})
+                    continue
+                stamp = (conn.execute("PRAGMA data_version").fetchone()[0], conn.total_changes)
+                cache = getattr(self._local, "vectors", None)
+                if cache is None:
+                    cache = self._local.vectors = {}
+                hit = cache.get(which)
+                # data_version is per connection: a hit needs the same connection object.
+                if hit is not None and hit[0] is conn and hit[1] == stamp:
+                    vec = hit[2]
+                else:
+                    vec = {o: int(s) for o, s in conn.execute("SELECT origin, max_seq FROM _sync_vector")}
+                    cache[which] = (conn, stamp, vec)
+                out.update(vec)
         return out
 
     def _member_records(self) -> list:
@@ -462,6 +577,10 @@ class SyncEngine:
 
     def sync_with(self, device_id: str) -> SessionResult:
         """One session with ``device_id``, trying its addresses in connect order (P2-5)."""
+        with self._keeping_conns():
+            return self._sync_with(device_id)
+
+    def _sync_with(self, device_id: str) -> SessionResult:
         result = SessionResult(device_id, initiator=True)
         if device_id == self.device_id or not self._is_member(device_id):
             result.error = "not_a_member"
@@ -512,8 +631,45 @@ class SyncEngine:
                 self._record_address(device_id, ip, port)
             return result
         result.error = last_error
+        self._note_unreachable(device_id)
         self._finish(result)
         return result
+
+    # -- back-off for an unreachable PC (sync CPU blueprint A4)
+
+    def _note_unreachable(self, device_id: str) -> None:
+        """No address of ``device_id`` answered: the timer waits 2x, 4x, ... the interval
+        (capped at UNREACHABLE_BACKOFF_MAX_SECONDS) before dialling it again."""
+        now = time.monotonic()
+        with self._lock:
+            n = self._unreachable.get(device_id, (0, 0.0, 0.0))[0] + 1
+            delay = min(UNREACHABLE_BACKOFF_MAX_SECONDS, self.interval * (2 ** min(n, 16)))
+            self._unreachable[device_id] = (n, now, now + delay)
+
+    def _clear_unreachable(self, device_id: str) -> None:
+        with self._lock:
+            self._unreachable.pop(device_id, None)
+
+    def _timer_skips(self, device_id: str, now: Optional[float] = None) -> bool:
+        """True while ``device_id`` is backed off after failed dials. A beacon from it seen since
+        the last failure ends the back-off (a beacon can only make this PC try sooner, never
+        skip data). Pokes and ``sync_with`` itself are never held back."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            entry = self._unreachable.get(device_id)
+        if entry is None or now >= entry[2]:
+            return False
+        if self._beacon_sighting is not None:
+            try:
+                seen = self._beacon_sighting(device_id, max_age_seconds=max(0.0, now - entry[1]))
+            except TypeError:
+                seen = None    # a sighting callback without max_age_seconds: wait out the back-off
+            except Exception:
+                seen = None
+            if seen:
+                self._clear_unreachable(device_id)
+                return False
+        return True
 
     def sync_all(self) -> list:
         """One session with each reachable member, one at a time."""
@@ -538,6 +694,10 @@ class SyncEngine:
 
     def handle_session(self, session: Session) -> None:
         """Server handler (``transport.serve(engine.handle_session)``)."""
+        with self._keeping_conns():
+            self._handle_session(session)
+
+    def _handle_session(self, session: Session) -> None:
         dev = session.peer_device_id
         result = SessionResult(dev, initiator=False)
         lock = self._peer_lock(dev)
@@ -669,6 +829,7 @@ class SyncEngine:
             if result.ok:
                 st["last_ok"] = time.time()
                 st["last_error"] = None
+                self._unreachable.pop(result.device_id, None)
             else:
                 st["last_error"] = result.error
         if result.ok:
@@ -680,7 +841,8 @@ class SyncEngine:
             _log.info("sync with %s did not complete: %s", result.device_id, result.error)
             self._event("sync_failed", device_id=result.device_id, reason=result.error)
         if result.received:
-            self._check_stalls()
+            # Checked once per scheduler round, not after every session that received data (A5).
+            self._stalls_due = True
         if result.emitted:
             # A merge decision made while applying a REMOTE batch (natural-key merge, P3-4) needs
             # forwarding, so wake the poke sender -- but this is not this PC's own edit, so it
@@ -1139,6 +1301,7 @@ class SyncEngine:
         dev = poke["dev"]
         if dev == self.device_id or not self._is_member(dev):
             return False
+        self._clear_unreachable(dev)    # it just reached us: end its back-off (A4)
         with self._cond:
             if not self._running:
                 return False
@@ -1277,6 +1440,10 @@ class SyncEngine:
                 t.join(timeout)
         self._thread = self._poke_thread = self._poke_sender = None
         self._poke_out.clear()
+        # The scheduler closed its connections on the way out; retire any other thread's (A2).
+        self._conn_gen += 1
+        if not self._keeping():
+            self._close_thread_conns()
 
     @property
     def running(self) -> bool:
@@ -1286,6 +1453,11 @@ class SyncEngine:
         return max(1.0, self.interval + self._rng.uniform(-self.jitter, self.jitter))
 
     def _schedule_loop(self) -> None:
+        # The scheduler keeps its connections for its whole life; they close when it stops (A2).
+        with self._keeping_conns():
+            self._schedule_rounds()
+
+    def _schedule_rounds(self) -> None:
         next_round = time.monotonic() + self._next_round_delay()
         while True:
             with self._cond:
@@ -1310,14 +1482,22 @@ class SyncEngine:
                 except Exception:
                     _log.exception("could not list members to sync with")
                     members = []
+                now = time.monotonic()
                 for dev in members:
                     if self._stop.is_set():
                         return
+                    if self._timer_skips(dev, now):
+                        continue
                     self._safe_sync(dev)
-                try:
-                    self._check_stalls()
-                except Exception:
-                    _log.exception("stuck-stream check failed")
+                # The stall check scans the change log: only when changes arrived since the last
+                # one, or while a gap is still being timed (A5).
+                if self._stalls_due or self._gaps:
+                    self._stalls_due = False
+                    try:
+                        self._check_stalls()
+                    except Exception:
+                        self._stalls_due = True
+                        _log.exception("stuck-stream check failed")
                 if not self._stop.is_set() and self._mode() == "live":
                     self._maybe_compact()
 

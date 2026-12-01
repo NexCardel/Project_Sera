@@ -30,11 +30,9 @@ def test_sync_metrics_counts_clients(tmp_path):
     c3 = db.add_client({pan_id: "AAAAA0003A"}, "archived 1", [])
     db.archive_client(c3)
 
-    # Invalidate cache if needed
-    if hasattr(db, "_sync_metrics_cache_ts"):
-        db._sync_metrics_cache_ts = 0.0
-
-    metrics = db.get_sync_metrics()
+    # Count now on this thread (the default call returns the cached counts at once and
+    # recounts in the background, sync CPU blueprint A1).
+    metrics = db.get_sync_metrics(wait=True)
     assert metrics["client_count"] == 2
     assert metrics["archived_count"] == 1
 

@@ -405,6 +405,9 @@ class SchemaMixin:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_sdc_timelines_cid ON sdc_session_timelines(client_id);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_client_raw_containers_last_updated ON client_raw_containers(last_updated DESC);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_tracker_dump_created ON tracker_dump(created_at DESC);")
+            # Covers get_sync_metrics' COUNT/MAX so it reads this index, not every row's payload
+            # (sync CPU blueprint A1).
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_tracker_dump_method_created ON tracker_dump(capture_method, created_at);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_sdc_timelines_start ON sdc_session_timelines(start_time DESC);")
 
             # Sera Distill (SDIS Part Q): registered datapoints and the user's decisions, synced
