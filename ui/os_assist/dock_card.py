@@ -79,7 +79,7 @@ def css_px(v: float) -> int:
     return max(1, round(v / (running_scale() or 1.0)))
 
 
-WARM_TEXT = "⚡✎✕✓✗✔⚠●•×📋👉👤🔑"                     # the cards' glyphs that Calibri lacks (fallback fonts)
+WARM_TEXT = "⚡✎✕✓✗✔⚠●•×📋👉👤🔑"                     # the cards' glyphs that Segoe UI lacks (fallback fonts)
 
 
 def warm_up() -> None:
@@ -88,7 +88,7 @@ def warm_up() -> None:
     the answer is cached for the process). Call on the Qt thread; shows nothing."""
     try:
         from PySide6.QtGui import QFontMetrics
-        for family, weight in (("Calibri", QFont.Normal), ("Calibri", QFont.Bold), ("Segoe UI Symbol", QFont.Normal)):
+        for family, weight in (("Segoe UI", QFont.Normal), ("Segoe UI", QFont.Bold), ("Segoe UI Symbol", QFont.Normal)):
             f = QFont(family)
             f.setWeight(weight)
             QFontMetrics(f).horizontalAdvance(WARM_TEXT)
@@ -459,13 +459,13 @@ class DockCard(QWidget):
         """The extension's `.card`, `.badge`, `.close-btn`/`.edit-btn` CSS. Cards may override."""
         px = css_px
         return f"""
-            QWidget {{ font-family: 'Calibri'; }}
+            QWidget {{ font-family: 'Segoe UI'; }}
             QFrame#card {{
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #121815, stop:1 #0B120E);
                 border: {max(1, px(1.5))}px solid {self.ACCENT};
                 border-radius: {px(14)}px;
                 color: #FFFFFF;
-                font-family: 'Calibri';
+                font-family: 'Segoe UI';
             }}
             QLabel#badge {{
                 font-size: {px(11)}px; font-weight: 700;

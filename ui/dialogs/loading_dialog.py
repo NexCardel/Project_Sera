@@ -47,11 +47,11 @@ class StartupLoadingDialog(QDialog):
             logo.setPixmap(QPixmap(str(logo_path)).scaled(28, 28, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         else:
             logo.setText("PS")
-            logo.setFont(QFont("Calibri", 10, QFont.Bold))
+            logo.setFont(QFont("Segoe UI", 10, QFont.Bold))
         header_layout.addWidget(logo)
 
         app_title = QLabel("Project Sera")
-        app_title.setFont(QFont("Calibri", 14, QFont.Bold))
+        app_title.setFont(QFont("Segoe UI", 14, QFont.Bold))
         header_layout.addWidget(app_title)
         header_layout.addStretch()
         card.add_widget(header)
