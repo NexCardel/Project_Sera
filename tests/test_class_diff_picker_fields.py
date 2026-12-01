@@ -158,3 +158,38 @@ def test_fields_json_round_trip(tmp_path):
         pass
     else:
         raise AssertionError("a file with no link and fields is refused")
+
+
+# ---------------------------------------------------------------- --live with the recorder's reader
+
+def _live(monkeypatch, tmp_path, shown_link, name="Chitra Agencies", cards=4):
+    """main(--live --reader probe) on a fake browser: the recorder's reader returns the fixture page as raw
+    nodes (a control-type number, no type name), the address bar shows shown_link."""
+    import key_probe
+    from tools.vsdc_uia_probe import CONTROL_TYPE_NAMES
+    ctype = {v: k for k, v in CONTROL_TYPE_NAMES.items()}
+    mp, _ = _built()
+    (tmp_path / "mp.json").write_text(json.dumps(mp), encoding="utf-8")
+    (tmp_path / "f.json").write_text(json.dumps(_doc(mp)), encoding="utf-8")
+    raw = [[{k: v for k, v in dict(n, ctype=ctype[n["type_name"]]).items() if k != "type_name"} for n in d]
+           for d in _read(name, cards)["docs"]]
+    calls = []
+    monkeypatch.setattr(fl, "find_window", lambda title, delay: (7, "T", "chrome"))
+    monkeypatch.setattr(key_probe, "read_url", lambda hwnd: "https://" + shown_link)
+    monkeypatch.setattr(key_probe, "read_keys", lambda hwnd, raw_view: calls.append(hwnd) or raw)
+    rc = fl.main([str(tmp_path / "f.json"), "--maxpage", str(tmp_path / "mp.json"), "--live",
+                  "--reads", "2", "--every", "0", "--json"])
+    return rc, calls
+
+
+def test_live_probe_reads_the_fields(monkeypatch, tmp_path, capsys):
+    rc, calls = _live(monkeypatch, tmp_path, PAGE)
+    out = capsys.readouterr().out
+    assert rc == 0 and calls == [7, 7], out
+    assert "recorder's reader" in out and "Chitra Agencies" in out and "fits no variant" not in out
+
+
+def test_live_probe_reads_nothing_on_another_page(monkeypatch, tmp_path, capsys):
+    rc, calls = _live(monkeypatch, tmp_path, "other.example/page")
+    assert rc == 2 and calls == [], "the link is checked before the window is read"
+    assert "nothing is read" in capsys.readouterr().out

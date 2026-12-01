@@ -6,7 +6,11 @@ prints what Sera WOULD write: the MCL columns and the tracker_dump rows (with th
 writes nothing to any database and is not connected to the app.
 
 Where the page comes from:
-  --live    the real capture worker. This starts its own worker process the way Sera does
+  --live    the real browser window. --reader probe (the default) reads it with the RECORDER's own reader
+            (key_probe.read_keys: raw view, class names and type names), in this process - the same read
+            the captures (and so the maxPage) were made from. The page link comes from the address bar
+            and must be the fields.json's link before anything is read.
+            --reader worker reads it through the real capture worker instead. This starts its own worker process the way Sera does
             (core/capture/remote.RemoteReader; the C# SeraCaptureWorker.exe by default, --worker python
             for the Python worker) and asks it for the SDIS raw read (read_raw: the recorder's own read) of
             the browser window. Sera does not need to run. The worker reads only portal Documents
@@ -25,7 +29,7 @@ output/fields_runs.jsonl (fields read / absent / per-card rows, the variant, tim
 
     python tools/pre_dev/class_diff/fields_live.py FIELDS.json --live [--title TEXT | --delay 8] [--reads 3 --every 1]
     python tools/pre_dev/class_diff/fields_live.py FIELDS.json --file FILE [FILE ...]
-    options: --worker csharp|python   --link LINK (when the worker sees no page URL)   --json   --log
+    options: --reader probe|worker   --worker csharp|python   --link LINK (when the worker sees no page URL)   --json   --log
 """
 
 import argparse
@@ -221,6 +225,32 @@ def page_read(reader, hwnd: int, title: str = "", wait: float = 10.0):
     return None
 
 
+def probe_reads(hwnd: int, n: int, every: float) -> Tuple[List[Dict[str, Any]], List[float]]:
+    """n reads with the recorder's reader (key_probe: raw view, class and type names), as stored in captures.
+    The capture worker's read_raw has neither class names nor type names (only the control-type number),
+    so its paths never match a capture's (2026-12-01: 0 of 484 on itrStatus)."""
+    from key_probe import _typed, read_keys
+    reads, ms = [], []
+    for i in range(n):
+        t0 = time.perf_counter()
+        docs = read_keys(hwnd, True)
+        ms.append(round((time.perf_counter() - t0) * 1000, 1))
+        if docs:
+            reads.append({"docs": _typed(docs)})
+        else:
+            print(f"  read {i + 1}: no Document in the window")
+        if i + 1 < n:
+            time.sleep(every)
+    return reads, ms
+
+
+def probe_link(hwnd: int) -> str:
+    """The page link from the browser's address bar, or ""."""
+    from key_probe import read_url
+    url = read_url(hwnd)
+    return page_link(url) if url else ""
+
+
 def live_reads(reader, hwnd: int, n: int, every: float) -> Tuple[List[Dict[str, Any]], List[float]]:
     reads, ms = [], []
     for i in range(n):
@@ -302,7 +332,9 @@ def main(argv=None) -> int:
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--live", action="store_true", help="read the browser through the capture worker")
     src.add_argument("--file", nargs="+", help="capture / comp / reads files")
-    ap.add_argument("--worker", choices=("csharp", "python"), default="csharp")
+    ap.add_argument("--reader", choices=("probe", "worker"), default="probe",
+                    help="probe: the recorder's reader (matches the captures); worker: the capture worker")
+    ap.add_argument("--worker", choices=("csharp", "python"), default="csharp", help="with --reader worker")
     ap.add_argument("--title", default="", help="the browser window whose title holds this (else the foreground one)")
     ap.add_argument("--delay", type=float, default=8.0)
     ap.add_argument("--reads", type=int, default=3, help="raw reads merged into one page (a loading page settles)")
@@ -330,6 +362,21 @@ def main(argv=None) -> int:
     if not hwnd:
         print("No browser window to read (focus the portal tab, or give --title).")
         return 1
+    if a.reader == "probe":
+        link = a.link or probe_link(hwnd)
+        if not link:
+            print("No page URL in the address bar: give --link.")
+            return 1
+        if link != doc["link"]:
+            # checked BEFORE reading: the recorder's reader has no scope gate of its own
+            print(f"The browser shows {link}, not {doc['link']}: nothing is read.")
+            return 2
+        reads, ms = probe_reads(hwnd, max(1, a.reads), a.every)
+        print(f"  {len(reads)} read(s) with nodes, {ms} ms ({browser or 'browser'}, recorder's reader)")
+        if not reads:
+            return 1
+        cap = capture_from_reads(reads, link, datetime.now().strftime("live_%Y%m%d_%H%M%S"), browser)
+        return run_one(doc, mp, cap, f"live {browser}", a, ms)
     print(f"Starting the {a.worker} capture worker...", flush=True)
     try:
         reader = open_reader(a.worker)

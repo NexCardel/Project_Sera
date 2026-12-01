@@ -23,7 +23,8 @@ In the page:
   * the selected node gets a form: the SDIS field (name, label, value type), the MCL column and the
     tracker dump field it feeds, and - for a node inside a numbered card - "this card only" or "every
     card" (one tracker row per card);
-  * Download fields.json saves the fields; Load fields.json continues an earlier file. fields_live.py
+  * Picks autosave in the browser (localStorage, per page link) and come back when the page is opened
+    again. Download fields.json saves the fields to a file; Load fields.json continues an earlier file. fields_live.py
     tests a fields.json on real pages through the capture worker.
 
     python tools/pre_dev/class_diff/picker.py FILE [FILE ...] [--fields F.json] [--mcl M.json] [--mask] [--open]
@@ -261,6 +262,7 @@ TEMPLATE = r"""<!doctype html>
   <div class="tabs" id="tabs"></div>
   <div class="meta" id="meta"></div>
   <div style="margin-left:auto; display:flex; gap:6px">
+    <span class="meta" id="note"></span>
     <button class="ghost" id="load">Load fields.json</button><input type="file" id="file" accept=".json" hidden>
     <button class="act" id="save">Download fields.json</button>
   </div>
@@ -281,6 +283,20 @@ const $ = id => document.getElementById(id);
 const mk = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
 let cur = 0, sel = null;
 let fields = (D.fields || []).map(f => Object.assign({}, f));
+// autosave: the picks live in this browser too, so closing or reloading the tab does not lose them
+const KEY = 'sdis-picker:' + D.page;
+const note = t => { $('note').textContent = t; };
+function store() {
+  try { localStorage.setItem(KEY, JSON.stringify({ at: new Date().toISOString(), fields })); note(fields.length ? 'Autosaved ' + fields.length + ' field(s) in this browser' : ''); }
+  catch (err) { note('Autosave failed: ' + err.message + ' - use Download fields.json'); }
+}
+(function restore() {
+  let s = null; try { s = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (err) { s = null; }
+  if (!s || !Array.isArray(s.fields) || !s.fields.length) return;
+  if (fields.length && JSON.stringify(s.fields) !== JSON.stringify(fields)
+      && !confirm('This browser has ' + s.fields.length + ' autosaved field(s) from ' + s.at + '.\nOK: use them.  Cancel: use the ' + fields.length + ' field(s) of --fields.')) return;
+  fields = s.fields;
+})();
 const V = () => D.variants[cur];
 const byId = {}; D.variants.forEach(v => { byId[v.id] = {}; v.nodes.forEach(n => byId[v.id][n.id] = n); });
 const node = id => byId[V().id][id];
@@ -434,6 +450,7 @@ function form(n) {
   s.append(bar);
 }
 function list() {
+  store();
   const s = $('fields'); s.innerHTML = ''; $('nfields').textContent = fields.length;
   if (!fields.length) { s.append(mk('div', 'hint', 'No fields yet.')); return; }
   const t = mk('table', 'fl'); const h = t.insertRow(); ['SDIS field', 'node', 'card', 'MCL', 'tracker'].forEach(x => h.append(mk('th', null, x)));
@@ -452,6 +469,7 @@ $('save').onclick = () => {
                 fields: fields.map(f => Object.assign({}, f, { variants: mapFor(f.front).map })) };
   const a = mk('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }));
   a.download = 'fields_' + D.slug + '.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  note('Downloaded ' + a.download + ' (' + fields.length + ' field(s)) to your browser\'s download folder');
 };
 $('load').onclick = () => $('file').click();
 $('file').onchange = async e => {
