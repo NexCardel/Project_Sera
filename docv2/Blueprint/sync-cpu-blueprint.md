@@ -1,0 +1,229 @@
+# Sera Sync — low-CPU redesign — blueprint
+
+**Status:** proposed 2026-12-01. Nothing built yet. Written from a design conversation with the
+user the same day, on top of the investigation report
+[docs/sync-cpu-investigation-2026-11-30.md](../../docs/sync-cpu-investigation-2026-11-30.md)
+(branch `docs/sync-cpu-investigation`).
+
+**In one line:** Sera Sync should cost CPU only when there is real data to move. Today it does a
+full, expensive check-in with every PC every ~20 s whether anything changed or not.
+
+**The problem in numbers** (office PC, v2.13.8, minimised to the tray): 30–55% of one core,
+bursts to 180%, 2.9 GB read from disk in 8 minutes. About 70% of the app's work is Sera Sync.
+
+| Part | What it does | Kind | Expected effect |
+| :--- | :--- | :--- | :--- |
+| A | Quick fixes: cheap beacon counts, reused connections, back-off for an unreachable PC | Patch | Roughly half of today's CPU, most of the disk reads |
+| B | Sync only when something changed (fingerprint in the beacon) | Design | Idle sync cost near zero |
+| C | Send and apply each change once (no resend loop) | Design | Busy-time cost follows real changes |
+| D | Know what a PC lacks without scanning the change log | Design | Each session that does run is cheap |
+| E | Measure before and after | Check | Real numbers instead of estimates |
+
+Estimates (not measured): Part A alone should cut CPU by about half. A–D together should cut
+**sync's** CPU by roughly 80–90%. Screen capture and the UI (about a third of today's load) are not
+touched, so the app will not go to zero.
+
+---
+
+## 0. Rules over everything
+
+1. **No data is ever skipped.** Every shortcut in this plan is only a way to *not do work that
+   has nothing to do*. When in doubt, the old full session runs. A safety-net session with every
+   PC still runs on a timer (Part B), so a wrong shortcut costs minutes, not data.
+2. **Mixed versions must work.** During the rollout, PCs run old and new builds side by side.
+   Every protocol change is an additive, optional field. An old PC ignores it and a new PC that
+   doesn't see it behaves as today. `PROTO` stays 3.
+3. **No new dependency, no framework change.** The time goes into decrypting and reading
+   database pages and into repeated work, not into Python being slow (see §6).
+4. **Follow [../sera-sync.md](../sera-sync.md)'s rules** for anything that writes to the databases.
+   New indexes use the create-if-missing pattern in `sera_db/schema.py` / `sync_tables.py`.
+5. **One part at a time, each measured** (Part E) before the next one starts.
+6. **Beacons are not trusted.** UDP beacons are unauthenticated, so a beacon may only *suggest*
+   that work can be skipped or should happen sooner. It never decides what data is sent or
+   accepted. That stays in the authenticated TLS session.
+
+---
+
+## 1. How it works today, and where the cost comes from
+
+```
+ every 20 ± 5 s, for each of the other PCs           (sync_engine._schedule_loop)
+   └─ open TLS session ─ hello (own_vectors: 2 new DB connections)
+        ├─ _send_changes: _next_batch scans the change log (full index walk)   ── 19%
+        ├─ _receive_changes: apply batch, then own_vectors() again for the ACK
+        │     └─ "database is locked" → whole batch rolled back, sent again   ── resend loop
+        ├─ bye: own_vectors() again
+        └─ _store_peer_vectors (can fail on the same lock → stale view of the peer)
+   every step opens and closes its own encrypted connection                    ── 18%
+
+ every 5 s (legacy beacon, sync_peer.py)
+   └─ get_sync_metrics(): COUNT(*) over all of tracker_dump in the 294 MB DB   ── 17%
+      cache cleared by every write, so it almost always runs again
+```
+
+Findings from the code that shape this plan:
+
+- **The per-PC limit already exists.** `sync_with` / `handle_session` take a per-peer lock, so
+  two PCs never run two sessions with each other at once. Duplicates come from the **mesh**: a
+  change made on PC D reaches PC A through B and through C at the same time.
+- **Applies are already serialised inside the engine** (`_apply_locks` per DB,
+  [sync_engine.py:914](../../sync_engine.py)). The locks that fail are with the **other writers**:
+  the sealer, the UI and `_store_peer_vectors`, against a 5 s `BEGIN IMMEDIATE` timeout
+  (`sync_apply.apply_changes`).
+- **The sender ignores what the receiver tells it.** Every `ack` carries the receiver's current
+  vectors, but `_send_changes` keeps using the vectors from the start-of-session `hello`.
+- **The expensive count feeds one column.** `get_sync_metrics()` exists for the legacy beacon,
+  and the only reader of the peer counts is the "Data Counts" column of the Sera Sync dialog
+  (`ui/dialogs/sera_sync_dialog.py:1502`). The legacy v2 protocol itself was removed in P4-1.
+- **The change log already has the right index** for range reads per stream:
+  `UNIQUE(origin, origin_seq)` on `_sync_changes` ([sync_tables.py:213](../../sync_tables.py)).
+
+---
+
+## Part A — quick fixes (report §5, items 1, 2, 5, 6)
+
+Small, low-risk changes. They ship first, so the office gets relief while B–D are built.
+
+**A1. Beacon counts.**
+- Add `CREATE INDEX IF NOT EXISTS idx_tracker_dump_method_created ON tracker_dump(capture_method, created_at)`
+  so the count reads a small index instead of every row's payload.
+- Stop `_bump_sync_revision_if_configured()` from clearing the cache on every write. Recompute the
+  counts at most every 5 minutes, on a background thread, never inside the beacon send.
+- The counts are display-only ("Data Counts" column), so being a few minutes old is fine. Show the
+  time they were taken next to them.
+
+**A2. One connection per thread.** Replace `SyncEngine._conn` (open → one query → close) with a
+thread-local connection per DB file that stays open while the thread lives, keeping its page
+cache. The same for the sealer's `sync_capture._open` callers on the sync threads. Connections are
+closed when the engine stops and reopened after a restore / go-live switch (those already restart
+the engine).
+
+**A3. Keep "my vectors" in memory.** `own_vectors()` is called at hello, after every ack and at
+bye, each time opening two connections. Keep the vectors in memory, updated by the sealer and by
+`_apply` when they change. Read them from disk only at start-up.
+
+**A4. Back-off for an unreachable PC.** 20 s → 40 s → … capped at 10 minutes. Reset when its
+beacon is seen again or it pokes this PC.
+
+**A5. Fewer stall checks.** Run `_check_stalls()` once per round, not after every session that
+received data.
+
+---
+
+## Part B — sync only when something changed
+
+The core design change. Today the timer is the trigger. After this change the timer only
+*checks* and real work starts only when there's a difference.
+
+**B1. A fingerprint in the v3 beacon.** Every v3 beacon (`sync_discovery`, every 10 s) gets one
+extra optional field `vh`: a short hash of this PC's in-memory vectors (A3), both streams, all
+origins, in a fixed order. Old PCs ignore the field (rule 2).
+
+**B2. The timer round skips PCs that already match.** In `_schedule_loop`, before dialling a
+member on the timer:
+
+- its last beacon is fresh (less than 30 s old), **and**
+- its `vh` equals this PC's own `vh`
+
+→ skip it. Equal fingerprints mean both PCs hold exactly the same changes, so there is nothing to
+exchange in either direction. In a quiet office every PC has the same vectors, so every timer
+round is skipped and no session, connection or query happens at all.
+
+**B3. Pokes are unchanged.** A local change still pokes the members and they sync within about a
+second. A change applied from a peer changes this PC's `vh`, and the next beacon shows it.
+
+**B4. Safety net.** Each PC still runs a full session with each member at least every
+**5 minutes**, fingerprints or not. This covers a lost poke, a forged or stale beacon (rule 6), a
+PC that runs an old build without `vh`, membership changes and the shadow digest checks.
+
+**B5. Faster beacon only when needed.** If 10 s turns out to be too slow for a changed `vh` to be
+seen, send one extra beacon right after `vh` changes (rate-limited, like pokes). No change to the
+regular interval.
+
+**Open question for B:** `members_rev` and mode/accepts differences should also end the skip.
+Either add them into the `vh` hash or leave them to the 5-minute safety net. Decide when building.
+
+---
+
+## Part C — send and apply each change once
+
+**C1. The sender listens to acks.** `_send_changes` updates the peer's vectors from every `ack`
+before reading the next batch, and stops as soon as the peer has everything. Changes the peer got
+from another PC in the meantime are no longer sent.
+
+**C2. Drop what's already here before opening a transaction.** In `_receive_changes`, filter the
+batch against the in-memory vectors (A3): any change with `origin_seq <= my vector[origin]` was
+already applied and is dropped without touching the database. Most duplicates from the mesh never
+reach `apply_changes`. The existing "already seen → skipped" check in `sync_apply` stays as the
+real guard.
+
+**C3. A locked database is a wait, not a failure.** Today a `database is locked` aborts the
+session (`apply_failed`), rolls the batch back, and the peer resends it next round. Instead:
+retry the same batch up to 3 times, 1–2 s apart, inside the same session, before giving up. The
+same for `_store_peer_vectors`.
+
+**C4. Fewer competing writers.** Look at what the sealer and the UI write while sync is applying,
+and see if the sealer can run on the same thread as the applies (it already seals inside the apply
+transaction, `_seal_pending_in_transaction`). This turns most lock waits into ordered work. To be
+measured with C3 in place first; it may not be needed.
+
+**C5. Retry parked changes less often.** `retry_parked()` / `_load_parked_keys()` run after every
+batch ([sync_apply.py:1072](../../sync_apply.py)). Run them once per session that applied
+something, and only if anything is parked.
+
+---
+
+## Part D — know what a PC lacks without scanning
+
+**D1. Skip without a query.** Compare the peer's vectors (from hello, updated by acks, C1) with
+this PC's in-memory vectors (A3). A stream where the peer is not behind is not queried. A peer
+that's up to date costs no database read at all.
+
+**D2. Range reads for the streams that differ.** For the streams where the peer is behind, read
+`origin = ? AND origin_seq > ?` using the existing `UNIQUE(origin, origin_seq)` index, instead of
+walking the whole HLC index with a JSON join. Batches stay in HLC order across streams (sort the
+rows that came back) so that `sync_apply` sees parents before children as today. Measure whether
+mixed-stream batches park more changes (`missing_parent`) than before; if they do, keep HLC order
+over the chosen streams only.
+
+---
+
+## Part E — measure
+
+Before Part A and after each part, on the same office PC, with the same procedure as the report
+(§6 of the investigation):
+
+- CPU and disk-read rate of `Amas_Sera.exe` sampled every second for 10 minutes, minimised to the
+  tray: once quiet, once while another PC is entering data;
+- a 2-minute py-spy profile;
+- from `sync.log`: sessions per minute, changes received vs applied, `database is locked` count.
+
+**Done when:** in a quiet office, sync sessions happen only on pokes and every 5 minutes, disk
+reads stay near zero between them, and `database is locked` no longer appears in `sync.log`.
+
+Tests for each part go next to the existing sync tests (`tests/test_sync_*`), including a mixed
+old/new build test for B1/B2 (a peer without `vh` is still synced every round).
+
+---
+
+## 5. Order of work
+
+1. **E** baseline measurement.
+2. **A1–A5** (one release). Measure.
+3. **B1–B4**. Measure the quiet-office case.
+4. **C1–C3, C5**. Measure the busy case. C4 only if locks still show up.
+5. **D1–D2**. Measure.
+6. Update [../sera-sync.md](../sera-sync.md) ("Sessions" and "Discovery") to describe the new
+   behaviour, and mark this blueprint as built in [../README.md](../README.md).
+
+---
+
+## 6. Options considered and not chosen
+
+| Option | Why not |
+| :--- | :--- |
+| Rewrite sync in Rust / Go | The cost is decrypting and reading database pages and repeating work, not Python. A rewrite would repeat the same reads, and it would replace ~16,000 lines of working sync code |
+| Off-the-shelf sync engine (e.g. cr-sqlite) | Doesn't fit SQLCipher-encrypted databases; would drop per-PC signing, compaction, backups, rejoin and shadow mode |
+| A central server (one PC hosts the database) | No sync cost at all, but that PC must always be on, the others can't work without it, and it's a very large rewrite |
+| Star topology (all PCs sync only via the admin PC) | Fewer sessions, but one PC becomes a single point of failure; Parts B–C already remove most duplicate work in a 4-PC mesh |
+| Sync in its own process at lower priority | Doesn't lower total CPU. A possible later addition for UI smoothness, not a fix |
