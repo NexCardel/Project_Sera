@@ -117,6 +117,7 @@ ONLINE_SECONDS = 60.0
 DIGEST_MIN_INTERVAL_SECONDS = 600.0     # at most once per peer every 10 minutes (P3-7a)
 DIGEST_COMPUTE_TIMEOUT = 5.0            # a slower replica read replies "busy" instead of blocking
 UNREACHABLE_BACKOFF_MAX_SECONDS = 600.0  # an unreachable PC is dialled 40 s, 80 s, ... up to 10 min apart (A4)
+ACTIVITY_LOG_SECONDS = 300.0             # one "sync activity" line in sync.log this often (Part E)
 
 DBS = ("master", "raw")
 _STREAM_SUFFIX = {"master": ":m", "raw": ":r"}
@@ -287,6 +288,9 @@ class SyncEngine:
         # A session received changes since the last stall check (A5). True at start-up so gaps
         # already in the change log get timed.
         self._stalls_due = True
+        # Counters for the periodic "sync activity" line (sync CPU blueprint Part E): sessions
+        # that move nothing are otherwise never logged, so their rate couldn't be measured.
+        self._activity = self._new_activity()
         self._gaps: dict[str, tuple] = {}          # stream -> (vector, first_seen, have_up_to)
         self._stall_reported: set[tuple] = set()
         self._digest_last: dict[str, float] = {}   # device_id -> last digest exchange (monotonic)
@@ -823,8 +827,48 @@ class SyncEngine:
         finally:
             self._finish(result)
 
+    @staticmethod
+    def _new_activity() -> dict:
+        return {"since": time.monotonic(), "dialled": 0, "answered": 0, "failed": 0, "moved": 0,
+                "sent": 0, "received": 0, "applied": 0, "apply_failed": 0, "backed_off": 0, "stall_checks": 0}
+
+    def _count(self, key: str, n: int = 1) -> None:
+        with self._lock:
+            self._activity[key] += n
+
+    def _log_activity(self, now: Optional[float] = None, force: bool = False) -> Optional[str]:
+        """Logs (and returns) one summary line of the sessions since the last one, at most every
+        ACTIVITY_LOG_SECONDS. Format is parsed by tools/sync_cpu_measure.ps1."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            a = self._activity
+            secs = now - a["since"]
+            if not force and secs < ACTIVITY_LOG_SECONDS:
+                return None
+            self._activity = self._new_activity()
+            self._activity["since"] = now
+        line = ("sync activity: %d s, %d sessions (%d dialled, %d answered), %d failed, %d moved data, "
+                "%d sent, %d received, %d applied, %d apply failures, %d skipped by back-off, %d stall checks"
+                % (int(secs), a["dialled"] + a["answered"], a["dialled"], a["answered"], a["failed"],
+                   a["moved"], a["sent"], a["received"], a["applied"], a["apply_failed"], a["backed_off"],
+                   a["stall_checks"]))
+        _log.info(line)
+        return line
+
     def _finish(self, result: SessionResult) -> None:
         with self._lock:
+            a = self._activity
+            if result.error not in ("busy", "backoff", "not_a_member", "no_address"):
+                a["dialled" if result.initiator else "answered"] += 1
+                if not result.ok:
+                    a["failed"] += 1
+                    if result.error == "apply_failed":
+                        a["apply_failed"] += 1
+            if result.moved:
+                a["moved"] += 1
+            a["sent"] += result.sent
+            a["received"] += result.received
+            a["applied"] += result.applied
             st = self._peer(result.device_id)
             if result.ok:
                 st["last_ok"] = time.time()
@@ -1487,17 +1531,23 @@ class SyncEngine:
                     if self._stop.is_set():
                         return
                     if self._timer_skips(dev, now):
+                        self._count("backed_off")
                         continue
                     self._safe_sync(dev)
                 # The stall check scans the change log: only when changes arrived since the last
                 # one, or while a gap is still being timed (A5).
                 if self._stalls_due or self._gaps:
                     self._stalls_due = False
+                    self._count("stall_checks")
                     try:
                         self._check_stalls()
                     except Exception:
                         self._stalls_due = True
                         _log.exception("stuck-stream check failed")
+                try:
+                    self._log_activity()
+                except Exception:
+                    _log.exception("could not log sync activity")
                 if not self._stop.is_set() and self._mode() == "live":
                     self._maybe_compact()
 

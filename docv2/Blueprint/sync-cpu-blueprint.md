@@ -201,6 +201,26 @@ Before Part A and after each part, on the same office PC, with the same procedur
 **Done when:** in a quiet office, sync sessions happen only on pokes and every 5 minutes, disk
 reads stay near zero between them, and `database is locked` no longer appears in `sync.log`.
 
+**Tool:** [tools/sync_cpu_measure.ps1](../../tools/sync_cpu_measure.ps1) (with `sync_cpu_measure.bat`;
+copy both to the PC). It finds the running Sera (installed `Amas_Sera.exe` or `main.py` from source),
+samples CPU and disk reads once a second, reads `logs\sync.log` for the same window and saves
+`samples.csv` + `summary.txt` under `%USERPROFILE%\AmanAssociates_Sera\logs\cpu-measure\<label>`.
+From Part A on, the engine logs one `sync activity:` line every 5 minutes (sessions dialled /
+answered, failures, back-off skips, stall checks), so the rate of sessions that move nothing can be
+counted. Older builds don't have it: their "sessions per minute" shows n/a.
+
+How to test a part (Part A as the example), on the same office PC each time:
+
+1. Current build, Sera running at least 10 minutes, minimised to the tray:
+   `sync_cpu_measure.bat before-quiet` (nobody entering data), then `sync_cpu_measure.bat before-busy`
+   while another PC enters data.
+2. Install the build of this part on that PC only. Part A changes no protocol, so the other PCs can
+   stay on the old build.
+3. After 10 minutes: `sync_cpu_measure.bat after-quiet` and `sync_cpu_measure.bat after-busy`.
+4. `sync_cpu_measure.bat compare before-quiet after-quiet` (and the same for busy).
+5. Optional profile: add `-PySpy` (needs `pip install --user py-spy`); it runs after the sampling,
+   because py-spy slows the app down while it profiles.
+
 Tests for each part go next to the existing sync tests (`tests/test_sync_*`), including a mixed
 old/new build test for B1/B2 (a peer without `vh` is still synced every round).
 
