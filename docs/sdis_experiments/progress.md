@@ -1,6 +1,7 @@
 # SDIS rework experiments: progress and open problems
 
-Last updated: 2026-11-29 (maxPage built as a pre-dev tool: section 6.11.5). Before that: 2026-11-28
+Last updated: 2026-12-01 (serial cards prototype: section 6.11.6). Before that: 2026-11-29 (maxPage
+built as a pre-dev tool: section 6.11.5). Before that: 2026-11-28
 (experiment 6, pairing by position vs serial order: section 6.10; the maxPage concept: section 6.11). Before that: 2026-11-25 (card match, match groups and group decode; the page map and comp page pages;
 the changelog; page diff and client diff; the arrangement experiment removed: section 6.9). Before that:
 2026-11-13 (experiment 5, the three finders run on the recorder corpus: section 6.8, not yet reviewed by
@@ -840,6 +841,89 @@ worker's read). Test: `tests/test_class_diff_max_page.py` (17 pass, fictional fi
 - Card extras: the kept card is the fullest copy, so a slot that only another copy has is not in the
   maxPage.
 - The capture worker (`core/`) does not use it yet (rule 7: pre-dev first).
+
+#### 6.11.6 Prototype: serial cards instead of collapsing (1 Dec, owner's idea, `max_page_serial.py`)
+
+The review of 6.11.5's output found the collapse merging different fields: the 3 GST filter dropdowns
+(year, quarter, period) became one card "standing for 3". The owner's alternative: keep every card, take
+the client with the most cards as the base, and number the cards so a pick says which card (1st, 2nd).
+
+Built as a separate pre-dev prototype, not in the app and not replacing `max_page.py`:
+`tools/pre_dev/class_diff/max_page_serial.py` (`build`, `pick`, `read`; writes `output/maxserial_*`). It
+reuses `max_page.py`'s pairing, folding, prove step and read. It changes only the capture:
+- every copy of a repeat is kept and numbered in page order (`nth`, `copies`);
+- captures are folded most cards first, so the fullest client is the base drawing;
+- a pick is one node of one card. A client with fewer cards has the later cards as optional, and a pick on
+  one of those is reported absent.
+- **Record sets and table rows carry their number in the path** (`...card[2]{#2} / ...`), so card n
+  pairs only with card n. Small sibling groups are numbered for the picker only. On the ITR pair a
+  2-step stepper was a repeat in one client and not the other, so numbering it split one node in two.
+
+**On real captures:**
+
+| | Collapsed (6.11.5) | Serial, page order only (`--no-ordinal`) | Serial, numbered record sets |
+|---|---|---|---|
+| ITR main page nodes | 177 | 518 | 506 |
+| 2nd capture paired | 176 | 408 | 420 |
+| optional | 3 | 110 | 86 (70 = card 5, which client 2 lacks) |
+| extras inline / loose | 2 / 0 | 18 / 3 | 8 / 1 |
+| position shifts | - | 1 | 1 (a stepper step, display only) |
+
+- In page order only, client 2's extra row in card 2 slid the pairing and mispaired card 4 (22 optional,
+  10 inline). Numbered record sets fixed it: what is left is real (card 5, a stepper step in card 1, a
+  link row in card 2).
+- A pick of one value per card read 5 distinct values from client 1 and 4 from client 2 (card 5 absent).
+- GST: the 3 dropdowns are now record set #1, #2 and #3 of 3, three separate fields.
+- Test: `tests/test_class_diff_max_page_serial.py` (6 pass, fictional fixtures).
+
+**Still open for the owner:**
+- A card number is a position, not an identity. On a list sorted newest first (ITR returns), a new
+  filing moves every card down one, and a pick on card 2 then reads a different year with no error.
+- Pagination caps "most cards" at the page size.
+- Labels are still hashes, so the picker cannot say which card is which (as in 6.11.5).
+
+#### 6.11.7 Prototype: the HTML picker and a fields.json tested through the capture worker (1 Dec)
+
+Two more pre-dev prototypes on top of 6.11.6. Neither is connected to the app: no database is opened, and
+nothing in Sera starts them.
+
+**`picker.py FILE...`** writes `output/picker_<page>.html` (and rebuilds the serial maxPage):
+- **Readable page.** The page is drawn from the captures' own texts at their own boxes: buttons, links and
+  inputs are styled, and record cards are tagged `#n of N`. These texts are client data. The file stays in
+  `output/` (git-ignored). `--mask` keeps only template texts: a maxPage label, a text typed as a label,
+  or a text that repeats in 2 or more cards.
+- **Every UIA node can be picked:** by a click on the page (Alt+click or "Up" for the container), or from
+  the full node tree with a search box. The ITR picker has 506 nodes.
+- **The field form:** SDIS field name (registered names offered from `sdis_fields.json` when it exists),
+  label (defaults to the nearest label text), value type, and for a node in a numbered card, **this
+  card only** or **every card**. It maps to an **MCL column** (`--mcl FILE`, else a default list; the real
+  list is in master.db, which is not opened) and a **tracker dump field**: the tracker_dump columns that
+  make the dataset key (identifier, form, period_label, preference, arn_number, status) plus SGT's
+  `current_dataset` and `profile` fields from `sgt_fields.json`.
+- **Download / Load fields.json.** The file holds structure and the owner's labels, no values. Each field
+  carries its frontend id, path, card chain and the proved `{variant: node}` map.
+
+**`fields_live.py FIELDS.json --live | --file FILE...`** reads a page and prints what Sera **would**
+write: the MCL columns and one tracker_dump row per card, each with its `compute_dataset_key`. Nothing
+is written. `--log` appends a counts-only line to `output/fields_runs.jsonl`.
+- `--live` starts its own capture worker the way Sera does (`RemoteReader`; the C# `SeraCaptureWorker.exe`,
+  or `--worker python`). It needs no running Sera.
+  - First comes a normal page read (`ReadContext`, as SGT asks). It opens the window's lane, and the raw
+    read needs one: without it the worker answers `no-lane`. It also gives the worker's own URL and
+    scope verdict. Then come `--reads` raw reads (`read_raw`, the recorder's read), merged into one page.
+  - **The raw read has no scope gate of its own.** It returned 6 Documents of a non-browser window. So the
+    tester refuses a page the page read did not find in scope, unless `--link` is given.
+- **Smoke test (no portal open):** both workers started (C# 0.12 s, Python 0.32 s). The page read took
+  131 / 109 ms and the raw read 115 / 78 ms. **Not yet run on a live portal page.**
+- **On the ITR captures** (offline, 7 fields: acknowledgement no., A.Y., form, filing type, status,
+  filing date on every card, and the profile name):
+  - client 1 read 7 of 7 fields and gave 5 tracker rows;
+  - client 2 read 7 of 7 fields and gave 4 rows (`ITR:<id>:ITR4:AY_2026_27` to `AY_2023_24`), plus the
+    MCL "Name";
+  - the identifier is `UNKNOWN`: this page shows no PAN, so a field from another page (or the session's
+    identity) would have to supply it.
+- A page of another link is skipped. Tests: `tests/test_class_diff_picker_fields.py` (10 pass, fictional
+  fixtures, a fake reader for the worker).
 
 ## 7. Other open SDIS problems (outside the cards work)
 
