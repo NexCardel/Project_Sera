@@ -9,6 +9,10 @@ import sys
 if '--sdis-mine' in sys.argv:
     from core.sdis.mine_process import run
     sys.exit(run(sys.argv))
+# UCW: the capture worker (core/capture/worker_main) - all of SGT's UI Automation reads, in a process of its own.
+if '--capture-worker' in sys.argv:
+    from core.capture.worker_main import run as run_capture_worker
+    sys.exit(run_capture_worker(sys.argv))
 import os
 import re
 import socket
@@ -77,9 +81,6 @@ class SyncSignalBridge(QObject):
 import security
 from database import SeraDatabase
 from ui.windows.search_window import SearchWindow
-from ui.windows.client_detail_window import ClientDetailWindow
-from ui.windows.admin_window import AdminWindow, AdminPinDialog, NewClientDialog
-from ui.windows.tracker_dump_window import TrackerDumpWindow
 from ui.utils.theme import get_theme_stylesheet
 from ui.ws_bridge import WSBridge
 from ui.components.vsdc_hud_pill import VSDCHudPill
@@ -735,6 +736,10 @@ class SeraApp:
         # A frozen window ("Not responding") writes every thread's stack to logs/hang.log.
         from core import hang_watchdog
         hang_watchdog.start(self.app)
+        # Smaller hitches (100 ms and up) and what caused them: logs/ui_lag.log, ranked by
+        # tools/ui_lag_report.py. SERA_UI_LAG=off switches it off.
+        from core import ui_lag
+        ui_lag.start(self.app)
 
         # Heavy historical repair/report work is intentionally deferred until
         # after the main window and extension listener are available.
@@ -752,9 +757,10 @@ class SeraApp:
                 if sys._MEIPASS not in sys.path:
                     sys.path.insert(0, sys._MEIPASS)
 
-            from core.vsdc import VSDCWorker, vsdc_scope
+            from core.vsdc import VSDCWorker
+            from core.capture import scope
             # SDIS Part T: portals registered from service login links join the scope gate (read lazily).
-            vsdc_scope.set_services_source(self.db.get_services)
+            scope.set_services_source(self.db.get_services)
             # SDIS Part Q / S.3: the synced sdis_fields table -> sdis_fields.json, SGT's third spec
             # file; the sdis_config row -> sdis_containers.json.
             threading.Thread(target=self._write_sdis_files, name="sdis-fields", daemon=True).start()
@@ -769,7 +775,7 @@ class SeraApp:
             # Settings -> Tracker decides which of VSDC / VSDC-X / VSDC 24/7 run; the worker
             # itself only starts when at least one of them is on.
             self.vsdc_worker.router.set_scc_handlers(self._make_scc_handlers)
-            from core.sgt.sgt_client_link import ClientLink
+            from core.sgt.client_link import ClientLink
             self.vsdc_worker.router.set_client_lookup(ClientLink(self.db))   # portal user ID -> saved client
             self.vsdc_worker.router.on_demotion = self.sync_bridge.sgt_demotion_signal.emit
             self.vsdc_worker.router.health.set_writer(self._share_capture_health)
@@ -955,8 +961,8 @@ class SeraApp:
                     _time.sleep(1.0)
 
     def _make_capture_digest(self):
-        """The daily capture digest SGT runs on its first tick of the day (core/sgt/sgt_digest.py)."""
-        from core.sgt import sgt_digest
+        """The daily capture digest SGT runs on its first tick of the day (core/sgt/digest.py)."""
+        from core.sgt import digest
 
         def is_admin():
             import sync_admin
@@ -964,9 +970,9 @@ class SeraApp:
 
         def unverified():
             containers = self.db.get_srpf_containers(limit=1_000_000, slim=True)
-            return sgt_digest.count_old_unverified(containers)
+            return digest.count_old_unverified(containers)
 
-        return sgt_digest.DailyDigest(self.db.get_all_settings, self.db.set_setting, is_admin, unverified)
+        return digest.DailyDigest(self.db.get_all_settings, self.db.set_setting, is_admin, unverified)
 
     def _queue_outbox_replay(self):
         from core import capture_outbox
@@ -986,7 +992,7 @@ class SeraApp:
         portal = msg.get("portal", "Portal")
         arn = msg.get("arn", "N/A")
         capture_method = msg.get("capture_method", "DOM_Tracker")
-        # SGT rows are shown on the HUD pill as SGT sees them (tagged "SGT (Live)" / "SGT (Shadow)");
+        # SGT rows are shown on the HUD pill as SGT sees them (tagged "SGT (Live)");
         # SGT re-sends a row every time its dataset changes, so a toast / tray balloon per row
         # would only double the noise.
         if str(capture_method).startswith("SGT"):
@@ -1518,6 +1524,7 @@ class SeraApp:
             on_clear=self._sck_hide,
             on_outcome=self._sck_outcome,
             on_unregistered=self._sck_show,
+            enabled=self._sck_enabled,
         )
         self._sck_watcher = watcher
         return watcher
@@ -1544,7 +1551,8 @@ class SeraApp:
     def _sck_show(self, failure):
         """SCC-U's thread: a login was refused, or an ID Sera does not know was typed. Open an
         attempt and ask for the new-password card: a docked desktop card in OS mode, the in-page
-        card in the browser otherwise. The desktop holds the candidate until the outcome is known."""
+        card in the browser otherwise. The desktop holds the candidate until the outcome is known.
+        Returns False when no card could be shown, so the watcher does not wait on it."""
         import automation
         try:
             os_mode = automation.assist_engine() == "os"
@@ -1561,8 +1569,10 @@ class SeraApp:
                 attempt_id=attempt.attempt_id, kind=kind, user_id=attempt.user_id, identity=identity)
             if not ok:
                 self._sck_attempts_registry().close(attempt)
+            return bool(ok)
         except Exception as exc:
             print(f"[main._sck_show error] {type(exc).__name__}")
+            return False
 
     def _sck_hide(self, failure):
         """SCC-U's thread: the service's dashboard page was reached. The watcher also reports
@@ -2295,29 +2305,77 @@ class SeraApp:
             self.shell.setWindowState(Qt.WindowNoState)
             self.shell.showMaximized()
 
+    def _ensure_detail_win(self):
+        if getattr(self, "detail_win", None) is None:
+            from ui.windows.client_detail_window import ClientDetailWindow
+            self.detail_win = ClientDetailWindow(self.db, actor=self.actor)
+            memory_mark("  window: client detail")
+            self.detail_win.back_requested.connect(self._show_search_from_detail)
+            # the panel's Edit and ⋯ menu run the same handlers as the All Clients grid
+            self.detail_win.edit_requested.connect(self._open_client_editor)
+            self.detail_win.manage_services_requested.connect(self._manage_client_services_from_search)
+            self.detail_win.archive_requested.connect(self._archive_client_from_search)
+            self.detail_win.delete_requested.connect(self._delete_client_from_search)
+            self.detail_win.toast_requested.connect(self.shell.show_toast)
+            self.detail_win.action_alert_requested.connect(self.shell.show_action_alert)
+            if getattr(self, "_admin_mode_active", False):
+                self.detail_win.set_admin_mode(True)
+            self.shell.slide_panel.set_widget(self.detail_win, persistent=True)
+        return self.detail_win
+
+    def _ensure_admin_win(self):
+        if getattr(self, "admin_win", None) is None:
+            from ui.windows.admin_window import AdminWindow
+            self.admin_win = AdminWindow(self.db, actor=self.actor)
+            memory_mark("  window: admin")
+            self.shell.add_page(self.admin_win)
+            self.admin_win.toggle_sidebar_requested.connect(self.shell.toggle_sidebar)
+            self.shell.sidebar_collapsed_changed.connect(self.admin_win.set_sidebar_collapsed)
+            self.admin_win.set_sidebar_collapsed(self.shell.sidebar_collapsed)
+            self.admin_win.back_requested.connect(self._show_search_from_admin)
+            self.admin_win.request_slide_panel.connect(self._open_in_slide_panel)
+            self.admin_win.toast_requested.connect(self.shell.show_toast)
+            self.admin_win.action_alert_requested.connect(self.shell.show_action_alert)
+            self.admin_win.settings_saved.connect(self._apply_run_in_background)
+            self.admin_win.settings_saved.connect(self._apply_vsdc_engine_settings)
+            self.admin_win.set_sync_service(self.sync_service)
+            self.admin_win.set_discovery_service(getattr(self, "discovery_service", None))
+            self.admin_win.set_sync_engine(getattr(self, "sync_engine", None))
+        return self.admin_win
+
+    def _ensure_tracker_dump_win(self):
+        if getattr(self, "tracker_dump_win", None) is None:
+            from ui.windows.tracker_dump_window import TrackerDumpWindow
+            self.tracker_dump_win = TrackerDumpWindow(self.db, defer_first_load=True)
+            memory_mark("  window: tracker dump")
+            self.shell.add_page(self.tracker_dump_win)
+            self.tracker_dump_win.toggle_sidebar_requested.connect(self.shell.toggle_sidebar)
+            self.shell.sidebar_collapsed_changed.connect(self.tracker_dump_win.set_sidebar_collapsed)
+            self.tracker_dump_win.set_sidebar_collapsed(self.shell.sidebar_collapsed)
+            self.tracker_dump_win.service_action_requested.connect(
+                lambda cid, svc: self._ensure_detail_win().run_service_action(cid, svc)
+            )
+        return self.tracker_dump_win
+
     def _build_ui(self):
         self._apply_theme()
         self.shell = AppShell()
         memory_mark("  window: theme + shell")
         self.shell.sidebar.set_user_name(self.actor_alias)
-        
+
         self.search_win = SearchWindow(self.db)
         memory_mark("  window: search")
-        self.detail_win = ClientDetailWindow(self.db, actor=self.actor)
-        memory_mark("  window: client detail")
-        self.admin_win = AdminWindow(self.db, actor=self.actor)
-        memory_mark("  window: admin")
-        self.tracker_dump_win = TrackerDumpWindow(self.db, defer_first_load=True)   # hidden page: fill when shown
-        memory_mark("  window: tracker dump")
+        # Hidden pages and slide-over detail panel are constructed lazily on first open
+        # so startup only pays for the landing Search grid.
+        self.detail_win = None
+        self.admin_win = None
+        self.tracker_dump_win = None
+        self._admin_mode_active = False
+
         self.shell.add_page(self.search_win)          # Index 0
         self.shell.slide_panel.opened.connect(lambda: self.search_win.set_panel_open(True))
         self.shell.slide_panel.closed.connect(lambda: self.search_win.set_panel_open(False))
-        self.shell.add_page(self.admin_win)           # Index 1
-        self.shell.add_page(self.tracker_dump_win)    # Index 2
-        
-        # Inject detail_win into the slide panel
-        self.shell.slide_panel.set_widget(self.detail_win, persistent=True)
-        
+
         # Signals
         self.search_win.client_selected.connect(self._show_client_detail)
         self.search_win.add_client_requested.connect(self._open_new_client_form)
@@ -2331,39 +2389,19 @@ class SeraApp:
         # one sidebar button at a time: the page's own appears only while the sidebar is collapsed
         self.shell.sidebar_collapsed_changed.connect(self.search_win.set_sidebar_collapsed)
         self.search_win.set_sidebar_collapsed(self.shell.sidebar_collapsed)
-        for _page in (self.admin_win, self.tracker_dump_win):
-            _page.toggle_sidebar_requested.connect(self.shell.toggle_sidebar)
-            self.shell.sidebar_collapsed_changed.connect(_page.set_sidebar_collapsed)
-            _page.set_sidebar_collapsed(self.shell.sidebar_collapsed)
-        
-        self.detail_win.back_requested.connect(self._show_search_from_detail)
-        # the panel's Edit and ⋯ menu run the same handlers as the All Clients grid
-        self.detail_win.edit_requested.connect(self._open_client_editor)
-        self.detail_win.manage_services_requested.connect(self._manage_client_services_from_search)
-        self.detail_win.archive_requested.connect(self._archive_client_from_search)
-        self.detail_win.delete_requested.connect(self._delete_client_from_search)
-        self.detail_win.toast_requested.connect(self.shell.show_toast)
-        self.detail_win.action_alert_requested.connect(self.shell.show_action_alert)
-        self.tracker_dump_win.service_action_requested.connect(self.detail_win.run_service_action)
-        self.admin_win.back_requested.connect(self._show_search_from_admin)
-        self.admin_win.request_slide_panel.connect(self._open_in_slide_panel)
-        self.admin_win.toast_requested.connect(self.shell.show_toast)
-        self.admin_win.action_alert_requested.connect(self.shell.show_action_alert)
-        self.admin_win.settings_saved.connect(self._apply_run_in_background)
-        self.admin_win.settings_saved.connect(self._apply_vsdc_engine_settings)
 
         # Sidebar Connections
         sidebar = self.shell.sidebar
         sidebar.go_to_search.connect(self._show_search_from_admin)
-        sidebar.action_import_csv.connect(self.admin_win._on_import_csv)
+        sidebar.action_import_csv.connect(lambda: self._ensure_admin_win()._on_import_csv())
         sidebar.action_manage_clients.connect(self._show_manage_clients)
         sidebar.action_tracker_dump.connect(self._show_tracker_dump)
         sidebar.action_open_drs.connect(self._show_drs_dialog)
-        sidebar.action_audit_log.connect(self.admin_win._on_view_audit_log)
-        sidebar.action_open_sera_sync.connect(self.admin_win._on_open_sera_sync)
+        sidebar.action_audit_log.connect(lambda: self._ensure_admin_win()._on_view_audit_log())
+        sidebar.action_open_sera_sync.connect(lambda: self._ensure_admin_win()._on_open_sera_sync())
         sidebar.action_trigger_sync.connect(self.search_win._on_manual_refresh)
 
-        sidebar.action_settings.connect(self.admin_win._on_open_settings)
+        sidebar.action_settings.connect(lambda: self._ensure_admin_win()._on_open_settings())
         sidebar.action_display_scale.connect(self._open_display_scale_dialog)
         sidebar.action_enter_admin.connect(self._request_admin_mode)
         sidebar.action_exit_admin.connect(self._exit_admin_mode)
@@ -2386,11 +2424,6 @@ class SeraApp:
         self.sc_scale_down.activated.connect(lambda: self._step_display_scale(-0.05))
         self.sc_scale_reset = QShortcut(QKeySequence("Ctrl+0"), self.shell)
         self.sc_scale_reset.activated.connect(self._reset_display_scale)
-
-        # Inject sync service into admin window for Sera Sync dialog
-        self.admin_win.set_sync_service(self.sync_service)
-        self.admin_win.set_discovery_service(getattr(self, "discovery_service", None))
-        self.admin_win.set_sync_engine(getattr(self, "sync_engine", None))
 
         from version import APP_VERSION
         self.shell.setWindowTitle(f"Project Sera — Aman Associates — v{APP_VERSION}")
@@ -2415,7 +2448,7 @@ class SeraApp:
             # The HUD pill switch is independent of the engines: it only decides whether the
             # pill is shown, so it applies even when no engine is on.
             from core.vsdc.vsdc_engines import (apply_sgt_live_rollout, read_engine_flags, read_hud_enabled,
-                                                read_scc_detect_mode, read_sgt_i_mode, read_sgt_mode,
+                                                read_scc_detect_mode, read_sgt_mode,
                                                 read_sdis_record, read_sgt_record_pages, read_verifier_enabled)
             # Once per office: SGT live becomes the capture engine, the other three go off.
             apply_sgt_live_rollout(self.db.get_setting, self.db.set_settings_bulk)
@@ -2436,7 +2469,6 @@ class SeraApp:
             scc_or_sck = (read_scc_detect_mode(self.db.get_setting) == "on" or self._sck_enabled())
             worker.router.apply_engine_settings(vsdc, vsdc_x, vsdc247, sgt=sgt,
                                                 sgt_record=read_sgt_record_pages(self.db.get_setting),
-                                                sgt_i=False,   # SGT-I unhooked: never attached, whatever the sgt_i_mode setting says
                                                 scc_detect=scc_or_sck,
                                                 sdis_record=read_sdis_record(self.db.get_setting),
                                                 vsdc247_verify=vsdc247_verify)
@@ -2496,7 +2528,7 @@ class SeraApp:
                 border: 1px solid #2E9B5F;
                 border-radius: 6px;
                 padding: 6px;
-                font-family: 'Segoe UI', Arial, sans-serif;
+                font-family: 'Calibri', 'Segoe UI', Arial, sans-serif;
                 font-size: 13px;
             }
             QMenu::item {
@@ -2527,7 +2559,7 @@ class SeraApp:
         action_tracker.triggered.connect(lambda: (self._show_tracker_dump(), self._restore_from_tray()))
 
         action_sync = tray_menu.addAction(_safe_qta_icon("mdi.sync", "#4CF9B7"), "Sera Sync")
-        action_sync.triggered.connect(lambda: (self.admin_win._on_open_sera_sync(), self._restore_from_tray()))
+        action_sync.triggered.connect(lambda: (self._ensure_admin_win()._on_open_sera_sync(), self._restore_from_tray()))
 
         action_sca_diag = tray_menu.addAction(_safe_qta_icon("mdi.clipboard-pulse-outline", "#4CF9B7"), "SCA Diagnostics")
         action_sca_diag.triggered.connect(lambda: (self._show_sca_diagnostics(), self._restore_from_tray()))
@@ -2812,9 +2844,10 @@ class SeraApp:
 
     def _show_client_detail(self, client_id: int):
         self.shell.dismiss_detail_on_outside = True
-        self.detail_win.load_client(client_id)
+        detail = self._ensure_detail_win()
+        detail.load_client(client_id)
         # Pop the slide panel open
-        self.shell.slide_panel.set_widget(self.detail_win, persistent=True)
+        self.shell.slide_panel.set_widget(detail, persistent=True)
         self.shell.slide_panel.slide_in()
 
     def _refresh_all_screens(self):
@@ -2829,28 +2862,30 @@ class SeraApp:
             print(f"[Auto-Refresh] Error refreshing screens: {e}")
 
     def _open_new_client_form(self):
+        from ui.windows.admin_window import NewClientDialog
         dialog = NewClientDialog(self.db, parent=self.shell)
         dialog.client_created.connect(self._refresh_all_screens)
         dialog.exec()
 
     def _open_client_editor(self, client_id: int):
-        if self.admin_win.open_client_editor(client_id):
-            self.shell.set_current_page(1)
+        admin = self._ensure_admin_win()
+        if admin.open_client_editor(client_id):
+            self.shell.set_current_page(admin)
             self.shell.slide_panel.slide_out()
 
     def _delete_client_from_search(self, client_id: int):
-        self.admin_win.delete_client(client_id)
+        self._ensure_admin_win().delete_client(client_id)
         self._refresh_all_screens()
 
     def _manage_client_services_from_search(self, client_id: int):
-        self.admin_win.manage_client_services(client_id)
+        self._ensure_admin_win().manage_client_services(client_id)
         self._refresh_all_screens()
 
     def _archive_client_from_search(self, client_id: int):
         client = self.db.get_client(client_id)
         if not client:
             return
-        identity = self.admin_win._get_identity_label(client)
+        identity = self._ensure_admin_win()._get_identity_label(client)
         confirm = MessageBox.question(
             self.shell, "Archive client",
             f"Archive {identity}? It will be hidden from Search until restored.",
@@ -2864,24 +2899,31 @@ class SeraApp:
         self._refresh_all_screens()
 
     def _request_admin_mode(self):
+        from ui.windows.admin_window import AdminPinDialog
         dlg = AdminPinDialog(self.db)
         if dlg.exec() == AdminPinDialog.Accepted:
+            self._admin_mode_active = True
             self.shell.sidebar.set_admin_mode(True)
             self.shell.sidebar.set_active_navigation(self.shell.sidebar.btn_manage_clients)
             self.search_win.set_admin_mode(True)
-            self.detail_win.set_admin_mode(True)
-            self.admin_win.refresh()
-            self.shell.set_current_page(1)
+            if getattr(self, "detail_win", None) is not None:
+                self.detail_win.set_admin_mode(True)
+            admin = self._ensure_admin_win()
+            admin.refresh()
+            self.shell.set_current_page(admin)
             self.shell.slide_panel.slide_out()
         else:
+            self._admin_mode_active = False
             self.shell.sidebar.set_admin_mode(False)
 
     def _exit_admin_mode(self):
+        self._admin_mode_active = False
         self.shell.dismiss_detail_on_outside = False
         self.shell.sidebar.set_admin_mode(False)
         self.search_win.set_admin_mode(False)
-        self.detail_win.set_admin_mode(False)
-        self.shell.set_current_page(0)
+        if getattr(self, "detail_win", None) is not None:
+            self.detail_win.set_admin_mode(False)
+        self.shell.set_current_page(self.search_win)
         self.shell.slide_panel.slide_out()
 
     def _show_manage_clients(self):
@@ -2891,8 +2933,9 @@ class SeraApp:
 
     def _show_manage_clients_now(self):
         self.shell.dismiss_detail_on_outside = False
-        self.admin_win.refresh()
-        self.shell.set_current_page(1)
+        admin = self._ensure_admin_win()
+        admin.refresh()
+        self.shell.set_current_page(admin)
         self.shell.slide_panel.slide_out()
 
     def _show_tracker_dump(self):
@@ -2900,10 +2943,10 @@ class SeraApp:
 
     def _show_tracker_dump_now(self):
         self.shell.dismiss_detail_on_outside = False
-        if hasattr(self, "tracker_dump_win") and self.tracker_dump_win:
-            self.shell.set_current_page(self.tracker_dump_win)
-            self.shell.sidebar.set_active_navigation(self.shell.sidebar.btn_tracker_dump)
-            QTimer.singleShot(0, self._load_tracker_after_switch)
+        tracker = self._ensure_tracker_dump_win()
+        self.shell.set_current_page(tracker)
+        self.shell.sidebar.set_active_navigation(self.shell.sidebar.btn_tracker_dump)
+        QTimer.singleShot(0, self._load_tracker_after_switch)
         self.shell.slide_panel.slide_out()
 
     def _show_drs_dialog(self):
@@ -2914,7 +2957,8 @@ class SeraApp:
     def _load_tracker_after_switch(self):
         from core.memlog import timed
         with timed("loading the tracker"):
-            self.tracker_dump_win.load_data_if_stale()
+            if getattr(self, "tracker_dump_win", None) is not None:
+                self.tracker_dump_win.load_data_if_stale()
 
     def _open_in_slide_panel(self, widget, title: str):
         from PySide6.QtWidgets import QDialog
@@ -2929,8 +2973,8 @@ class SeraApp:
         """Called from SyncPeerService background TCP thread when an incoming
         database push has been accepted and written to disk. Emits Qt signal for main thread handling."""
         try:
-            from core.vsdc import vsdc_scope
-            vsdc_scope.reload_extra_domains()   # another PC may have saved or deleted a service (Part T)
+            from core.capture import scope
+            scope.reload_extra_domains()   # another PC may have saved or deleted a service (Part T)
         except Exception:
             pass
         self.sync_bridge.sync_received_signal.emit()
@@ -3209,7 +3253,16 @@ class SeraApp:
 
     def run(self):
         self._after_startup()
-        sys.exit(self.app.exec())
+        code = self.app.exec()
+        # The event loop is over. The shell filters every event in the app; take it off now, while
+        # Python is still whole, so Qt's widget teardown at interpreter exit does not run it.
+        shell = getattr(self, "shell", None)
+        if shell is not None:
+            try:
+                self.app.removeEventFilter(shell)
+            except RuntimeError:
+                pass
+        sys.exit(code)
 
 if __name__ == "__main__":
     from core import update_agent

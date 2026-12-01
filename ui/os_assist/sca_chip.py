@@ -40,9 +40,9 @@ class ScaChip(DockCard):
         self.card.setObjectName("card")
         px = css_px
         self.card.setStyleSheet(f"""
-            QWidget {{ font-family: 'Segoe UI'; }}
+            QWidget {{ font-family: 'Calibri'; }}
             QFrame#card {{ background: #111814; border: {max(1, px(1.5))}px solid {self.ACCENT};
-                border-radius: {px(10)}px; font-family: 'Segoe UI'; }}
+                border-radius: {px(10)}px; font-family: 'Calibri'; }}
             QLabel {{ background: transparent; color: #FFFFFF; font-size: {px(12.5)}px; }}
             QLabel#tag {{ color: #4CF9B7; font-weight: 700; }}
         """)

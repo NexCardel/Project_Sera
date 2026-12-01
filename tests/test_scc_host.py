@@ -7,17 +7,76 @@ writes byte-identical over the golden replays. Everything here is fictional.
 import json
 import threading
 import time
+import uuid
+from datetime import datetime
+from pathlib import Path
 
 import pytest
 
-import core.sgt.sgt_shadow as sgt_shadow
+from sgt_engine_patch import patch_engine
 from core.scc import SccHost
 from core.scc.host import READ_WINDOW_MAX_SEC, _Context
-from core.sgt.sgt_replay import replay_session
-from core.sgt.sgt_shadow import SgtShadow
+from core.scc.observation import make_observation
+from core.sgt.replay import replay_session
+from core.sgt.engine import SgtEngine
+from core.sgt.specs.specs import BUILTIN_FIELDS_PATH, SpecStore
 from core.vsdc.vsdc_engines import SCC_DETECT_DEFAULT, read_scc_detect_mode
-from tests.test_sgt_i_host import (SCENARIOS, STORE, Changing, Frame, _FixedDatetime, _SeqUuid, obs,
-                                   wait_for)
+
+GOLDEN = Path(__file__).resolve().parent / "sgt_golden"
+SCENARIOS = sorted(GOLDEN.glob("*.json"))
+STORE = SpecStore([BUILTIN_FIELDS_PATH], log=lambda m: None)
+
+
+def obs(session="s1", lines=("Dashboard",)):
+    return make_observation(session_id=session, portal="itr", url="https://example.test/x", title="t",
+                            source="uia", lines=list(lines), result={"profile": {}, "datasets": []},
+                            profile={"pan": "AAAPZ0000Z"}, draft={"form": "ITR-1"}, ts=1.0, today="2026-09-27")
+
+
+def wait_for(cond, timeout=3.0):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.01)
+    return cond()
+
+
+class Frame:
+    def convert(self, *_):
+        return self
+
+    def resize(self, *_):
+        return self
+
+    def tobytes(self):
+        return b"same"
+
+
+class Changing(Frame):
+    """A frame whose picture is `key` - equal keys look unchanged to the change gate."""
+
+    def __init__(self, key):
+        self.key = key
+
+    def tobytes(self):
+        return self.key.encode()
+
+
+class _FixedDatetime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return cls(2026, 9, 27, 10, 0, 0)
+
+
+class _SeqUuid:
+    """Session ids are random; each replay gets the same sequence so runs compare byte for byte."""
+    n = 0
+
+    @classmethod
+    def uuid4(cls):
+        cls.n += 1
+        return uuid.UUID(int=cls.n)
 
 
 class Handler:
@@ -129,7 +188,7 @@ def _core(tmp_path, scc):
     def read_uia(_h):
         reads.append(1)
         return {"lines": lines}
-    return SgtShadow(store=STORE, read_uia=read_uia, log_dir=tmp_path, echo=lambda m: None, scc=scc), reads
+    return SgtEngine(store=STORE, read_uia=read_uia, log_dir=tmp_path, echo=lambda m: None, scc=scc), reads
 
 
 def test_core_hands_a_copy_with_hwnd_and_session(tmp_path):
@@ -196,8 +255,8 @@ def _payloads(doc, scc):
 
 @pytest.mark.parametrize("path", SCENARIOS, ids=[p.stem for p in SCENARIOS])
 def test_core_rows_identical_with_scc_u_on_and_off(path, monkeypatch):
-    monkeypatch.setattr(sgt_shadow, "datetime", _FixedDatetime)
-    monkeypatch.setattr(sgt_shadow, "uuid", _SeqUuid)
+    patch_engine(monkeypatch, "datetime", _FixedDatetime)
+    patch_engine(monkeypatch, "uuid", _SeqUuid)
     doc = json.loads(path.read_text(encoding="utf-8"))
     off = _payloads(doc, None)
     assert _payloads(doc, SccHost([], enabled=True, echo=lambda m: None)) == off

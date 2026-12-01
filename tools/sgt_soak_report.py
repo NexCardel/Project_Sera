@@ -1,9 +1,8 @@
 """
 tools/sgt_soak_report.py - pass/fail for a live capture soak (blueprint 8.2, layer 1)
 =====================================================================================
-Run this after a 5 h soak (an office PC doing real work, or the dev PC on the mock pages of
-`tools/sgt_i_uia_node_bench.py --soak`). It only READS the app's own logs and prints a table of
-numbers with PASS / FAIL per row:
+Run this after a 5 h soak (an office PC doing real work, or the dev PC on mock pages). It only
+READS the app's own logs and prints a table of numbers with PASS / FAIL per row:
 
   ~/AmanAssociates_Sera/logs/vsdc.log       beats (once a minute), health lines, stalls, stuck workers
   ~/AmanAssociates_Sera/logs/memory.log     the app's working set
@@ -185,7 +184,7 @@ def shadow_events(folder: Path, start: datetime, end: datetime) -> Iterator[Tupl
 
 
 def _level_of(status: Any) -> int:
-    from core.sgt.sgt_toolbox import submit_level
+    from core.sgt.specs.toolbox import submit_level
     return submit_level(status)
 
 

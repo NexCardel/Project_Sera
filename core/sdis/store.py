@@ -17,6 +17,7 @@ private as the captures). The state is a plain dict:
   rejected       datapoint keys the user rejected; picked: the ones the user picked
   rejected_triples  (link, shape, text) of rejected variable_alignment nodes, given to new memories
   datapoints     the last relevance result as plain dicts (relevance.Datapoint fields)
+  paths          the full paths of every short node key above (keys.path_table), read back on load
 
 save() writes a .tmp beside the file and os.replace()s it, so a killed run leaves the old file whole.
 """
@@ -28,11 +29,13 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from core.sdis import keys
 from core.sdis.link_map import LinkMap
 from core.sdis.memory import PageMemory
 from core.sdis.paths import data_dir
 
-STATE_VERSION = 2       # 2: client ids now read from recorder reads (identity.client_ids); older states hold them undecided
+STATE_VERSION = 3       # 2: client ids now read from recorder reads (identity.client_ids); older states hold them undecided
+                        # 3: node keys are short IDs with a path table (keys.short_key); older states hold full paths
 STATE_NAME = "memory.json.gz"
 log = logging.getLogger(__name__)
 
@@ -90,10 +93,28 @@ def to_json(state: Dict[str, Any]) -> Dict[str, Any]:
     out["rejected"] = [list(k) if isinstance(k, tuple) else k for k in state["rejected"]]
     out["picked"] = [list(k) if isinstance(k, tuple) else k for k in state["picked"]]
     out["rejected_triples"] = [list(t) for t in state["rejected_triples"]]
+    out["paths"] = keys.path_table(_node_keys(state))
     return out
 
 
+def _node_keys(state: Dict[str, Any]):
+    """Every node key the state holds: link map entries (and the keys each was seen under), memory nodes
+    and the flats kept per client view."""
+    for maps in state["session_maps"].values():
+        for lm in maps.values():
+            for e in lm.entries.values():
+                yield e.get("key") or ""
+                yield from e.get("keys") or ()
+    for pm in state["memories"]:
+        for nd in pm.nodes:
+            yield nd.get("key") or ""
+        for flat, _ in pm.views.values():
+            for e in flat:
+                yield e.get("key") or ""
+
+
 def from_json(d: Dict[str, Any]) -> Dict[str, Any]:
+    keys.adopt({"paths": d.get("paths") or {}})          # the short keys' paths, before anything reads a shape
     state = new_state()
     state.update({k: v for k, v in d.items() if k in state})
     state["session_maps"] = {s: {p: _map_from(m) for p, m in maps.items()} for s, maps in d["session_maps"].items()}

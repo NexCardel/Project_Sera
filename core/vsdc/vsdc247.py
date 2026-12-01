@@ -36,16 +36,19 @@ Privacy: only structured fields leave this module (identifier, status, form, per
 evidence labels). Page text is analysed in memory and never stored.
 """
 
+from __future__ import annotations
+
 import os
 import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple, TYPE_CHECKING
 
-import numpy as np
-from PIL import Image
+if TYPE_CHECKING:
+    import numpy as np
+    from PIL import Image
 
 from .vsdc_regex import (
     DIGIT_FIX_MAP,
@@ -95,7 +98,8 @@ class GreenBox:
         return self.x <= px <= self.x + self.w and self.y <= py <= self.y + self.h
 
 
-def _green_mask(rgb: np.ndarray) -> np.ndarray:
+def _green_mask(rgb: "np.ndarray") -> "np.ndarray":
+    import numpy as np
     r = rgb[..., 0].astype(np.int16)
     g = rgb[..., 1].astype(np.int16)
     b = rgb[..., 2].astype(np.int16)
@@ -104,7 +108,7 @@ def _green_mask(rgb: np.ndarray) -> np.ndarray:
     return light | strong
 
 
-def find_green_boxes(img: Image.Image) -> List[GreenBox]:
+def find_green_boxes(img: "Image.Image") -> List[GreenBox]:
     """
     Regions of the screen that look like a green success banner: large, roughly
     rectangular, predominantly green. Small green things - check icons, status dots,
@@ -112,6 +116,7 @@ def find_green_boxes(img: Image.Image) -> List[GreenBox]:
     """
     if img is None:
         return []
+    import numpy as np
     w, h = img.size
     if w < 64 or h < 64:
         return []

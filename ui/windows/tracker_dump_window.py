@@ -1211,17 +1211,6 @@ class PayloadInspectorDialog(QDialog):
         raw_json = item_data.get("raw_payload_json") or "{}"
         profile_data = extract_profile_from_payload(raw_json)
 
-        # SGT-I's enrichment (blueprint 14.2 rule 4): its own key, beside the Core's values,
-        # never in place of them - shown read-only, never editable from here.
-        sgt_i_info = {}
-        try:
-            pj_i = json.loads(raw_json) if isinstance(raw_json, str) else (raw_json or {})
-            rp_i = pj_i.get("raw_payload") if isinstance(pj_i.get("raw_payload"), dict) else {}
-            if isinstance(rp_i.get("sgt_i"), dict):
-                sgt_i_info = rp_i["sgt_i"]
-        except Exception:
-            pass
-
         comp_name = item_data.get("company_name") or profile_data.get("company_name") or ""
         prop_name = item_data.get("proprietor_name") or profile_data.get("proprietor_name") or ""
         pan_val = item_data.get("pan") or profile_data.get("pan") or item_data.get("identity_key") or ""
@@ -1332,23 +1321,6 @@ class PayloadInspectorDialog(QDialog):
             client_card.add_widget(empty)
         # Top-aligned: a taller card beside it must never stretch this one and spread its fields apart.
         cards_row.addWidget(client_card, 3, Qt.AlignTop)
-
-        if sgt_i_info:
-            sgti_card = Card("SGT-I — advisory, read-only")
-            sgti_card.setToolTip("SGT Intelligence's own facts about this row (route, explanation, second "
-                                  "opinion). They sit beside the Core's captured values and never replace "
-                                  "them (blueprint 14.2 rule 4).")
-            # A scrolling box with a capped height: this JSON runs to hundreds of lines on a client
-            # with many captures, and as a plain label it made the Overview several screens long.
-            sgti_json = json.dumps(sgt_i_info, indent=2, sort_keys=True, ensure_ascii=False)
-            sgti_text = TextArea()
-            sgti_text.setReadOnly(True)
-            sgti_text.setFont(QFont("Consolas", 10))
-            sgti_text.setPlainText(sgti_json)
-            line_h = QFontMetrics(sgti_text.font()).lineSpacing()
-            sgti_text.setFixedHeight(min(220, line_h * (sgti_json.count("\n") + 1) + 28))
-            sgti_card.add_widget(sgti_text)
-            cards_row.addWidget(sgti_card, 2, Qt.AlignTop)
 
         sum_layout.addLayout(cards_row)
 
@@ -2548,7 +2520,7 @@ class TrackerDumpWindow(QWidget):
 
     def _add_wrong_client_action(self, menu, item: dict):
         """"Mark Wrong Client" on a capture row: the mark is stored on the row (so it syncs) and puts
-        the row in the SGT evidence export (core/sgt/sgt_evidence.py)."""
+        the row in the SGT evidence export (core/sgt/evidence.py)."""
         dump_id = item.get("id")
         if not dump_id:
             return
@@ -2571,7 +2543,7 @@ class TrackerDumpWindow(QWidget):
     def _export_sgt_evidence(self):
         """Writes every marked, flagged or audited SGT row with its evidence block to one JSON file."""
         import datetime as _dt
-        from core.sgt import sgt_evidence
+        from core.sgt import evidence
         from core.vsdc.vsdc_alerts import device_name
         from version import APP_VERSION
         try:
@@ -2588,7 +2560,7 @@ class TrackerDumpWindow(QWidget):
         if not file_path:
             return
         try:
-            n = sgt_evidence.write_export(entries, file_path, device_name(), APP_VERSION,
+            n = evidence.write_export(entries, file_path, device_name(), APP_VERSION,
                                           now.isoformat(timespec="seconds"))
             MessageBox.information(self, "Export Complete", f"Exported {n} records to:\n{file_path}")
         except Exception as e:

@@ -46,7 +46,7 @@ os.environ.setdefault("SDIS_DATA_DIR", str(OUT_DIR))
 
 from core.sdis import align as _align                 # noqa: E402
 from core.sdis import tables as _tables               # noqa: E402
-from core.sdis.keys import flatten                    # noqa: E402
+from core.sdis.keys import adopt, flatten, path_of    # noqa: E402
 
 # The node types whose look or text a member's shape is made of. Text is in the set on purpose:
 # a tile with no button or link still says something (decision recorded in plan section 9).
@@ -63,7 +63,7 @@ TOL = 3                           # pixels: boxes this close are the same edge (
 def load_flat(rec: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Optional[List[List[Dict[str, Any]]]]]:
     """(flat list, raw docs or None). A comp page keeps its flat list as written; a read is flattened."""
     if rec.get("comp_page"):
-        return rec["nodes"], None
+        return adopt(rec)["nodes"], None
     return flatten(rec), rec.get("docs") or []
 
 
@@ -101,7 +101,7 @@ def _sibling_sets(fl: List[Dict[str, Any]]) -> List[Tuple[int, List[int]]]:
     tops: Dict[str, List[int]] = defaultdict(list)
     for i, e in enumerate(fl):
         if e["parent"] < 0 and not in_table[i]:
-            m = _DOC.match(e["key"])
+            m = _DOC.match(path_of(e["key"]))
             tops[m.group(0) if m else ""].append(i)
     out += [(-1, cs) for _, cs in sorted(tops.items()) if len(cs) >= 2]
     return out
@@ -175,14 +175,15 @@ def _members_items(fl, kids, roots: List[int]) -> List[Dict[str, Any]]:
     signature (plan 9), so a disabled card's extra class does not give its fields slots of their own."""
     members = []
     for r in roots:
-        field = "loose" if fl[r].get("loose") else "key"
-        base = fl[r][field]
+        def addr(j: int) -> str:
+            return fl[j]["loose"] if fl[r].get("loose") else path_of(fl[j]["key"])
+        base = addr(r)
         items = []
         stack = [r]
         while stack:
             j = stack.pop()
             if fl[j]["text"]:
-                rel = "" if j == r else fl[j][field][len(base) + 3:]
+                rel = "" if j == r else addr(j)[len(base) + 3:]
                 items.append({"rel": rel, "text": fl[j]["text"], "node": j})
             stack.extend(reversed(kids[j]))
         items.sort(key=lambda it: it["node"])
@@ -544,7 +545,7 @@ def outside_flat(fl: List[Dict[str, Any]], groups: List[Dict[str, Any]]) -> List
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
 def _read(path: Path) -> Dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    return adopt(json.loads(path.read_text(encoding="utf-8")))
 
 
 def _report(path: Path, theta: float) -> int:

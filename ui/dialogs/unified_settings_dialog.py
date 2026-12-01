@@ -100,7 +100,7 @@ _MASK_SAMPLE = "Abwf@12345"      # made-up password for the masking preview
 # state key -> control attribute, for Discard (see _capture_state)
 _STATE_COMBOS = {"theme": "theme_combo", "window_mode": "window_mode_combo", "mask_mode": "mask_mode_combo",
                  "sca_mode": "sca_mode_combo", "scc_detect_mode": "scc_detect_combo",
-                 "sgt_mode": "sgt_mode_combo", "sgt_i_mode": "sgt_i_combo"}
+                 "sgt_mode": "sgt_mode_combo"}
 _STATE_STEPPERS = {"reveal_count": "reveal_count_spin", "clipboard": "clipboard_spin",
                    "sca_max_uses": "sca_max_uses_spin", "health_sync_min": "health_sync_spin"}
 _STATE_CHECKS = {"quick_copy": "quick_copy_check", "run_in_bg": "run_in_bg_check",
@@ -741,7 +741,7 @@ class UnifiedSettingsDialog(QDialog):
     def _refresh_health_panel(self, *args, snapshot: "dict | None" = None) -> None:
         from datetime import datetime
         from core import fleet_health
-        from core.sgt.sgt_digest import TEXT_KEY
+        from core.sgt.digest import TEXT_KEY
         try:
             if snapshot is None:
                 snapshot = self.db.get_all_settings()
@@ -1178,14 +1178,12 @@ class UnifiedSettingsDialog(QDialog):
         sgt = Card("SGT - Sera Global Tracker", edge="em")
         self.sgt_mode_combo = Select()
         self.sgt_mode_combo.addItem("Live (main capture engine)", "live")
-        self.sgt_mode_combo.addItem("Shadow (separate rows, for comparison)", "shadow")
         self.sgt_mode_combo.addItem("Off", "off")
         sgt.add_row(SettingRow("SGT mode",
             "Reads every portal page and works out every datapoint from its field list, without crosshairs. "
             "Live saves its captures as the tracker's rows (tagged SGT, orange): a filing another engine "
             "already saved is updated in place, and its status never moves down. A submission whose client "
-            "was never identified is saved unassigned and raises the phone alert. Shadow keeps SGT's rows "
-            "separate from the other engines' instead, for comparison. Either way the HUD pill shows its "
+            "was never identified is saved unassigned and raises the phone alert. The HUD pill shows its "
             "captures and a detailed log stays on this PC (sgt_shadow folder).", self.sgt_mode_combo))
         self.sgt_record_check = Switch()
         self.sgt_record_check.setAccessibleName("Record pages for SGT testing")
@@ -1202,20 +1200,6 @@ class UnifiedSettingsDialog(QDialog):
             "datapoints of a page. Read after SGT's own read and dropped if it takes over 1.5 s, so SGT "
             "captures exactly as before. The pages contain client details; they leave this PC only for "
             "the admin PC.", self.sdis_record_check))
-        self.sgt_i_combo = Select()
-        self.sgt_i_combo.addItem("Off", "off")
-        self.sgt_i_combo.addItem("On", "on")
-        sgt.add_row(SettingRow("SGT-I",
-            "SGT's Intelligence half: watches the pages SGT reads, on its own, and learns how each portal "
-            "is built. It never changes what SGT captures - it may only add its own notes to a row and ask "
-            "SGT to read a page again. If it ever fails or runs slow it switches itself off until the app "
-            "restarts. Off = SGT exactly as before.", self.sgt_i_combo))
-        lab_btn = LabelledAction("Open SGT lab →", variant="secondary", icon="mdi.flask-outline")
-        lab_btn.clicked.connect(self._on_open_sgt_lab)
-        sgt.add_row(SettingRow("SGT lab",
-            "New datapoints SGT-I found on portals, drawn only from counting and maths (no AI). "
-            "Accept writes one to this PC's local override file; Reject only remembers your choice.",
-            lab_btn))
         self.vsdc_hud_check = Switch()
         self.vsdc_hud_check.setAccessibleName("Show HUD pill")
         sgt.add_row(SettingRow("Show HUD pill",
@@ -1249,7 +1233,6 @@ class UnifiedSettingsDialog(QDialog):
         self.sgt_mode_combo.currentIndexChanged.connect(self._on_control_changed)
         self.sgt_record_check.toggled.connect(self._on_control_changed)
         self.sdis_record_check.toggled.connect(self._on_control_changed)
-        self.sgt_i_combo.currentIndexChanged.connect(self._on_control_changed)
         health = self._build_health_card()
         self.health_sync_spin.valueChanged.connect(self._on_control_changed)
 
@@ -1395,7 +1378,6 @@ class UnifiedSettingsDialog(QDialog):
             state["sgt_mode"] = self.sgt_mode_combo.currentData()
             state["sgt_record_pages"] = self.sgt_record_check.isChecked()
             state["sdis_record"] = self.sdis_record_check.isChecked()
-            state["sgt_i_mode"] = self.sgt_i_combo.currentData()
             state["health_sync_min"] = self.health_sync_spin.value()
         for key, field, _default in _FLAGS:
             state[key] = {col["id"]: _flag(col, field) for col in self.mcl_columns}
@@ -1622,10 +1604,10 @@ class UnifiedSettingsDialog(QDialog):
             self.vsdc247_verify_check.setChecked(g("vsdc247_verify", "0") == "1")
             self.vsdc_hud_check.setChecked(g("vsdc_hud_enabled", "1") == "1")
 
-            _set(self.sgt_mode_combo, g("sgt_mode", "live"))
+            from core.vsdc.vsdc_engines import read_sgt_mode
+            _set(self.sgt_mode_combo, read_sgt_mode(g))      # a retired "shadow" shows as Live
             self.sgt_record_check.setChecked(g("sgt_record_pages", "1") == "1")
             self.sdis_record_check.setChecked(g("sdis_record", "1") == "1")
-            _set(self.sgt_i_combo, g("sgt_i_mode", "off"))
             from core.fleet_health import read_sync_min
             self.health_sync_spin.setValue(read_sync_min(g))
             self._refresh_health_panel(snapshot=snapshot)
@@ -1756,7 +1738,6 @@ class UnifiedSettingsDialog(QDialog):
                 bulk_settings["sgt_mode"] = self.sgt_mode_combo.currentData() or "live"
                 bulk_settings["sgt_record_pages"] = b(self.sgt_record_check)
                 bulk_settings["sdis_record"] = b(self.sdis_record_check)
-                bulk_settings["sgt_i_mode"] = self.sgt_i_combo.currentData() or "off"
                 bulk_settings["capture_health_sync_min"] = str(self.health_sync_spin.value())
 
             if hasattr(self.db, "set_settings_bulk"):
@@ -1988,10 +1969,6 @@ class UnifiedSettingsDialog(QDialog):
             self.db.delete_service(svc_id)
             self._svc_reload()
             self.services_changed.emit()
-
-    def _on_open_sgt_lab(self):
-        from ui.dialogs.sgt_lab_dialog import SgtLabDialog
-        SgtLabDialog(self).exec()
 
     # ── Data tool actions ─────────────────────────────────────────────────────
     def _on_export_csv(self):

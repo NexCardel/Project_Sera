@@ -1,22 +1,13 @@
 # Sera Global Tracker (SGT) — blueprint
 
-**Status (2026-09-26): LIVE — SGT is the main capture engine.** Shadow testing is over (user,
-2026-09-26). SGT live runs alone: VSDC, VSDC-X and VSDC 24/7 are switched off. See §13. Shadow
-mode still exists (Settings → Tracker) for comparing SGT against the other engines.
+**Status (2026-11-28):** SGT is the only capture engine (mode `live`; VSDC, VSDC-X and VSDC 24/7
+are off by default). **Shadow mode was removed** in 2026-11: SGT is `off` or `live`, a stored
+`shadow` reads as live, and rows use capture method `SGT_live` with the tracker's canonical
+dataset keys (`core/dataset_key.py`) — the `SGT_shadow` rows and `SGT:` key namespace described in
+the older sections below are history. The engine moved from `core/sgt/sgt_shadow.py` to
+`core/sgt/engine/` (see `docs/sgt-refactor-status.md`). **SGT-I (§14) is built but unhooked**:
+`main.py` never attaches it. Current behaviour is summarised in `docv2/capture-engine.md`.
 
-*Shadow mode, as first built:* its returns go into the tracker dump as their own tagged rows
-(decided 2026-09-21: "mixed into the tracker, tagged"), beside the other engines' rows, plus the
-HUD pill and a local log.
-
-**Tracker rows (2.10.1):** capture method `SGT_shadow`; dataset keys in an `SGT:` namespace
-(`SGT:ITR:<PAN>:<FORM>:<PERIOD>`, stable across sessions). Written as soon as a return can be
-keyed and again on every change - never only at session end, so a crash loses nothing; a return
-in progress is written once complete and moved (old key superseded) if its form changes; rows
-written before the client was known are rewritten under the PAN. In `insert_tracker_dump` every
-clean-up (pending placeholders, 10-second duplicates, draft supersession) only looks at rows of
-the same side, so SGT and the other engines can never remove each other's rows. SGT rows never
-enter the router's `_dispatched_ids`, so they cannot stop VSDC247 saving its own capture. The
-tracker window colours them orange and has a Source filter (All / Hide SGT / SGT Only).
 **Date:** 2026-09-21
 
 ---
@@ -638,146 +629,13 @@ That is the reason the validation rules are not optional extras.
 
 ---
 
-## 12. Enhancement roadmap — a more flexible, smarter SGT (proposed 2026-09-23)
+## 12. Enhancement roadmap (proposed 2026-09-23) — superseded
 
-**Status:** proposed, nothing built. **Superseded by §14 (2026-09-27)**, which absorbs A, B1,
-B2, C and D into the SGT-C / SGT-I design and drops the masked-LLM drafting (the user declined it). Kept
-for its record of the limits found in the code; do not start work from this section's step table.
-Two decisions are still the user's (see "Open decisions").
-Every phase keeps the existing rules: config not code, strictly passive (never click or type
-into a portal), global fixes rather than page-shaped ones, "dataset" not "return", the 4-level
-submit ladder, and every change passes `tests/test_sgt_replay.py` plus a `tools/sgt_replay.py diff`
-on the recorded corpus.
-
-### What limits SGT today (checked in the code)
-
-1. **The probe flattens the page.** `vsdc_uia_text.read_page_text` turns the UIA tree (or OCR) into
-   a list of strings; the only structure kept is `Selected:` lines. Which line is a label, which
-   cell sits in which table row/column, what is a heading, and where anything is on screen are all
-   thrown away, so every spec rebuilds structure with a regex (`after_label`, `nearest_above`,
-   record blocks split by `start`). That pushes specs towards one pattern per page — the VSDC-X
-   shape this design rejected.
-2. **Everything is polled.** A success toast shown for about a second can fall between two 350 ms
-   ticks, or be skipped by the change gate if the screenshot hash barely moves.
-3. **The page is the only source.** The strongest evidence of a filing — the ITR-V /
-   acknowledgement PDF the user downloads — and the fact that SCA just filled a given client's
-   credentials are both ignored.
-4. **Nothing proposes new specs.** The corpus and replay show where SGT fails, but every new
-   datapoint is a hand-written regex with hand-written examples.
-
-### The phases
-
-**A — Read structure, not just lines.**
-- The probe emits *nodes*: text, control type, bounding box, table row/column, heading level,
-  selected state. UIA already exposes these (Table/Grid patterns, bounding rectangles); OCR
-  returns boxes, so rows and columns can be rebuilt from geometry. The resolver keeps a `lines`
-  view, so every existing spec runs unchanged.
-- **Header-keyed table specs:** `{"form": ["Return Type","Form"], "period": ["AY","Return Period",
-  "Tax Period"], "status": ["Status"], "arn": ["Ack No","ARN"]}`. The ITR filed-returns list, the
-  GST returns calendar and a future TRACES table become one mechanism plus config.
-- **Label → value harvesting by layout** on every page ("PAN:" and whatever sits to its right or
-  just below). Specs map label *synonyms* to fields; a new portal wording is one more synonym,
-  not a new pattern.
-
-**B — More sources, still fully passive.**
-- **B1 UIA events:** subscribe to live-region-changed and notification events (what screen readers
-  use for toasts). Catches a success message shown for under a second; structure-changed events
-  can replace some screenshot polling.
-- **B2 Downloads watcher:** portal documents (ITR-V, acknowledgement PDF, GST ARN receipt) become a
-  third line source beside page and OCR, feeding the same resolver. Strongest single evidence for
-  Submitted / Verified, with no clicking.
-- **B3 SCA identity head start:** when SCA fills client X's credentials and a portal session starts,
-  the session begins as *probably client X*; the PAN on the page confirms or contradicts it. Only
-  the client id may cross over — never anything the SCA v2 rules keep secret.
-
-**C — Checks per value *type*, not per datapoint (toolbox only).**
-- GSTIN mod-36 check digit (hard pass/fail); GSTIN characters 3–12 are the PAN; PAN 4th letter =
-  entity type (P individual, F firm, C company, H HUF…), 5th letter = first letter of the name or
-  surname. These catch OCR misreads and wrong-client reads with no per-datapoint spec.
-- Position-aware OCR correction before validating (PAN `AAAAA9999A`: an O in a digit slot is 0, a 1
-  in a letter slot is I), then the checksum.
-- **Evidence that builds up:** a value's confidence grows with the number of pages and sources
-  (UIA, OCR, file) that show it and drops on contradiction; the tracker can show it, and status
-  promotion can require a minimum amount of evidence. The 2026-09-22 rule stands: one sighting of
-  a PAN/GSTIN still attributes at once.
-
-**D — SGT proposes its own specs; the user approves each one.**
-- **Miner** over the recorded corpus: recurring label → value pairs no spec captures, ranked by
-  frequency and value type, drafted as specs whose examples come from the corpus, pre-checked by
-  self-test and replay diff.
-- **Teach by pointing** in an "SGT lab" screen: click a value on a recorded page, name the field;
-  SGT infers label and type, finds every other occurrence, shows the replay diff, and writes to the
-  override `sgt_fields.json` only on Accept.
-- **Masked LLM drafting:** page *shapes* go to Gemini with letters replaced by `A` and digits by `9`,
-  so it never sees taxpayer data. Offline authoring only — live capture stays deterministic. *(Note: no thanks bro)*
-
-**E — Portal packs.** One JSON per portal: hostnames, login/logout keywords, identity field types,
-jargon → ladder mapping, label synonyms, table-header vocabulary. TAN / form 140 stay pure config;
-TRACES becomes a pack plus A's OCR geometry whenever it is brought into scope.
-
-### Order, cost and model per phase
-
-Token figures are rough estimates made 2026-09-23. "Processed" is dominated by context re-sent on
-every tool call; starting each phase in a **fresh session** (from this document and the memory
-notes) should roughly halve it.
-
-| Order | Phase | Model | Why this model | Tool calls | Processed | Written |
-|---|---|---|---|---|---|---|
-| 1 | **C** type checks, OCR correction, evidence | **Sonnet 5** | Well-specified algorithms (checksums, templates) plus tests; little design risk | 25–40 | ~1.5–2.5M | ~30–50k |
-| 2 | **A** page model, header-keyed tables, label→value | **Opus 5.5** for the node model, resolver and loader; **Sonnet 5** for migrating specs and golden tests | Foundation every later phase builds on; must keep all existing specs and replay results unchanged | 100–150 | ~10–15M | ~100–150k |
-| 3 | **B1** UIA events for toasts | **Opus 5.5** | COM event handlers on the UIA worker thread, interaction with the hung-worker replacement, verification in real Edge | 40–60 | ~3–5M | ~40–60k |
-| 4 | **B2** Downloads watcher + PDF text | **Sonnet 5** | A contained new source feeding the existing resolver | 30–40 | ~2–3M | ~30–40k |
-| 5 | **B3** SCA identity head start | **Opus 5.5** | Crosses the SCA v2 security boundary; needs a careful review, not much code | 20–30 | ~1.5–2M | ~15–25k |
-| 6 | **E** portal packs | **Sonnet 5** | Mostly restructuring JSON and the loader behind existing tests | 40–60 | ~3–5M | ~30–50k |
-| 7 | **D** miner, SGT lab, masked LLM drafting | **Opus 5.5** for the miner and the masking rules; **Sonnet 5** for the SGT lab screen | Masking is a privacy guarantee; the UI is routine | 100–150 | ~10–15M | ~100–150k |
-| any | Replay diffs, health checks, test triage, doc sweeps | **Haiku 4.5** | Running `tools/sgt_replay.py` and summarising results needs no design judgement | small | small | small |
-| | **Total** | | | | **~30–50M** | **~0.4–0.55M** |
-
-Suggested stopping point: build C, look at its accuracy gain on the corpus, then decide on A.
-D depends on A (the miner is far easier over nodes than over lines), so it goes last.
-
-### Model per step — rules for the agent doing the work
-
-Phases 2 and 7 use two models, so they are split into steps with a **hard stop** between them.
-
-**Rules:**
-- **Check the model first.** Before starting a step, check the model you are running as against
-  the table. If it doesn't match, do no work on that step: tell the user which model the step
-  needs and stop.
-- **Stop at every STOP.** When a step marked STOP is finished, stop. Report what was built, what
-  was tested, and which step and model come next. Do not go on to the next step, even if it looks
-  small or obvious, and even if the user's earlier instruction was to "do phase 2" or "do phase 7".
-  The user switches the model and starts the next step themselves, ideally in a fresh session.
-- **Leave a hand-off note.** Put it in the "Hand-off notes" list below this table, so the next step
-  can start from this document without the previous session's history.
-- **Haiku 4.5 row:** it is not a phase. Any step may hand routine runs to it; it never needs a stop.
-
-| Order | Step | Model | Why | Stop after? |
-|---|---|---|---|---|
-| 1 | **C**: GSTIN checksum, PAN cross-checks, OCR slot correction, confidence that builds up across pages | **Sonnet 5** | Well-defined algorithms plus tests, with little design risk | **STOP** — user judges the accuracy gain on the corpus before approving A |
-| 2a | **A, design and core**: node model from the probe (text, type, box, table cell, selected), resolver and spec loader changes, header-keyed table specs, label→value by layout, `lines` view kept for old specs | **Opus 5.5** | Everything later builds on it, and all existing specs and replay results must stay unchanged | **STOP** — hand off to Sonnet 5 |
-| 2b | **A, migration**: move existing record specs to header-keyed tables where it helps, new golden scenarios, test updates, replay diff clean | **Sonnet 5** | Mechanical work against the design 2a fixed | **STOP** |
-| 3 | **B1**: catch success messages that flash on screen for under a second (UIA live-region / notification events) | **Opus 5.5** | Tricky Windows event handling alongside the existing UIA worker, and it has to be checked in real Edge | **STOP** |
-| 4 | **B2**: watch the Downloads folder for ITR-V and acknowledgement PDFs (only if the user puts it in scope) | **Sonnet 5** | A contained new source feeding the existing resolver | **STOP** |
-| 5 | **B3**: use the SCA password fill as a first guess at which client this session is (only if the user puts it in scope) | **Opus 5.5** | Touches the SCA v2 security rules, so it needs careful review more than code | **STOP** |
-| 6 | **E**: one config file per portal (portal packs) | **Sonnet 5** | Mostly reorganising JSON and the loader, with existing tests to catch breakage | **STOP** |
-| 7a | **D, logic**: corpus miner, spec drafting, masked-LLM drafting and its masking rules | **Opus 5.5** | The masking is a privacy guarantee: no taxpayer value may reach the LLM | **STOP** — hand off to Sonnet 5 |
-| 7b | **D, screen**: the "SGT lab" screen (teach by pointing, draft review, replay diff view, Accept writes the override file) | **Sonnet 5** | Routine UI on top of 7a's logic | **STOP** |
-| any | Running replay comparisons, health checks, triaging test results, tidying docs | **Haiku 4.5** | Needs no design judgement | no stop needed |
-
-### Hand-off notes
-
-One entry per finished step: date, step, what was built, what's left, and anything the next
-step's model must know.
-
-- *(none yet)*
-
-### Open decisions (the user's)
-
-- **Scope of B2 and B3:** both read something outside the browser window (the Downloads folder;
-  the SCA fill event). Do they fit how SGT should be scoped, or does SGT stay page-only?
-- **Start order:** C first (cheap, quick accuracy win) as proposed, or A first.
-
+**Superseded by §14 (2026-09-27), nothing in this section was built as written.** §14 absorbed its
+phases A (read structure: page maps, layout pairs), B1 (UIA events), C and D into the SGT-C / SGT-I
+design. B2 (a Downloads watcher) was ruled out of scope by the user; the masked-LLM drafting was
+declined. The full proposal, its step table and its record of the limits found in the code are in
+git history (`git show 825968f:docs/sgt-blueprint.md`, §12).
 ---
 
 ## 13. SGT live (built 2026-09-26)
@@ -1387,443 +1245,41 @@ Each step starts in a fresh session from this section and ends with a hand-off n
 | graduation | an SGT-I rule becoming a Core rule, after replay proof and your approval |
 | proposal | a drafted spec waiting for your yes or no in the SGT lab |
 
-### 14.10 Hand-off notes
+### 14.10 Hand-off notes (compacted 2026-11-28)
 
-- **W0-1** (2026-09-27, claude-sonnet-5): `sgt_shadow/spec_stats.json` shows `record_read` firing
-  23-27 Sep — right beside `PageRecorder.record()` in `SgtShadow._absorb` — proving SGT kept
-  reading real pages while the corpus stayed empty. `record()` only skips silently on
-  `not self.enabled or not lines`; lines were non-empty, so `enabled` (the `sgt_record_pages`
-  setting) must have gone off with nothing saying so — traced its read/write paths and the
-  6ae61c5 mode switch end to end, all correct, none the culprit. Real defect: the flip itself was
-  silent. Fix in `core/sgt/sgt_corpus.py`: `enabled` is now a property; every transition and the
-  construction-time state are echoed, matching the existing size-cap-pause echo. Behaviour
-  otherwise identical (SGT-C unaffected). Tests added in `tests/test_sgt_replay.py` (day
-  rollover, restart mid-day dedup, size-cap lift, on/off echo). `pytest tests/test_sgt_*.py`:
-  281 passed. If `sgt_record_pages` is still "0" on a real PC, that's Settings -> Tracker to flip.
+All of 14.7's work packages were built on 2026-09-27/28. One line per WP; the full notes (files,
+test counts, review findings) are in git history (`git show 825968f:docs/sgt-blueprint.md`).
 
-- **W0-2** (2026-09-27, claude-haiku-4-5-20251001): Baseline established. **SGT tests:** 281 passed
-  (all test_sgt_*.py, no regressions). **VSDC tests:** 388 passed, 6 pre-existing failures (all in
-  Gemini enricher tests — missing API key, unfinished feature), 1 skipped. **Replay baseline:**
-  `C:\Users\Nex\AmanAssociates_Sera\sgt_corpus\replay_baseline.json` holds 8 session(s), 1 dataset
-  row(s), replayed from 204 recorded pages. Baseline ready for diff tool. No code changes.
+| WP | Built |
+|----|-------|
+| W0-1, W0-2 | Spec-match statistics (`spec_stats.json`); SGT test baseline |
+| W1-1 | The C/I contract in code: `core/sgt_i/host.py`, `observation.py` (frozen copy, own thread, budget, trip) |
+| W1-2 | The enrichment channel: `raw_payload["sgt_i"]`, no schema change |
+| W1-R | Review against 14.2: Off = no hook |
+| W2-1 | `uia_nodes.py`: one cached UIA read of the whole page (FindAllBuildCache) |
+| W2-2 | `page_map.py`: nodes, zones, sections, layout pairs |
+| W2-3 | The 14.2 gate as a tool: `tools/sgt_lines_equivalence.py` |
+| W2-4 | Corpus format v2 (node dump beside the lines while SGT-I is on) |
+| W3-1 | `pairs.py`: container → value pairs with generic types and masked shapes (step 2) |
+| W4-1, W4-2, W4-3 | Step 3: `shapes.py` (shape grammar), `invariants.py` (checksums, values in values), `stats.py` (container kinds from salted hashes) |
+| W5-1, W5-2 | Step 4: `atlas.py` (per-portal structure + private salted file); `tools/sgt_atlas.py` |
+| W6-1, W6-2 | Step 5: `gps.py` (routes from the atlas); `ctx.read_harder` near the end of a route |
+| W7-1, W7-2 | Step 6: `assertions.py` (NegEx-style claims); `page_kinds.py` |
+| W8-1 | Step 7: `ledger.py` (beliefs, sightings, retraction) |
+| W9-1, W9-2 | Step 8: `sera_data.py` (read-only DB access), `expectations.py` (due filings, known-value anchoring) |
+| W10-1 | Step 9: `uia_events.py` FlashWatcher (Downloads ruled out of scope by the user) |
+| W11-1 | Step 10: residues — moved out of the Core in W12-R to `residues.py` |
+| W12-1 | Step 11: `miner.py` drafts proposals (`proposals.json`), offline |
+| W12-2 | The SGT lab: `lab.py` + `ui/dialogs/sgt_lab_dialog.py`; Accept writes the local override file |
+| W12-R | Final review vs 14.2/14.5: residues out of the Core; `AtlasComponent` feeds the atlas; the lab's "Look for new datapoints" button runs the miner; an unreadable override file now raises instead of being rewritten |
 
-- **W1-1** (2026-09-27, claude-opus-5-5): the C/I contract in code. New `core/sgt_i/`:
-  `observation.py` (frozen `Observation`: lines, url, title, portal, source, `PageResult.as_dict()`,
-  profile, draft values, session id, ts/today; `make_observation`) and `host.py` (`SgtIntelligence`:
-  own daemon thread, queue of 8, 2.0 s page budget, hang = 15 s checked on next `submit`; any
-  exception/overrun/hang/bad enrichment trips it off for the run). Components = objects with
-  `name` + `observe(obs, ctx)`; `ctx.enrich(dict)` (JSON, <=4 KB) and `ctx.ask_more_reads(n)`
-  (max 3/session, 60 s TTL). `default_components()` is empty - add new steps there. Core hooks in
-  `sgt_shadow.py`: `_hand_to_sgt_i` after `_absorb`, `wants_read` only when the change gate would skip,
-  enrichment into `raw_payload['sgt_i']` in `_tracker_payload`. Setting `sgt_i_mode` (off/on,
-  default off) in `vsdc_engines.py`, Settings -> Tracker, `main.py`, router `_apply_sgt_i`.
-  `replay_session(..., intelligence=, keep_payloads=)`. Tests `tests/test_sgt_i_host.py` (16); all
-  test_sgt_*.py pass (297). Not yet checked in the real app (check-list item added).
+**Field test fixes (2026-09-28, first SGT-I On session):** page-kind wording (disabled menu items
+read as "error"), residues counted once per page visit, the live atlas given container stats, and
+**portal furniture**: `page_view.page_for()` builds maps from the node tree the Core already read,
+and the atlas marks runs of ≥ 3 texts seen on many pages/reads/clients as navigation
+(`furniture_test`, thresholds in `sgt_i_config.json` "atlas"). Identity must use the map as read,
+not the furniture-free one.
 
-- **W1-2** (2026-09-27, claude-sonnet-5): the enrichment channel end to end - no DB schema change
-  (decision already made by the WP). Traced the existing plumbing: `sgt_shadow._tracker_payload`
-  already puts SGT-I's output at `raw_payload["sgt_i"]` (W1-1); `main.py._handle_extension_result`
-  dumps the whole row with `json.dumps(dataset_msg)` into `raw_payload_json`, and
-  `database.insert_tracker_dump` stores that TEXT column verbatim - so any component's enrichment
-  already survives, untouched, with zero schema work. Added: `PayloadInspectorDialog` in
-  `ui/windows/tracker_dump_window.py` now shows an "SGT-I - advisory, read-only" card (pretty-
-  printed JSON, `QLabel`, text-selectable, no edit path) whenever `raw_payload.sgt_i` is non-empty,
-  right beside the existing Gemini card; absent otherwise, so today's rows are unchanged. Tests:
-  `tests/test_sgt_tracker_rows.py` - `test_sgt_i_enrichment_round_trips_beside_the_core_values`
-  (DB round trip: `sgt_i` and `sgt_dataset` both come back byte-identical, Core columns/`pan`/`arn`
-  unaffected) and `test_payload_inspector_shows_sgt_i_enrichment_read_only` (card appears/hidden
-  correctly). `pytest tests/test_sgt_*.py`: 299 passed (was 297; the two new tests). No component
-  produces route/explanation/second-opinion data yet (steps 5/7, later WPs) - this only builds and
-  proves the channel they will use; nothing to build on for those WPs beyond what W1-1 gave them.
-
-- **W1-R** (2026-09-27, claude-opus-5-5): reviewed W0-1, W1-1, W1-2 against 14.2. Holds: Off = no hook
-  runs (`_sgt_i` is None, `core.sgt_i` not even imported); Observation is a deep frozen copy (draft
-  `values()` is pure); host lock is never held while calling a component, the Core or echo, so no
-  deadlock; `wants_read` can only add reads. **Two defects fixed:** (1) `sgt_shadow` read `self._sgt_i`
-  twice while Settings (UI thread) can detach it mid-tick - an AttributeError could escape `observe`
-  or, in `_tracker_payload`, make `pop_dispatch` DROP a Core row; now read once into a local.
-  (2) Four deep payload scanners (`database._extract_identity_candidates_from_payload`,
-  `tracker_dump_parser/identity_resolver._walk_values`, `name_resolver._walk`,
-  `ui/utils/profile_parser._collect`) read every string in `raw_payload_json`, so a masked shape like
-  "AAAAA9999A" or a `name` key in `raw_payload.sgt_i` would become a client PAN/name candidate (rule 4
-  breach); all four now skip the `sgt_i` key. Test: `test_sgt_i_enrichment_is_never_identity_or_name_evidence`.
-  `test_sgt_*.py`: 300 passed. Not caused by this change (no payload in them has `sgt_i`): 3 failures in
-  test_raw_payload_db_and_srpf / test_dual_pk_and_sad_resolution, plus the 5 known Gemini ones. Next WPs: any new
-  deep walker over payloads must skip `sgt_i` too.
-
-- **W2-1** (2026-09-27, claude-opus-5-5): new `core/sgt_i/uia_nodes.py` - `read_page_nodes(hwnd)` does ONE
-  `FindAllBuildCache` (Documents, CacheRequest TreeScope_Subtree, element mode None; Name, ControlType, rect,
-  AutomationId, offscreen, value, SelectionItem/Toggle, GridItem row/col, AriaRole, LandmarkType, HeadingLevel)
-  on vsdc_uia_text's guarded worker, walks the cached tree pre-order into dicts (parent, depth, ...);
-  `lines_from_nodes()` rebuilds today's lines for the 14.2 gate. `vsdc_uia_text.py` untouched, Core not wired.
-  Bench `tools/sgt_i_uia_node_bench.py` (real Edge, desktop unlocked, median of 10, include_selection on):
-  personal_info 38.0 -> **32.5 ms**; gst_submission 41.5 -> **31.3 ms**; heavy 300x7 table (2115 lines,
-  2421 nodes) 927 -> **530 ms**. Control-view lines IDENTICAL to read_page_text on all 3; raw view is slower
-  (767 ms) with different lines - decided: control view. Heavy split: ~330 ms the native call, ~205 ms
-  comtypes unpacking (~85 us/node) - the next cost to cut. A cold page can return no Document for the first
-  reads (warm-up). Tests `tests/test_sgt_i_uia_nodes.py` (2); `test_sgt_*.py` 302 passed. Real-portal check added.
-
-- **W2-2** (2026-09-27, claude-opus-5-5): new `core/sgt_i/page_map.py`, pure functions. `Node` (frozen: text, role,
-  box, row/col + table inherited by a cell's children, heading, landmark, selected, value, zone, section, step;
-  `truncated`, `trust` = ZONE_TRUST x 0.5 if cut short, `is_content`). Builders `nodes_from_uia(docs)` (W2-1 dicts;
-  ARIA role wins over control type; a combobox's list items become `option`) and `ocr_line_boxes()` +
-  `nodes_from_ocr()` (tall short line = heading). `build_page_map()` -> `PageMap(nodes, sections, pairs)`:
-  zones (dialog > banner/nav/search/footer landmarks > stepper > main; no banner -> before main landmark or top
-  100 px = header), sections by heading nesting (main and dialog separate stacks; help words in a heading -> help),
-  pairs in order control -> choice (SELECTED option only; option texts consumed) -> table column header -> free text
-  right, else below (column-header layouts go below); never across zone/section; nav/footer/stepper skipped.
-  `uia_nodes._node` now also caches selection for TabItems (current stepper step). Not wired into any component.
-  Tests `tests/test_sgt_i_page_map.py` (10, one per 14.1 case + table/OCR/help/dialog); `test_sgt_*.py` 312 passed.
-  Next: step 2 builds pairs on `PageMap.pairs`; generic words sit in `DEFAULT_VOCAB` (override via `vocab`).
-
-- **W2-3** (2026-09-27, claude-sonnet-5): the 14.2 gate itself, as a tool. W2-1 already had
-  `uia_nodes.lines_from_nodes()`; new `tools/sgt_lines_equivalence.py` checks it properly, three
-  modes: **synthetic** (always runs) - a `FakeElement` implements both the live pattern-API
-  `vsdc_uia_text._collect_descendant_lines` needs and the cached-property API `uia_nodes._walk`
-  needs, so one fixture tree is read by both real functions and any future edit to either shows
-  up as a real diff, not a hand-written expectation; 4 fixtures cover 14.1's cases (option list
-  vs chosen radio, checkbox, combobox `Selected: label = value`, value==name not duplicated).
-  **corpus** (best effort) - scans `sgt_corpus.load_pages()` for a `"nodes"` key (the dump W2-4 is
-  expected to add); today reports "0 comparable" rather than failing (204 recorded pages, none
-  yet). **live** (best effort, `--title`) - reads an already-open window with both real readers;
-  never opens/clicks anything; only the no-window-found path was exercised here (check-list item
-  added for a real portal window). Core's reader untouched, nothing wired in. Tests
-  `tests/test_sgt_lines_equivalence.py` (4); `test_sgt_*.py` 316 passed. Next (W2-4): add the
-  `"nodes"` field to recorded pages so the corpus mode has something to check; once the whole
-  corpus passes this gate, the Core can switch to the node reader.
-
-- **W2-4** (2026-09-28, claude-sonnet-5): corpus format v2. `sgt_corpus.py`: `CORPUS_VERSION = 2`,
-  every record carries `"v"`; `PageRecorder.record()` takes optional `nodes` (W2-1's
-  `read_page_nodes(hwnd)["docs"]` shape), written as `"nodes"` only when given - the key
-  `tools/sgt_lines_equivalence.py`'s corpus mode already looks for. `sgt_shadow.py`: new
-  `read_nodes` ctor param (default: lazy `uia_nodes.read_page_nodes`); `_observe` fetches nodes
-  only when `recorder.enabled and sgt_i.active`, into the same `record()` call - one JSONL write,
-  not two to merge; decided sync-in-`_observe` over an async write from SGT-I's own thread for
-  that reason (full decision: `tools/sgt_overhaul.py show W2-4`). `sgt_replay.py` untouched - it
-  only ever reads `"lines"`, so v1 (no `"v"`) and v2 pages replay identically. Tests:
-  `test_sgt_replay.py` (version field, v1/v2 pages both replay the golden rows) and
-  `test_sgt_i_host.py` (nodes only with SGT-I on; a failing node read breaks nothing).
-  `test_sgt_*.py`: 322 passed. Next: needs SGT-I on for a real session so the corpus mode check
-  (#4) stops reporting 0 comparable; that tool then gates the Core adopting the node reader.
-
-- **W3-1** (2026-09-28, claude-sonnet-5): `core/sgt_i/pairs.py` - `pairs_from_page(PageMap)` turns
-  each page-map pair into a `ValuePair(container, type, shape, method, zone, row)`; no field can
-  hold a value. `container_path()` = section headings + the pair's own label. `classify_type()`:
-  a "choice" pair is typed structurally; else regex order yes/no > percentage > email > phone >
-  date > amount > code > number > text, tuned so a bank-account digit run never misreads as phone
-  and a plain decimal never misreads as amount. `mask_shape()` matches 14.9's own examples exactly
-  (`ABCDE1234F` -> `AAAAA9999A`, Aadhaar-shaped -> `9999 9999 9999`). Privacy test round-trips real
-  output through the one path SGT-I enrichment reaches disk by today (`raw_payload['sgt_i']` ->
-  `insert_tracker_dump` -> sqlite), then reads the file's own bytes for any fixture value. Tests:
-  `tests/test_sgt_i_pairs.py` (10, new). `test_sgt_*.py`: 332 passed. Next (step 3): pairs.py
-  gives it the (container, type, shape) stream; not wired into host.py yet (no component yet).
-
-- **W4-1** (2026-09-28, claude-sonnet-5): `core/sgt_i/shapes.py` - shape grammar over many masked
-  shapes from one container. `mask_shape` re-exported from `pairs.py`, not redefined.
-  `induce_shape_grammar(shapes)`: collapses each shape into (class, run-length) runs, takes the
-  run structure the most shapes share, builds an anchored regex (fixed `{n}` when every matching
-  shape agrees on a run's length, `{min,max}` when they don't), counts shapes with a different
-  structure as exceptions rather than folding them in. `shape_grammar_confidence(n, exceptions,
-  confidence=0.95)`: rule of three, `-ln(1-confidence)/n`, only defined for zero exceptions (one
-  exception already disproves the pattern) - at 95% this is ~3/n, matching 14.4 step 3 exactly.
-  Not wired into a component or the atlas yet - pure functions over shape strings only, for W4-2/
-  W4-3 and step 4 (atlas) to call once they accumulate shapes per container over time. Tests:
-  `tests/test_sgt_i_shapes.py` (13, new). `test_sgt_*.py`: 345 passed.
-
-- **W4-2** (2026-09-28, claude-sonnet-5): `core/sgt_i/invariants.py` - the rest of step 3.
-  `discover_checksum(values)`: tests Luhn, Verhoeff, an ISBN-10-style mod-11 (blueprint names no
-  exact weighting) and a mod-36 generalising `sgt_toolbox.c_gstin_checksum` to any length; zero-
-  exception schemes get a chance-of-luck p-value, Bonferroni-corrected by the 4 schemes tried (the
-  WP's "multiple-testing bound"). `find_value_containment(outer, inner)`: paired samples from the
-  same observation; finds a fixed offset from the start (GSTIN chars 3-12 hold the PAN) or the end
-  (an ack's own trailing date via `format_ddmmyy`), rule-of-three confidence corrected by the
-  number of candidate offsets tried. `find_order_relation` (`<=`, corrected by 2 for the untried
-  `>=` direction) and `find_sum_relation` (`total == sum(rows)`) round out invariant mining. All
-  four functions are pure and stateless - the caller's value list is a "summary" passed in, used
-  once, never stored; result objects hold only counts/offsets/p-values, never a value (tested
-  explicitly). Tests: `tests/test_sgt_i_invariants.py` (19, new, fictional/generated values only,
-  vectors built with `gen_vectors.py`/`gen_vectors2.py` in the scratchpad - not checked in).
-  `test_sgt_*.py`: 364 passed. Decision recorded (mod-11 scheme choice, Bonferroni correction
-  factors) - see `sgt_overhaul_runs.csv`. Not wired into a component yet - for the atlas (step 4)
-  and W4-3 to call once containers accumulate value summaries over time.
-
-- **W4-3** (2026-09-28, claude-sonnet-5): `core/sgt_i/stats.py` - step 3's container-kind table,
-  the one SGT-I module that keeps state on disk (everything else in step 3 is a pure function).
-  `generate_salt()`/`salted_hash(value, salt, domain)`: a per-PC random salt (`secrets.token_hex`,
-  32 bytes) and an HMAC-SHA256 truncated to 24 hex chars, `domain` ("value"/"client") keeping a
-  container's values and its client-grouping keys in separate hash spaces. `ContainerStats`
-  (mirrors `sgt_health.SpecStats`'s debounced tmp+replace save): `observe(container, value,
-  client=)` stores only hash counts, capped (`MAX_TRACKED_VALUES`/`_CLIENTS` = 4096, per-client
-  hash list capped at 6 - enough to tell "stable" from "changed", never more); `classify(container)`
-  turns those counts into `classify_container`'s pure decision. `classify_container(n, distinct,
-  clients, stable_clients, changed_clients)` picks one row of 14.4 step 3's table or returns
-  kind=None rather than guess (fewer than `MIN_SUPPORT`=3 observations, or a single client's own
-  stability with no second client yet to confirm template vs. profile). **Decision recorded**
-  (precedence when counts fit more than one row: template > identifier > profile > dataset >
-  vocabulary - identifier, "never repeats anywhere", is more specific than dataset, "repeats
-  allowed, changes per client"). Persisted under `sgt_i_dir()` = `~/AmanAssociates_Sera/sgt_i/`
-  (`SGT_I_STATS_DIR` env override for tests): `salt` (plain hex) and `container_stats.json`
-  (counts and hashes only - a disk-scan test proves a fictional PAN/client id used in `observe()`
-  never appears in either file's bytes). Tests: `tests/test_sgt_i_stats.py` (19, new). `test_sgt_*.py`:
-  383 passed. Not wired into a component yet - for the atlas (step 4, a later WP) to call once it
-  accumulates a container's values across visits; `container` here is any string the caller likes
-  (pairs.py's `container_path()` joined however the atlas prefers) - this module never inspects it.
-
-- **W5-1** (2026-09-28, claude-opus-5-5): `core/sgt_i/atlas.py` - `PortalAtlas.merge(PageMap, url=, client=, session=)`
-  -> page id; `Atlas` opens one per portal. Two files, both tmp+replace: `sgt_i/atlas/<portal>.json` (public, may sync:
-  pages with fingerprint/regions views, elements, slots {container, type(s), shapes, seen, repeating/max_rows, kind},
-  url_hints, dates, retired, transitions, retired_pages) and `sgt_i/atlas_private/<portal>.json` (salted page tokens,
-  word/client counters - never syncs; salt shared via new `stats.load_or_create_salt`). Page identity = Jaccard of
-  structural (role, text) token hashes vs the page's core tokens (>= half its visits), 0.5, or 0.3 when the masked
-  URL path is known. Promotion is per word (decision recorded): same page/role/zone/position for >=3 clients and >=60%
-  of the page's clients, else masked shape; mixed text -> `Welcome, «text»` (generic type, not meaning). Parts age
-  against their page's last visit (fade 30 d, retire 90 d); pages against today. All thresholds in `DEFAULT_CONFIG`
-  (`config=` override). Not wired into a component (no step-1/2 component exists yet); `stats=` gives slots a kind.
-  Tests `tests/test_sgt_i_atlas.py` (15, incl. file-byte privacy scan and Core-never-imports); `test_sgt_*.py` 398 passed.
-  Next (GPS): read `transitions`; pass a stable `session` to `merge`; `claimed_by` not filled yet.
-
-- **W5-2** (2026-09-28, claude-sonnet-5): `tools/sgt_atlas.py` - read-only CLI over W5-1's atlas
-  files, never merges a page. `list` (portals with an atlas), `show <portal> [--page ID]` (every
-  page's visits/clients/slots/fingerprint, or one page's slots/regions/retired in full), `coverage
-  <portal>` (slots claimed/unclaimed - reads whatever `claimed_by` already holds, so it needs no
-  change once a later WP starts filling it), `diff old.json new.json` (pages added/removed, and for
-  a page in both, fingerprint tokens and slot containers gained/lost - matched by page id, which is
-  salt-free and stable across saves/syncs). `diff`'s second arg may be a directory + `--portal`
-  instead of a file, for comparing two live installs. Learned while testing: a page's `slots` dict
-  has no floor filter like `fingerprint` does, so a relabelled field's old slot stays until it ages
-  out (90 d) even once its fingerprint token has dropped out - `slots_removed` reflects that (mostly
-  empty in practice) rather than being a mirror of `fingerprint_removed`. Tests `tests/test_sgt_atlas.py`
-  (10). `pytest tests/test_sgt_*.py`: 408 passed (was 398). Next (miner, step 11): `coverage`'s
-  unclaimed list is the raw material for "what SGT-I found that nobody registered".
-
-- **W6-1** (2026-09-28, claude-sonnet-5): `core/sgt_i/gps.py` - step 5. `build_routes(atlas)`:
-  starts/confirmations are pages with in/out-degree 0 in the atlas's own transitions (step 6's page
-  kinds don't exist yet - build order puts them after the GPS); a route is the highest-bottleneck
-  simple path from a start to a confirmation (bounded DFS, edges below `min_support` excluded),
-  named from the confirmation page's own heading. `identify_page()` matches a live read to a page
-  by `url_hint` alone (Observation carries lines, not nodes - the shared read isn't adopted); a
-  hint shared by several pages is settled by the session's lookback, else no guess (14.4 step 5).
-  `Gps.visit()`: position, route, `step n of m`, `dead_reckoning()` when the page can't be told,
-  odd-jump (landing straight on another route's confirmation - closes the route and drops any
-  carried context), and the form/period second opinion (the session's own earlier `obs.draft`
-  values only, never the atlas's text, never persisted). `GpsComponent` (`name="gps"`) is now in
-  `default_components()` - it owns a read-only `atlas.Atlas()` (never merges) and enriches via
-  `ctx.enrich`: `{"route", "step", "position": "reached <page>[, not submitted]", "context"?,
-  "note"? on an odd jump}`. Four decisions recorded (`tools/sgt_overhaul.py show W6-1`): start/
-  confirmation from transition topology; wire the component in now (a no-op while the atlas is
-  empty, 14.6); odd-jump = a different route's confirmation only; context sourced from the Core's
-  own draft, not the atlas. Tests `tests/test_sgt_i_gps.py` (11, incl. the shared-dashboard/no-
-  chimera-route fixture and a shared-address-settled-by-lookback case for `identify_page`).
-  `pytest tests/test_sgt_*.py`: 419 passed (was 408), none pre-existing failing. Next (W6-2, "read
-  harder near the finish line"): needs `Position.step`/`steps_total`/`at_confirmation` from here to
-  decide when to call `ctx.ask_more_reads()`; nothing in `Gps` calls it today. Also worth knowing:
-  a portal whose routes fully reconverge then fan back out (no page in between) is genuinely
-  unresolvable from pairwise transition counts alone - `Gps` correctly reports no route rather than
-  guessing; that's why the test fixture keeps its two routes apart after the shared dashboard.
-
-- **W6-2** (2026-09-28, claude-opus-5-5): read harder near the finish line. `host.py`: new `ctx.read_harder(seconds)`
-  opens a per-session window (capped `READ_HARDER_MAX_SEC` = 30 s, user's answer) during which `wants_read` is True
-  on every call, uncounted; a later ask only extends it, never shortens; Off / tripped / switch-off = no window.
-  The Core is unchanged - `sgt_shadow._observe` already asks `wants_read` only when the change gate would skip, so it
-  can only ADD reads. Worker tick (0.35 s) untouched (decision recorded). `gps.py`: `Position.confirmation_next`
-  (next page on the route - or, off-route, the usual transition - is a route's confirmation); `GpsComponent` asks
-  once per ARRIVAL on such a page (per-session last page, capped 64), so staying does not keep the window open;
-  lookback no longer appends a re-read of the same page (the window makes re-reads common). Tests: host (bounded,
-  never shortened, inert off/tripped; Core reads with window ⊇ plain gate, Off identical), gps (flag, once per
-  arrival, no route = inert). `test_sgt_*.py`: 425 passed; one run had a flaky ordering failure in
-  `test_sgt_tracker_rows::test_same_arn_seconds_apart...` that passes on re-run (untouched by this WP).
-
-- **W7-1** (2026-09-28, claude-sonnet-5): the assertion checker, step 6's first half. New
-  `core/sgt_i/assertions.py`: `classify(text, config=None) -> Assertion(cls, trigger)`, one of
-  `negated` / `reference_to_past` / `future_conditional` / `happened`, or `(None, None)`. Trigger
-  words live in `core/sgt_i/sgt_i_config.json`'s new `"assertions"` section (`self` phrases that
-  decide a class outright; `negated.pre`/`.post` are generic negators whose scope runs to the next
-  `terminators` entry or the text's end - a `happened` trigger inside that scope reads negated, the
-  NegEx idea). Priority: negated > reference_to_past > future_conditional > happened. Pure,
-  stateless, no Component registered yet - this only classifies wording; combining it with page
-  kinds (a stepper's un-reached step still reading "happened" from its own text) is step 6's other
-  half, for a later WP. `tests/test_sgt_i_assertions.py`: all four step-6 classes, both 14.1 bug-
-  table cases, the real wordings/examples from `sgt_fields.json`'s `submit_rules`/`dataset_rules`,
-  priority ordering, and the NegEx scope mechanism (a synthetic config, since no real wording needs
-  a `post` trigger yet - `negated.post` ships empty). `test_sgt_*.py`: 442 passed (pre-existing
-  flaky ordering failure noted in W6-2 not seen this run).
-
-- **W7-2** (2026-09-28, claude-sonnet-5): step 6's other half. New `core/sgt_i/page_kinds.py`:
-  `classify(page, config=, atlas_hint=) -> PageKind(kind, evidence)`, one of `PAGE_KINDS` (login,
-  dashboard, profile, list, wizard_step, confirmation, error, payment) or `None` (abstain).
-  Priority (most-structural first): stepper-current -> wizard_step; negated assertion / error
-  vocab -> error; an identifier (`code`/`number` pair, masked shape >= 6 chars) + `happened`
-  assertion, both in dialog/main -> confirmation; amount pair + payment vocab -> payment;
-  input-dominant (by node count, not pairs - an empty field never becomes a pair, page_map.py's
-  own rule) + login vocab -> login; a table with >=2 rows -> list; repeated sibling blocks sharing
-  a child-role signature (>=3, atlas.py's own "3 cards = 14 cards" idea applied to whole blocks)
-  -> list (data-shaped children) or dashboard (link/button-shaped); profile vocab + an identity-
-  typed pair -> profile; else abstain. `atlas_hint={"in_degree": int}` is an optional last-resort
-  tie-break only (an unvocabbed input-dominant page nothing else leads to reads as login) - two
-  decisions recorded (`tools/sgt_overhaul.py show W7-2`: why atlas_hint stays this thin, why
-  repeated-blocks is detected this way), since atlas.py stores no page-level kind today. New
-  `sgt_i_config.json` `"page_kinds"` section: login/payment/profile/error vocabulary, generic
-  across portals. Vocab is matched only against headings, free text and pair *labels* in
-  dialog/main, never a pair's value or a control's typed-in text. Pure, stateless, no Component
-  registered yet (step 7 wires evidence/second-opinion; a later WP). Tests
-  `tests/test_sgt_i_page_kinds.py` (18): both 14.1 bug-table cases (a stepper's un-reached step
-  reading "happened" text stays wizard_step; the original-return ack reads reference_to_past, not
-  confirmation), error beating confirmation when both an identifier and negated wording are
-  present, payment/login requiring vocab (an amount or input count alone never fires), the
-  atlas-tie-break bounds, and both repeated-block outcomes. `test_sgt_*.py`: 460 passed (was 442).
-  Next: no component yet: step 7 (evidence ledger) is the WP that calls `page_kinds.classify()`
-  and `assertions.classify()` together and puts kind + assertion on the row.
-
-- **W8-1** (2026-09-28, claude-opus-5-5): step 7. New `core/sgt_i/ledger.py`: `Ledger` (in memory, per session, keyed
-  by salted hash) of `Belief`s with `Sighting`s (page no., page kind, assertion class + trigger in a +-3/2-line window
-  around the value, source, GPS route via new `GpsComponent.last_route()`, client `field:hash`, Core confidence);
-  weight = source x kind x assertion x confidence, score = 1-prod(1-w). `retract()` = truth maintenance (status
-  depends on its dataset's ack; repeats until stable) - fires when the profile's PAN/GSTIN changes or a card names
-  another PAN. `explain()` one line; `second_opinions()`: reference_ack, form_vs_pan, form_vs_period, identifier_date,
-  form_portal - all tables in new `sgt_i_config.json` `"ledger"` section. `LedgerComponent` (`name="ledger"`) runs
-  after the GPS in `default_components()`; row gets `{"datasets":[{dataset, explanation, confidence, second_opinions?}],
-  "retracted"?}` (<=6 datasets, <=3.8 KB; never a PAN or whole value - only the ack's DDMMYY tail). Page kind is built
-  from the Core's lines as stacked nodes (no nodes in Observation yet). 3 decisions recorded. Tests
-  `tests/test_sgt_i_ledger.py` (17) + ledger in host's golden On/Off byte-identical test; `test_sgt_*.py` 477 passed.
-  Next: step 11 can count second opinions that keep being right (graduation); weights still hand-set.
-
-- **W9-1** (2026-09-28, claude-sonnet-5): step 8. New `core/sgt_i/sera_data.py`: `SeraData`, a
-  cached, read-only accessor to master.db (clients: PAN/GSTIN/name via the same `mcl_columns`
-  label conventions `database.py` uses - word-boundary PAN/GSTIN, excluding password/company
-  columns) and rawPayload.db (`tracker_dump` filed rows, `client_services` "due" rows). Each
-  connection is opened `mode=ro` plus `PRAGMA query_only = ON` - two independent guarantees against
-  ever writing. Not a host.py component yet (no `observe()`); it is called, not wired in. Pure
-  functions: `correct_shape()` (OCR confusion candidates only at positions that violate a PAN/GSTIN
-  shape, cartesian product when a glyph is ambiguous, e.g. '0' from O/D/Q), `gstin_checksum_ok()`
-  (mod-36, re-derived locally so sgt_i has no dependency on `core.sgt`), `recover_gstin()`/
-  `recover_pan()` (unique-survivor only: GSTIN by checksum first, a known-client match breaks a
-  remaining tie; PAN has no checksum so a known-client match is required outright; an
-  already-shape-valid value is never touched), `name_pan_mismatch()` (no shared significant word
-  between a read name and the PAN's known client name), `masked_confirms()` ("98XXXXXX12" vs a
-  candidate, unmasked characters only, neither value ever stored). Tests
-  `tests/test_sgt_i_sera_data.py` (15) build a temp SQLCipher-encrypted master.db/rawPayload.db
-  pair with the real table shapes and prove a write through the accessor's own connection is
-  rejected. `test_sgt_*.py`: 492 passed (was 477).
-  Next (W9-2): wire this into a component that reads the tracker's due/filed rows to build
-  expectations ("client X, GSTR-3B, August, not submitted") and self-healing (known-value
-  anchoring finds a new label wording when a value Sera already holds turns up unclaimed);
-  `due_services()` gives the "due" universe (no due-date schedule exists in the schema, so "due" =
-  services the client is subscribed to via `client_services`), `tracker_rows()` gives "filed".
-
-- **W9-2** (2026-09-28, claude-sonnet-5): step 8, the component. Extended `sera_data.py` with
-  `SeraData.known_values(client_id)` - every client_values entry keyed by the office's own column
-  label (not just PAN/GSTIN/name), password columns excluded, cached alongside `clients()`.
-  New `core/sgt_i/expectations.py`, `ExpectationsComponent` (not yet in `default_components()` -
-  see below): identifies the session's client by PAN/GSTIN (`sgt_i_config.json`'s new
-  "expectations" section), then (a) **expectations** - `classify_dataset()` matches each dataset's
-  form against the client's due services (`service_form_aliases` config, default: normalised-name
-  equality) and its tracker rows filtered to this portal by period label: nothing filed yet ->
-  "prime_candidate", already filed -> "revision" (wording in `revision_wording` matches) or
-  "duplicate"; (b) **self-healing** - `find_synonyms()` builds one page map from the Observation's
-  lines (no nodes yet, same trick as `ledger._page_kind`) and compares every pair's actual value
-  (in memory only) against everything `known_values()` + PAN/GSTIN + the client's own seen acks
-  hold; a match under a label that does not already read as that field (`label_is_known()`: shared
-  word, or a `known_field_labels` config pattern) is reported as `{"field", "container"}` - never
-  the value - deduped per session. Both are second opinion only (14.2); enrichment is `{
-  "expectations": [...], "synonyms": [...]}`. Tests `tests/test_sgt_i_expectations.py` (15,
-  includes a raw-value-never-in-output check); `test_sgt_*.py`: 507 passed (was 492).
-  **Decision (recorded):** left OUT of `default_components()` - it needs a real `SeraData` built
-  from `db_path`/`hex_key`/`raw_db_path`, which only main.py's `Database` instance holds today;
-  threading those through `VSDCRouter._apply_sgt_i` is a separate app-wiring change that needs a
-  real app run to verify, and is not needed for this WP's tests (check-list item added: wire
-  `ExpectationsComponent(sera)` into `default_components()`). Next: step 11 (the miner) is the
-  natural consumer of `synonyms` once graduation exists; `service_form_aliases` is empty by
-  default - an office whose service names don't already match their form's own wording needs an
-  entry there, never a code change.
-
-- **W10-1** (2026-09-28, claude-opus-5-5): step 9 without Downloads (user: out of scope). New `core/sgt_i/uia_events.py`:
-  `FlashWatcher` listens for live-region-changed, window-opened and (IUIAutomation5, needs `CUIAutomation8`) notification
-  events on the Documents of the window the Core just read, re-registering when its URL changes; handlers read only the
-  sender's cached subtree (W2-1's CacheRequest) into a bounded, deduped per-window buffer. **Own MTA thread** (decision:
-  the read worker is an STA without a message loop and gets replaced on hangs); a registration hung > 10 s switches
-  listening off for the run. comtypes must be imported before that thread starts (first import makes a thread STA).
-  Host: `flashes=` + `window_seen(hwnd, obs)` (the Core calls it via getattr from `_hand_to_sgt_i`, which now gets hwnd)
-  queues each flash as an Observation (`source="uia_event"`, new field `event`) before the page; `wants_read` is True while
-  a flash waits; Off/trip stops the listener. New `core/sgt_i/page_diff.py`: pure `diff()` (node-key multiset, a new dialog
-  = event) + `FlashComponent` ("flashes", in `default_components()`; salted hashes, counts only: flashes by kind,
-  `missed_by_polling`, `flash_claims`, `last_appeared()` in memory); GPS and ledger skip event observations. Router wires
-  `FlashWatcher()`. Tests `tests/test_sgt_i_flashes.py` (11); `test_sgt_*.py` 518 passed. COM add/remove verified on this PC;
-  real Edge delivery NOT (launching Edge needed approval) - check-list item + `tools/sgt_i_flash_probe.py` / `sgt_i_flash_page.html`.
-
-- **W11-1** (2026-09-28, claude-haiku-4-5-20251001): step 10, tracking unclaimed containers/typed values (residues).
-  Modified `core/sgt/sgt_health.py`: added `"residues"` key to data structure, `record_residues(portal, page_kind, {shape: count})`
-  method, and updated `summary()` to include residues per page kind. Added residue helpers: `compute_residues(lines, result, url, title)`
-  -> `(page_kind, residues)` or None; uses domain patterns (PAN, ARN, GSTIN, Aadhaar). Core calls `compute_residues` after
-  `resolve_page()` in `sgt_shadow.py:observe()`. Pure functions detect shaped values in text, extract claimed shapes from
-  PageResult, compute difference. Page kind heuristics: URL/title/content keywords (gst_*/itr_*/form_page/list_page/other).
-  Created `core/sgt_i/residues.py` (component, not registered yet - for step 11 learning). Tests `tests/test_sgt_residues.py` (19);
-  `test_sgt_{residues,reliability,replay}.py` 67 passed. Decision: Core tracks residues directly for health (not SGT-I enrichment),
-  preserving 14.2 passivity contract. W12+ will use residues for proposals.
-
-- **W12-1** (2026-09-28, claude-opus-5-5): step 11's miner, `core/sgt_i/miner.py` (offline, not a host component). Five
-  sources: `from_atlas` (unclaimed slots -> profile/current_dataset field by slot `kind`; repeating slots under one heading ->
-  a card record, start = first label, require = fields on >=90% of cards), `from_synonyms` (step 8 synonyms in rows'
-  `raw_payload.sgt_i` -> donor Core spec's pattern/checks under the new label), `from_status_phrases` (corpus lines just before
-  a settled ARN; `needs:["level"]`, map output null until `spec_for_accept(p, level)`), `from_second_opinions` (needs a
-  `verdict` callable - none exists yet, so it proposes nothing by default). `draft_field`: regex from `shapes` grammar
-  (positional fallback for GSTIN-like shapes), checks from proven rules (`mod36`->gstin_checksum, `date_tail`), fictional
-  examples (`fictional_pan/gstin/ack/date`, `fill_shape`). Gates: clients >= 3, type share >= 0.98, zone/placeholder/masked
-  label, not already claimed, `check_spec` (Core `load_registry` self-tests), `replay_diff` (counts only; red = any change).
-  `mine()` -> `write_proposals()` (`sgt_i/proposals.json`, keeps the user's accepted/rejected). Config: `sgt_i_config.json`
-  "miner". `atlas.py` now counts clients per slot (`slots[].clients`). Tests `tests/test_sgt_i_miner.py` (27); `test_sgt_*.py`
-  564 passed. Next (W12-2 lab): Accept = write `spec_for_accept()` into the override file under `p["section"]`; rename field.
-
-- **W12-2** (2026-09-28, claude-sonnet-5): the SGT lab. `core/sgt_i/lab.py` (no Qt, tested on its own):
-  `accept(proposal, level=, rename=)` calls `miner.spec_for_accept`, optionally renames the field (a record's
-  first field only), merges it into `sgt_specs.override_path()` by `section` (profile/records: a list keyed by
-  `name`; current_dataset: `{"fields":[...]}`) replacing any earlier mined spec of the same name and leaving
-  every other key untouched, then marks the proposal `"accepted"` in `proposals.json`. `reject(id)` only marks
-  `"rejected"` - the override file is never touched. Decision (this WP): accepted datapoints stay in the lab
-  and the override file only, no tracker column added. `ui/dialogs/sgt_lab_dialog.py` (`SgtLabDialog`): one
-  card per pending proposal (container, page kind, type, support, proven rules, drafted spec as JSON, replay
-  diff, red flag), a field-name box, a ladder-level picker for `needs:["level"]` proposals (pre-picks the most
-  common settled level), Accept/Reject buttons calling `lab.py` and dropping the card from the list; proposals
-  with `needs:["developer"]` (graduation candidates, no spec) show Reject only. Wired at Settings -> Tracker ->
-  "Open SGT lab" (`unified_settings_dialog.py`, next to the SGT-I row). Manually smoke-tested the dialog against
-  a fake proposals.json (profile/current_dataset/graduation cards): renders, Accept writes the merged spec and
-  Reject drops the card with no file write - see check-list. Tests `tests/test_sgt_i_lab.py` (13, accept/reject/
-  rename/section-shape/level-gate/no-spec-raises). `pytest tests/test_sgt_*.py`: 577 passed. Next: nobody yet
-  reads `proposals.json`'s `"dropped"` counts anywhere in the UI (only the miner's own return value) - a future
-  WP may want that visible too. A developer still promotes an accepted override spec into the shipped file by
-  hand (unchanged from W12-1).
-
-- **W12-R** (2026-09-28, claude-opus-5-5): final review vs 14.2/14.5. **Fixed:** (1) W11-1 put residues in the Core
-  (`sgt_health`/`sgt_shadow`, GST/ITR words in code, ran with SGT-I Off). Reverted; step 10 is now `sgt_i/residues.py`
-  `ResiduesComponent`: generic type + mask shape per page kind (step 6), counts only in `sgt_i/residues.json`, shown in the lab.
-  (2) Nothing fed the atlas, so GPS/read-harder/atlas proposals were inert: new `atlas.AtlasComponent`, first in
-  `default_components()`, shares its `Atlas` with the GPS. (3) Nothing ran the miner: user chose a lab button
-  ("Look for new datapoints", `lab.run_miner`, background thread, 14-day corpus). (4) `lab.merge_into_override` rewrote an
-  unreadable override file from `{}`, which wiped hand-made Core specs; it now raises. Tests: `test_sgt_*`: 574 pass. Non-SGT
-  suite: 94 failed, 43 errors (sync/clipboard/startup/audit/Gemini), all in files this branch does not touch = pre-existing.
-  **Merge-readiness:** safe to merge. The Core's diff is only the Off-safe hooks (`_hand_to_sgt_i`, `wants_read`, `raw_payload['sgt_i']`),
-  corpus v2 and the recorder echo, and SGT-I defaults Off. Check by hand before turning SGT-I On: #1, #9-#11. Open: #6 (Expectations
-  unwired); with SGT-I On, the corpus node dump is read inside the Core's tick (W2-4, 30-530 ms/page).
-
-- **Field test fixes** (2026-09-28, claude-opus-5-5, with the user, after W12-R; first real SGT-I On session, ITR + GST).
-  (1) **Page kinds:** 373/495 recorded pages read as `error` - the ITR menu marks disabled items "<item> unavailable";
-  also bare "Error :" slots, "error icon" alt text, help sentences with "rejected". Fixed in config (`page_kinds.error`,
-  `profile` skips avatar alt text, new `statement` list) + `page_kinds.py` (a negated/happened line counts only as a short
-  message <= 12 words or in a dialog; several same-shape identifiers outside a dialog = `list`, not `confirmation`).
-  (2) **Residues** count once per page VISIT (same session + URL), not per read - one visit was dozens of reads.
-  (3) **Atlas had no container stats** in the live wiring (`AtlasComponent()` built `Atlas()` without `stats=`), so every
-  slot was kind-less and the miner dropped all as "kind unknown" - fixed; test asserts the live atlas has stats.
-  (4) **Portal furniture** (user asked: "the atlas recognising repeated page noise and ignoring it"). Two layers, SGT-I only:
-  (a) `Observation.nodes` carries the node tree the Core ALREADY read for the corpus (recording on; no extra read ever),
-  and new `sgt_i/page_view.page_for()` builds every component's map from it (real navigation/footer zones), else from the
-  lines; (b) the atlas counts each text's distinct pages, reads and clients (`atlas_private` `texts`, salted hashes; clear
-  text only when identical for 3+ clients and never a pair's value) and `furniture_test()` says which are furniture-shaped
-  (>= 5 pages, >= 40% of reads, >= 2 clients, portal >= 10 pages; `sgt_i_config.json` "atlas"); `page_map.mark_furniture`
-  moves only RUNS of >= 3 such texts to navigation, so a lone shared label ("Acknowledgement No", "Status:") stays data.
-  Measured on the corpus: identity must NOT use the furniture-free map (it split 13 pages into 23) - the atlas merges the
-  map as read; share must be of READS not pages (plain-line reads split one screen into many pages). Result on 657 records:
-  `profile` 117 -> 51 (structure; all on the profile page or the dashboard's profile card) / 89 (lines only); 104
-  `dashboard` and 84 `list` now recognised. Node maps capped at 1,500 nodes (0.4 s at 2,000). Lab + `tools/sgt_atlas.py
-  furniture` list it. Core diff: `sgt_shadow` passes the recorder's nodes to `_hand_to_sgt_i` (8 lines); replay diff on 717
-  pages: only new sessions, no changed/removed row. `test_sgt_*`: 588 pass. **Before using:** delete
-  `~/AmanAssociates_Sera/sgt_i/` (old atlas has no text counts or container stats; residues were per read) and keep
-  Settings -> Tracker -> "Record pages for SGT testing" on (that is what gives SGT-I the structure).
+**Open when SGT-I is next turned on:** Expectations is not wired; with SGT-I on, the corpus node
+dump is read inside the Core's tick (30–530 ms/page); delete `~/AmanAssociates_Sera/sgt_i/` first
+(old atlas has no text counts or container stats). Today `main.py` passes `sgt_i=False`.

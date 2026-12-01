@@ -135,6 +135,10 @@ DataGrid(rows=0, columns=0, parent=None, *, tone="white", list_mode=False)
       ROLE_ACTIONS  [CellAction, ...]      buttons drawn in the cell; a click emits
                                            actionTriggered(row, column, key); hover tooltip per button
       ROLE_SUB      "second line"          two-line cell: bold first line, muted mono second line
+      ROLE_FILINGS  [(text, fill, ink, tip[, optional])] filing-status chips, left to right; optional
+                                           chips only fill leftover room (never "+N"); fill None draws a
+                                           muted "not captured" chip (ink ignored); "+N" when they do not fit;
+                                           hover shows the chip's tip
       Checkable items with a check state (item.setCheckState) draw a kit checkbox; a click on it or
       Space toggles CheckStateRole.
       Any other cell: DisplayRole text, elided, full text as tooltip when cut (ToolTipRole wins).
@@ -146,6 +150,8 @@ DataGrid(rows=0, columns=0, parent=None, *, tone="white", list_mode=False)
     fit_columns(available=None) -> hidden columns  (runs on every viewport resize once a column has
         a spec; columns hidden by the screen stay hidden; widths the user dragged win until
         reset_manual_widths()). signal columnsFitted(list). hidden_by_fit(), manual_widths().
+    content_width(col) -> px the column needs to show its header (sort arrow included) and every
+        DisplayRole text whole, in the heavier selected weight, plus the cell padding.
     set_compact(on) / apply_width_mode(mode) refit. fit_column_widths(...) is the pure function.
 CellAction(key, icon, tooltip, *, primary=False, colour=None, enabled=True)
     One drawn 26 px button; primary is emerald (or `colour`, e.g. the service colour). tooltip required.
@@ -215,11 +221,12 @@ Every clickable piece: hover, mint focus edge, disabled at 40 % (a disabled widg
 its tooltip). No timers, no animation. qtawesome is imported only when an icon is drawn.
 """
 
+import math
 from functools import lru_cache
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap,
+    QBrush, QColor, QFont, QFontMetrics, QFontMetricsF, QIcon, QPainter, QPainterPath, QPalette, QPen, QPixmap,
     QPolygonF, QRegion, QTextBlockFormat, QTextCharFormat, QTextCursor,
 )
 from PySide6.QtWidgets import (
@@ -1843,6 +1850,8 @@ class Toast(QFrame):
             self.move((parent.width() - width) // 2, parent.height() - self.height() - K["gap_toast"])
 
     def eventFilter(self, obj, event):
+        if QCoreApplication.closingDown():      # Qt is deleting the widgets: the layout may be gone
+            return False
         if event.type() == QEvent.Resize and obj is self.parentWidget() and not self.isHidden():
             self._place()
         return False
@@ -2624,6 +2633,13 @@ ROLE_PILL = Qt.UserRole + 0x101       # (text, tone) or (text, tone, dot): statu
 ROLE_TAG = Qt.UserRole + 0x102        # (text, tone): mono tag (list tables)
 ROLE_ACTIONS = Qt.UserRole + 0x103    # [CellAction, ...]: buttons drawn in the cell
 ROLE_SUB = Qt.UserRole + 0x104        # muted mono second line: makes the cell a two-line "tall" cell
+ROLE_FILINGS = Qt.UserRole + 0x105    # [(text, fill or None, ink, tooltip[, optional]), ...]: filing-status chips
+
+
+def _filing_optional(chip) -> bool:
+    """A ROLE_FILINGS chip drawn only when there is room left (never counted in "+N")."""
+    return len(chip) > 4 and bool(chip[4])
+
 
 GRID_KINDS = ("text", "num", "mono", "strong")
 
@@ -2867,8 +2883,11 @@ class GridDelegate(QStyledItemDelegate):
         services = index.data(ROLE_SERVICES)
         pill = index.data(ROLE_PILL)
         tag = index.data(ROLE_TAG)
+        filings = index.data(ROLE_FILINGS)
         if actions:
             self._paint_actions(painter, rect, actions)
+        elif filings:
+            self._paint_filings(painter, option, cr, filings)
         elif services:
             self._paint_services(painter, option, cr, services)
         elif pill:
@@ -3072,6 +3091,86 @@ class GridDelegate(QStyledItemDelegate):
             painter.drawText(QRect(x, cr.top(), max(cr.right() - x, 0), cr.height()),
                              Qt.AlignLeft | Qt.AlignVCenter, f"+{len(items) - shown}")
 
+    # ---- filing-status chips (ROLE_FILINGS)
+    _FILING_GAP = 4
+    _FILING_PAD = 7
+
+    def _filing_layout(self, option, cr, chips):
+        """(font, [(QRectF, chip), ...], more rect or None, hidden count): chips left to right while they
+        fit, keeping room for the "+N" counter when some do not."""
+        font = self._small_font(option, T["f_xs"])
+        fm = QFontMetrics(font)
+        h = K["h_gpill"]
+        top = cr.top() + (cr.height() - h) / 2
+        # fractional advance rounded up plus 2 px slack: the screen's hinted text can run a pixel or
+        # two wider than the integer metrics, which elided "Oct 26" to "Oct ..." with room to spare
+        fmf = QFontMetricsF(font)
+        widths = [math.ceil(fmf.horizontalAdvance(c[0])) + 2 + 2 * self._FILING_PAD for c in chips]
+        # optional chips (5th field true) only fill the room the others leave; they never count in "+N"
+        required = [(w, c) for w, c in zip(widths, chips) if not _filing_optional(c)]
+        extras = [(w, c) for w, c in zip(widths, chips) if _filing_optional(c)]
+        placed, x = [], cr.left()
+        for i, (w, chip) in enumerate(required):
+            rest = len(required) - i - 1
+            need = w + (self._FILING_GAP + fm.horizontalAdvance(f"+{rest}") + 2 * self._FILING_PAD if rest else 0)
+            if x + need > cr.right() + 1 and (i or rest):
+                break
+            placed.append((QRectF(x, top, min(w, cr.right() + 1 - x), h), chip))
+            x += w + self._FILING_GAP
+        hidden = len(required) - len(placed)
+        more = None
+        if hidden:
+            more = QRectF(x, top, fm.horizontalAdvance(f"+{hidden}") + 2 * self._FILING_PAD, h)
+        else:
+            for w, chip in extras:
+                if x + w > cr.right() + 1:
+                    break
+                placed.append((QRectF(x, top, w, h), chip))
+                x += w + self._FILING_GAP
+        return font, placed, more, hidden
+
+    def _paint_filings(self, painter, option, cr, chips):
+        font, placed, more, hidden = self._filing_layout(option, cr, chips)
+        fm = QFontMetrics(font)
+        painter.setFont(font)
+        radius = K["h_gpill"] / 2
+        for r, (text, fill, ink, _tip, *_opt) in placed:
+            if fill:
+                ink_c = QColor(ink)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(fill))
+            else:
+                # not captured: a quiet muted chip (faint tint, thin solid edge) so captured chips stand out
+                mute = self._pal()["mute"]
+                ink_c = QColor(mute)
+                painter.setPen(QPen(_qcolor(mute, 0.35), 1))
+                painter.setBrush(_qcolor(mute, 0.08))
+            painter.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+            painter.setPen(ink_c)
+            room = int(r.width()) - 2 * self._FILING_PAD
+            full = fm.horizontalAdvance(text) <= room + 2
+            painter.drawText(r.adjusted(self._FILING_PAD, 0, -self._FILING_PAD, 0),
+                             Qt.AlignLeft | Qt.AlignVCenter | (Qt.TextDontClip if full else 0),
+                             text if full else fm.elidedText(text, Qt.ElideRight, max(room, 0)))
+        if more is not None:
+            painter.setPen(QPen(QColor(self._pal()["line"]), 1))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(more.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+            painter.setPen(QColor(self._pal()["mute"]))
+            painter.drawText(more, Qt.AlignCenter, f"+{hidden}")
+
+    def _filing_tooltip(self, option, cr, chips, pos):
+        _font, placed, more, hidden = self._filing_layout(option, cr, chips)
+        if pos is not None:
+            for r, chip in placed:
+                if r.contains(pos):
+                    return chip[3] or chip[0]
+            if more is not None and more.contains(pos):
+                required = [c for c in chips if not _filing_optional(c)]
+                return "\n\n".join(c[3] or c[0] for c in required[len(placed):])
+            return ""
+        return "\n\n".join(c[3] or c[0] for c in chips) if hidden else ""
+
     def _pill_metrics(self):
         """(font px, padding, dot diameter) of a cell pill."""
         if self.large_pills:
@@ -3161,6 +3260,9 @@ class GridDelegate(QStyledItemDelegate):
             hit = self._action_at(option.rect, actions, pos) if pos is not None else None
             return hit.tooltip if hit else ""
         cr = self._content_rect(option.rect, index)
+        filings = index.data(ROLE_FILINGS)
+        if filings:
+            return self._filing_tooltip(option, cr, filings, QPointF(pos) if pos is not None else None)
         services = index.data(ROLE_SERVICES)
         if services:
             fm = QFontMetrics(self._small_font(option, T["f_s"]))
@@ -3461,6 +3563,33 @@ class DataGrid(QTableWidget):
     def column_kind(self, col):
         spec = self._specs.get(col)
         return spec["kind"] if spec else "text"
+
+    def content_width(self, col):
+        """The width column `col` needs to show its header and every plain-text cell whole: the widest
+        text in the cell font (the heavier selected weight included) or the header label with its sort
+        arrow, plus the cell padding."""
+        from PySide6.QtWidgets import QStyleOptionViewItem
+        option = QStyleOptionViewItem()
+        option.font = self.font()
+        pad = self.delegate._pad()
+        header = self.horizontalHeader()
+        hfm = QFontMetricsF(header._font())
+        best = hfm.horizontalAdvance(header.section_text(col)) + 12
+        model = self.model()
+        metrics = {}
+        for row in range(self.rowCount()):
+            index = model.index(row, col)
+            text = index.data(Qt.DisplayRole)
+            if not text:
+                continue
+            font = self.delegate._text_font(option, index, selected=True)
+            key = font.key()
+            fm = metrics.get(key)
+            if fm is None:
+                fm = metrics[key] = QFontMetricsF(font)
+            extra = K["d_cell_cb"] + T["s_2"] if self.delegate._has_check(index) else 0
+            best = max(best, fm.horizontalAdvance(str(text)) + extra)
+        return math.ceil(best) + 2 * pad + 4
 
     def _spec(self, col):
         return self._specs.get(col) or {"kind": "text", "width": None, "minimum": None, "stretch": 1,
@@ -4217,6 +4346,8 @@ class Scrim(QWidget):
         self.hide()
 
     def eventFilter(self, obj, event):
+        if QCoreApplication.closingDown():
+            return False
         if obj is self.parentWidget() and event.type() == QEvent.Resize and self.isVisible():
             self.cover_parent()
         return super().eventFilter(obj, event)

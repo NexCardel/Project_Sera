@@ -1,6 +1,6 @@
 """
 Fictional clients and the pages of one filing, in the shapes the portals' UIA text has (the fixtures of
-tests/test_sgt_shadow.py and tests/test_sgt_boundaries.py). A flow writes a whole filing - login, the
+tests/test_sgt_engine.py and tests/test_sgt_boundaries.py). A flow writes a whole filing - login, the
 client's identity page, the form, the success page, logout - into a tab and returns the submission it
 promises: what must be a tracker row, and when it is on screen.
 """

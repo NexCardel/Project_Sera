@@ -1,5 +1,5 @@
 """UIA control type ids -> names (the same table as tools/vsdc_uia_probe.CONTROL_TYPE_NAMES, which the
-installer does not ship). A read from core/sgt_i/uia_nodes has only the number."""
+installer does not ship). A read from core/capture/uia_nodes has only the number."""
 
 
 CONTROL_TYPE_NAMES = {

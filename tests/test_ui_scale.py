@@ -216,7 +216,7 @@ def test_app_font_is_whole_pixel_and_hinted_per_mode():
     from PySide6.QtWidgets import QApplication
     QApplication.instance() or QApplication([])
     clean = ui_scale.make_app_font("clean")
-    assert clean.family() == "Segoe UI" and clean.pixelSize() == 13
+    assert clean.family() == "Calibri" and clean.pixelSize() == 14
     assert clean.hintingPreference() == QFont.PreferFullHinting
     assert clean.styleStrategy() & QFont.NoSubpixelAntialias
     assert ui_scale.make_app_font("sharp").hintingPreference() == QFont.PreferFullHinting

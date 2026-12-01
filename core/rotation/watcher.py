@@ -132,6 +132,18 @@ def on_dashboard(url: str, link: str) -> bool:
     return bool(link) and on_site(url, link)
 
 
+def dashboard_wins(url: str, dashboard_link: str, login_link: str) -> bool:
+    """True when `url` counts as the dashboard. When both links cover the page (a dashboard link
+    set to the site's home page covers the login page too), the more specific link decides, so a
+    root dashboard link does not hide every refusal on the login page."""
+    if not on_dashboard(url, dashboard_link):
+        return False
+    if not login_link or not on_site(url, login_link):
+        return True
+    dash, login = _parts(dashboard_link), _parts(login_link)
+    return bool(dash and login) and len(dash[1]) > len(login[1])
+
+
 @dataclass(frozen=True)
 class SckFailure:
     """One failed login worth asking staff for the new password. Never a password itself."""
@@ -165,6 +177,7 @@ class SckWatcher:
                  on_outcome: Optional[Callable[..., Any]] = None,
                  on_unregistered: Optional[Callable[[SckFailure], Any]] = None,
                  rules: Optional[Callable[[], RuleSet]] = None,
+                 enabled: Optional[Callable[[], bool]] = None,
                  ttl_sec: float = PENDING_TTL_SEC,
                  monotonic: Callable[[], float] = time.monotonic) -> None:
         self._services = services
@@ -174,6 +187,7 @@ class SckWatcher:
         self._on_outcome = on_outcome
         self._on_unregistered = on_unregistered
         self._rules = rules or get_rules
+        self._enabled = enabled
         self._ttl = float(ttl_sec)
         self._now = monotonic
         self._lock = threading.Lock()
@@ -194,6 +208,8 @@ class SckWatcher:
         # staff dismissed - not offered again for the run.
         self._offered: set = set()
         self._declined: set = set()
+        # (service id, hwnd) whose last card could not be shown (on_failure returned False).
+        self._unshown: set = set()
 
     # ── Read side (any thread) ───────────────────────────────────────────────────
     def pending(self) -> List[SckFailure]:
@@ -241,6 +257,10 @@ class SckWatcher:
             return None
 
     def _observe(self, obs: Any, hwnd: int, ctx: Any = None) -> Optional[str]:
+        # Credential Keeper switched off (Options -> Credential Keeper): the host may still run for
+        # SCC-U's own rules, but SCK shows nothing. Read on every page so the switch applies live.
+        if self._enabled is not None and not self._enabled():
+            return None
         services = list(self._services() or ())
         if not services:
             return None
@@ -254,7 +274,8 @@ class SckWatcher:
         key = (sid, hwnd)
 
         url = str(getattr(obs, "url", "") or "")
-        if on_dashboard(url, svc.get("dashboard_page_link")):
+        login_link = (svc.get("login_page_link") or "").strip()
+        if dashboard_wins(url, svc.get("dashboard_page_link"), login_link):
             cleared = self._clear(key)
             if cleared is not None:
                 self._send(self._on_clear, cleared)
@@ -263,7 +284,6 @@ class SckWatcher:
             self._notify(key, "worked", 10.0, obs)
             return "cleared" if cleared is not None else None
 
-        login_link = (svc.get("login_page_link") or "").strip()
         if login_link and not on_site(url, login_link):
             # Off the login route. Most services have no dashboard link, so a successful login is
             # recognised here by the portal's own logged-in wording on any page of the same site.
@@ -298,7 +318,10 @@ class SckWatcher:
                 return "pending"
             return self._offer_unregistered(svc, sid, hwnd, obs, url)
 
-        page_key = (out.kind, out.line)
+        # The address is part of the page: a reload onto another route (a hash-router's new
+        # #/login/... step, a redirect back to the login page) is a fresh page even when it shows
+        # the same refusal text.
+        page_key = (out.kind, out.line, url)
         with self._lock:
             same_page = self._last_page_outcome.get(key) == page_key
             self._last_page_outcome[key] = page_key
@@ -337,13 +360,22 @@ class SckWatcher:
             with self._lock:
                 self._offered.add((sid, hwnd, failure.identity))
         with self._lock:
+            if same_page and key in self._unshown:
+                # The card for this very refusal could not be shown: wait for a new one rather than
+                # retrying on every read of the same page.
+                return None
             self._pending[key] = (self._now(), failure)
+            self._unshown.discard(key)
         try:
-            if self._on_failure is not None:
-                self._on_failure(failure)
+            shown = self._on_failure(failure) if self._on_failure is not None else None
         except Exception:
+            shown = False
+        if shown is False:
+            # No card appeared (no browser connected, unknown window): nothing is outstanding, so
+            # the next refusal on this window must be able to fire.
             with self._lock:
                 self._pending.pop(key, None)
+                self._unshown.add(key)
             return None
         return "wrong_password" if client_id is not None else "no_client"
 
@@ -383,8 +415,10 @@ class SckWatcher:
         with self._lock:
             self._pending[(sid, hwnd)] = (self._now(), failure)
         try:
-            self._on_unregistered(failure)
+            shown = self._on_unregistered(failure)
         except Exception:
+            shown = False
+        if shown is False:
             with self._lock:
                 self._pending.pop((sid, hwnd), None)
             return None
@@ -473,20 +507,22 @@ def service_for(services: List[dict], obs: Any) -> Optional[dict]:
     return None
 
 
-def profile_value(obs: Any, key: str) -> str:
-    """A client key SGT read on the page (PAN / GSTIN), from the page result or the session."""
+def profile_value(obs: Any, key: str, keep_case: bool = False) -> str:
+    """A client key SGT read on the page (PAN / GSTIN), from the page result or the session.
+    Upper-case unless `keep_case`."""
+    norm = (lambda v: str(v or "").strip()) if keep_case else (lambda v: str(v or "").strip().upper())
     result = getattr(obs, "result", None) or {}
     try:
         hit = (result.get("profile") or {}).get(key) or {}
     except AttributeError:
         hit = {}
     if isinstance(hit, Mapping):         # SGT's observations are frozen (MappingProxyType)
-        val = str(hit.get("value") or "").strip().upper()
+        val = norm(hit.get("value"))
         if val:
             return val
     profile = getattr(obs, "profile", None) or {}
     try:
-        return str(profile.get(key) or "").strip().upper()
+        return norm(profile.get(key))
     except AttributeError:
         return ""
 
@@ -502,7 +538,9 @@ def page_identity(obs: Any) -> str:
 
 
 def page_user_id(obs: Any) -> str:
-    return profile_value(obs, "username") or profile_value(obs, "userid")
+    """The login ID typed on the page, as typed: user IDs can be case-sensitive (only PAN-shaped
+    keys are upper-cased, by profile_value)."""
+    return profile_value(obs, "username", keep_case=True) or profile_value(obs, "userid", keep_case=True)
 
 
 def profile_dict(obs: Any) -> Dict[str, str]:

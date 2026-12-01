@@ -3,7 +3,7 @@ Dataset gating (docs/sgt-dataset-gating-plan.md): identity first (form + period)
 a value follows the page that supplied it; no link dependence; view-only returns are never datasets.
 Identifiers are fictional.
 """
-from test_sgt_shadow import (FILED_URL, GST, PROFILE_PAGE, PROFILE_URL, SUBMITTED, WIZ_PI, WIZ_STATUS, Rig,
+from test_sgt_engine import (FILED_URL, GST, PROFILE_PAGE, PROFILE_URL, SUBMITTED, WIZ_PI, WIZ_STATUS, Rig,
                              filed_page)
 import test_sgt_gst_fixes as G
 

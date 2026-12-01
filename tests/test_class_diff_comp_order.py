@@ -14,9 +14,65 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools" / "pre_dev" / "class_diff"))
 sys.path.insert(0, str(ROOT / "tests"))
 
-import arrange as A  # noqa: E402
 from snapshot_diff import AnchorPage  # noqa: E402
-from test_class_diff_arrange import Page, _itr_card  # noqa: E402
+
+
+class Page:
+    """Builds a read's node list: add() returns the new node's index."""
+
+    def __init__(self):
+        self.nodes = []
+
+    def add(self, parent, typ, name="", cls="", rect=None, ctype=None):
+        n = {"parent": parent, "type_name": typ, "name": name, "cls": cls, "rect": rect or [0, 0, 10, 10]}
+        if ctype is not None:
+            n["ctype"] = ctype
+        self.nodes.append(n)
+        return len(self.nodes) - 1
+
+    def read(self):
+        return {"page": "fictional.example/order", "title": "T", "docs": [self.nodes]}
+
+
+def _itr_card(p, parent, x, y):
+    """One card shaped like the ITR page: 27 leaves."""
+    card = p.add(parent, "Group", rect=[x, y, 1000, 360])
+    p.add(card, "Text", name=f"title {y}", rect=[x, y, 300, 18])
+    p.add(card, "Text", name="Status", rect=[x + 700, y + 30, 80, 16])
+    p.add(card, "Text", name=f"ok {y}", rect=[x + 700, y + 50, 80, 16])
+    for i in range(3):
+        yy = y + 90 + 40 * i
+        p.add(card, "Text", name="icon", rect=[x, yy, 16, 16])
+        p.add(card, "Text", name=f"step {i}", rect=[x + 30, yy, 200, 18])
+        p.add(card, "Text", name=f"date {y} {i}", rect=[x + 30, yy + 20, 200, 14])
+    for i in range(5):
+        yy = y + 220 + 18 * i
+        p.add(card, "Text", name=f"label {i}", rect=[x, yy, 150, 14])
+        p.add(card, "Text", name=f"value {y} {i}", rect=[x + 160, yy, 150, 14])
+    p.add(card, "Hyperlink", name="Open", rect=[x, y + 330, 200, 16])
+    p.add(card, "Hyperlink", name="More", rect=[x + 600, y + 330, 120, 16])
+    for i in range(3):
+        p.add(card, "Button", name=f"btn {i}", rect=[x + 740 + 40 * i, y + 330, 30, 20])
+    return card
+
+
+def _list_cards(fl):
+    """Return (card_root, texts) for each card child of the list container in fl."""
+    kids = [[] for _ in fl]
+    for i, e in enumerate(fl):
+        if e["parent"] >= 0:
+            kids[e["parent"]].append(i)
+    lst = next(i for i in kids[0] if fl[i]["type"] == "Group")
+    out = []
+    for c in kids[lst]:
+        sub, st = [], [c]
+        while st:
+            j = st.pop()
+            sub.append(j)
+            st += kids[j]
+        sub.sort()
+        out.append((c, [fl[j]["text"] for j in sub if fl[j]["text"]]))
+    return out
 
 
 def _page(n_cards, footer=True, extra_header=False):
@@ -57,15 +113,20 @@ def _comp(*reads, anchor="settled"):
 
 
 def test_a_card_that_loads_after_the_anchor_is_fixed_sits_beside_the_other_cards():
+    # Since 2026-11-21 a card this big (a fifth of the texts) also starts page 2 (snapshot_diff.py, PAGES):
+    # its nodes are that page's anchor, not "attached" - so the late nodes are found by when they appeared.
     ap, fl = _comp(_page(3), _page(3), _page(4))
     assert ap.settled_at == "+0.0s"
-    assert sum(1 for e in fl if e["origin"] == "attached" and e["text"]) > 0
+    assert sum(1 for e in fl if e["first"] == "+2.0s" and e["text"]) > 0
     assert _contiguous_subtrees(fl)
     footer = [i for i, e in enumerate(fl) if e["text"] == "Footer"]
-    attached = [i for i, e in enumerate(fl) if e["origin"] == "attached"]
+    attached = [i for i, e in enumerate(fl) if e["first"] == "+2.0s"]
     assert footer and max(attached) < footer[0]            # the new card comes before the footer, not after
-    cards = [g for g in A.arrange(fl).groups if g.parent is None and g.period >= 27]
-    assert len(cards) == 1 and len(cards[0].members) == 4
+    cards = _list_cards(fl)
+    assert len(cards) == 4
+    assert [next(t for t in texts if t.startswith("title ")) for _, texts in cards] == [
+        f"title {40 + 400 * k}" for k in range(4)]
+    assert all(len(texts) == len(cards[0][1]) for _, texts in cards)
 
 
 def test_an_attached_node_keeps_its_real_parent():
@@ -94,8 +155,10 @@ def test_a_returned_node_keeps_its_place():
 def test_anchor_first_mode_also_keeps_page_order():
     _, fl = _comp(_page(2), _page(3), anchor="first")
     assert _contiguous_subtrees(fl)
-    cards = [g for g in A.arrange(fl).groups if g.parent is None and g.period >= 27]
-    assert len(cards) == 1 and len(cards[0].members) == 3
+    cards = _list_cards(fl)
+    assert len(cards) == 3
+    assert [next(t for t in texts if t.startswith("title ")) for _, texts in cards] == [
+        f"title {40 + 400 * k}" for k in range(3)]
 
 
 def test_a_subtree_is_never_split_even_when_an_inner_node_was_paired_far_away():
@@ -108,8 +171,9 @@ def test_a_subtree_is_never_split_even_when_an_inner_node_was_paired_far_away():
     ap.order = [k for k in ap.order if k not in tail] + tail
     fl = ap.comp_flat()
     assert _contiguous_subtrees(fl)
-    cards = [g for g in A.arrange(fl).groups if g.parent is None and g.period >= 27]
-    assert len(cards) == 1 and len(cards[0].members) == 4
+    cards = _list_cards(fl)
+    assert len(cards) == 4
+    assert all(len(texts) == len(cards[0][1]) for _, texts in cards)
 
 
 def test_same_snapshots_same_comp_page():

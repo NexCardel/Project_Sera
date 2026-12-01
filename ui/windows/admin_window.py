@@ -6,7 +6,7 @@ Window 3: CRUD interface for the firm owner. Driven dynamically by MCL.
 
 import re
 
-from PySide6.QtCore import QEvent, QTimer, Signal, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QTimer, Signal, Qt
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 try:
     import qtawesome as qta
@@ -790,7 +790,10 @@ class AdminWindow(WidthAware, QWidget):
         grid.setRowStretch(row + (1 if col_idx else 0), 1)
 
     def eventFilter(self, obj, event):
-        if event.type() == QEvent.Resize and obj is getattr(self, "_form_scroll", None).viewport():
+        if QCoreApplication.closingDown():      # Qt is deleting the widgets at exit
+            return False
+        scroll = getattr(self, "_form_scroll", None)
+        if event.type() == QEvent.Resize and scroll is not None and obj is scroll.viewport():
             self._reflow_cards()
         return super().eventFilter(obj, event)
 

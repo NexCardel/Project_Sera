@@ -1,13 +1,13 @@
 """
 tools/sgt_probe_pack.py - the measurements only a Windows PC with a real browser can take
 ==========================================================================================
-Standalone diagnostic, like tools/sgt_i_key_probe.py. NOT wired into the app. Blueprint:
+Standalone diagnostic. NOT wired into the app. Blueprint:
 docs/sgt-never-miss-blueprint.md section 9 (WP0), section 12 (the table these numbers fill),
 and review rules R9 and R10 in section 10a.
 
 Strictly passive: it only reads (UI Automation properties, a screenshot of the window in front).
 It never clicks, types, scrolls, focuses or submits. A page is read only when its address is on
-the scope allow-list (core/vsdc/vsdc_scope.is_in_scope_url); other windows are only counted.
+the scope allow-list (core/capture/scope.is_in_scope_url); other windows are only counted.
 
 Six probes, each appends one section to ONE report per day:
 
@@ -54,7 +54,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-# The blueprint's gate numbers (section 4.4). core/vsdc/vsdc_gate.py does not exist yet; WP7 builds
+# The blueprint's gate numbers (section 4.4). core/sgt/capture/gate.py does not exist yet; WP7 builds
 # it from the values this probe confirms.
 GATE_SIZE = 32
 GATE_LEVELS = 16
@@ -72,7 +72,7 @@ PDF_SAMPLE_LINES = 20
 SAMPLE_CLIP = 60
 SLOW_PAGE_MS = 150.0            # two-windows: pages quicker than this cannot show serialisation
 
-# UIA ids (UIAutomationClient.h), as in core/sgt_i/uia_nodes.py.
+# UIA ids (UIAutomationClient.h), as in core/capture/uia_nodes.py.
 PID_CONTROL_TYPE = 30003
 PID_IS_OFFSCREEN = 30022
 PID_FRAMEWORK_ID = 30024
@@ -119,11 +119,11 @@ def describe_url(url: Optional[str], in_scope: Optional[bool] = None) -> str:
     as its shape (never the host or path)."""
     if not url:
         return "none"
-    from core.vsdc import vsdc_scope
+    from core.capture import scope as sgt_scope
     if in_scope is None:
-        in_scope = vsdc_scope.is_in_scope_url(url)
+        in_scope = sgt_scope.is_in_scope_url(url)
     if in_scope:
-        return vsdc_scope.sanitize_page_url(url) or "[portal address, unreadable]"
+        return sgt_scope.sanitize_page_url(url) or "[portal address, unreadable]"
     kind = "url" if is_url_shaped(url) else "not a url"
     return f"[out of scope: {kind}, {len(url)} chars]"
 
@@ -230,7 +230,7 @@ def first_run_span(samples: Sequence[Tuple[float, bool]]) -> Optional[Span]:
 
 
 def arn_visibility(uia: Sequence[Tuple[float, frozenset]], ocr: Sequence[Tuple[float, frozenset]],
-                   flashes: Sequence[Tuple[float, str, frozenset]], t0: float) -> List[str]:
+                   t0: float) -> List[str]:
     """How long each ARN-shaped token was visible to each channel. Tokens are numbered in order of
     first sight and never printed; an OCR misread therefore shows up as its own token."""
     tokens: Dict[str, float] = {}
@@ -238,9 +238,6 @@ def arn_visibility(uia: Sequence[Tuple[float, frozenset]], ocr: Sequence[Tuple[f
         for t, found in channel:
             for tok in found:
                 tokens[tok] = min(tokens.get(tok, t), t)
-    for t, _kind, found in flashes:
-        for tok in found:
-            tokens[tok] = min(tokens.get(tok, t), t)
     if not tokens:
         return ["no ARN-shaped token was seen by any channel (a filing must be completed during the run)"]
 
@@ -257,8 +254,6 @@ def arn_visibility(uia: Sequence[Tuple[float, frozenset]], ocr: Sequence[Tuple[f
             else:
                 parts.append(f"{name}: first +{span.first - t0:.1f}s, visible {span.last - span.first:.2f}s "
                              f"(+- {interval(channel):.2f}s sample interval)")
-        hits = [t for t, _k, found in flashes if tok in found]
-        parts.append(f"FlashWatcher: caught +{min(hits) - t0:.1f}s" if hits else "FlashWatcher: did not catch it")
         out.append(f"ARN-{n}: " + "; ".join(parts))
     return out
 
@@ -450,7 +445,7 @@ def working_set_mb(pid: int) -> Optional[float]:
 
 
 def browser_names() -> Tuple[str, ...]:
-    from core.vsdc.vsdc_router import BROWSER_EXE_NAMES
+    from core.capture.windows import BROWSER_EXE_NAMES
     return tuple(BROWSER_EXE_NAMES)
 
 
@@ -593,7 +588,7 @@ def document_values(ctx: ComCtx, hwnd: int) -> List[Dict[str, Any]]:
 def document_subtree_lines(ctx: ComCtx, hwnd: int, index: int, value: str, limit: int) -> Tuple[int, List[str]]:
     """(element count, first `limit` lines) of one Document's cached subtree, the way the app's
     reader lists it. Used for the PDF viewer sample only."""
-    from core.sgt_i import uia_nodes
+    from core.capture import uia_nodes
     uia, client = ctx.uia_objects()
     root = uia.ElementFromHandle(hwnd)
     cond = uia.CreatePropertyCondition(client.UIA_ControlTypePropertyId, CT_DOCUMENT)
@@ -633,8 +628,8 @@ def foreground_portal(worker: ComWorker) -> Optional[Win]:
         url = worker.call(lambda ctx: window_url(ctx, hwnd), timeout=5.0)
     except ProbeTimeout:
         return None
-    from core.vsdc import vsdc_scope
-    return Win(hwnd, exe, pid, url) if url and vsdc_scope.is_in_scope_url(url) else None
+    from core.capture import scope as sgt_scope
+    return Win(hwnd, exe, pid, url) if url and sgt_scope.is_in_scope_url(url) else None
 
 
 def _countdown(seconds: int) -> None:
@@ -658,7 +653,7 @@ def probe_doc_url(args: argparse.Namespace, rep: Report) -> int:
     if not wins:
         rep.line("No browser window is open. Open Edge, Chrome and Firefox on a portal page and run again.")
         return 1
-    from core.vsdc import vsdc_scope
+    from core.capture import scope as sgt_scope
     worker = ComWorker(mta=False)
     verdict: Dict[str, List[int]] = {}      # exe -> [on-screen docs, url-shaped, in scope, bar agrees]
     for n, w in enumerate(wins, 1):
@@ -677,7 +672,7 @@ def probe_doc_url(args: argparse.Namespace, rep: Report) -> int:
             rep.line("  no Document element found")
         for i, d in enumerate(docs):
             shaped = is_url_shaped(d["value"])
-            scope = bool(shaped and vsdc_scope.is_in_scope_url(d["value"]))
+            scope = bool(shaped and sgt_scope.is_in_scope_url(d["value"]))
             agree = "n/a" if not (bar and shaped) else ("yes" if urls_agree(bar, d["value"]) else "NO")
             rep.line(f"  document {i + 1}: on-screen={'no' if d['offscreen'] else 'yes'}  framework={d['framework'] or '?'}"
                      f"  value={'empty' if not d['value'] else describe_url(d['value'], scope)}"
@@ -717,7 +712,7 @@ def _pdf_sample(rep: Report, worker: ComWorker, hwnd: int, index: int, value: st
 def _use_mta_pool() -> None:
     """Make the app's own read worker (vsdc_uia_text._POOL) an MTA thread, replacements included."""
     import comtypes
-    from core.vsdc import vsdc_uia_text as u
+    from core.capture import uia_text as u
 
     def init_mta():
         comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
@@ -730,7 +725,7 @@ def _use_mta_pool() -> None:
 
 
 def _worker_apartment() -> str:
-    from core.vsdc import vsdc_uia_text as u
+    from core.capture import uia_text as u
 
     def ask():
         kind, qualifier = ctypes.c_int(), ctypes.c_int()
@@ -743,8 +738,8 @@ def _worker_apartment() -> str:
 def probe_read_timing(args: argparse.Namespace, rep: Report) -> int:
     if args.two_windows:
         return _two_windows(args, rep)
-    from core.sgt_i import uia_nodes
-    from core.vsdc import vsdc_uia_text as u
+    from core.capture import uia_nodes
+    from core.capture import uia_text as u
     if args.mta:
         _use_mta_pool()
     rep.section(f"read-timing{' --mta' if args.mta else ''}: {args.minutes} min, one read pair every {args.every:g} s")
@@ -810,8 +805,8 @@ def _read_pair(win: Win, u: Any, uia_nodes: Any) -> Dict[str, Any]:
 
 def _two_windows(args: argparse.Namespace, rep: Report) -> int:
     """R9: two portal windows of one browser process, read one after the other and then both at once."""
-    from core.sgt_i import uia_nodes
-    from core.vsdc import vsdc_scope
+    from core.capture import uia_nodes
+    from core.capture import scope as sgt_scope
     rep.section(f"read-timing --two-windows: {args.minutes} min, one round every {args.every:g} s")
     rep.line("Open two windows of the SAME browser, both on portal pages (the heaviest pages you have), "
              "neither minimised, both visible.")
@@ -823,7 +818,7 @@ def _two_windows(args: argparse.Namespace, rep: Report) -> int:
             url = url_worker.call(lambda ctx: window_url(ctx, w.hwnd), timeout=5.0)
         except ProbeTimeout:
             continue
-        if url and vsdc_scope.is_in_scope_url(url):
+        if url and sgt_scope.is_in_scope_url(url):
             by_pid.setdefault((w.pid, w.exe), []).append(w)
     pair = next((ws[:2] for ws in by_pid.values() if len(ws) >= 2), None)
     if pair is None:
@@ -945,13 +940,11 @@ def probe_gate(args: argparse.Namespace, rep: Report) -> int:
 # ---- probe: toast -----------------------------------------------------------------------------
 
 def probe_toast(args: argparse.Namespace, rep: Report) -> int:
-    from core.sgt_i import uia_events
-    from core.vsdc import vsdc_uia_text as u
-    rep.section(f"toast: {args.minutes} min, a UIA sample every {args.tick:g} s (+ OCR + FlashWatcher)")
+    from core.capture import uia_text as u
+    rep.section(f"toast: {args.minutes} min, a UIA sample every {args.tick:g} s (+ OCR)")
     rep.line("Run during a real filing. Nothing is submitted by this tool; ARN-shaped tokens are only numbered.")
     _countdown(args.delay)
     url_worker = ComWorker(mta=False)
-    watcher = uia_events.FlashWatcher(echo=lambda s: rep.line(f"  FlashWatcher: {s}"))
     state = {"hwnd": 0}
     stop = threading.Event()
     ocr_samples: List[Tuple[float, frozenset]] = []
@@ -963,7 +956,6 @@ def probe_toast(args: argparse.Namespace, rep: Report) -> int:
     uia_samples: List[Tuple[float, frozenset]] = []
     ticks: List[float] = []
     lines_seen: List[int] = []
-    flashes: List[Tuple[float, str, frozenset]] = []
     tab_changes = url_changes = skipped = unreadable = 0
     last_tab = last_url = None
     start = time.monotonic()
@@ -993,16 +985,12 @@ def probe_toast(args: argparse.Namespace, rep: Report) -> int:
                 if last_url is not None and key != last_url:
                     url_changes += 1
                 last_tab, last_url = tab, key
-                watcher.watch(win.hwnd, key)
-                for f in watcher.take(win.hwnd):
-                    flashes.append((f.ts, f.kind, frozenset(arn_tokens(f.lines))))
             slot += args.tick
             _sleep_until(slot)
     except KeyboardInterrupt:
         rep.line("(stopped early)")
     finally:
         stop.set()
-        watcher.stop()
     rep.line("")
     rep.line("SUMMARY")
     gaps = [b - a for a, b in zip(ticks, ticks[1:])]
@@ -1015,13 +1003,10 @@ def probe_toast(args: argparse.Namespace, rep: Report) -> int:
     else:
         rep.line(f"  OCR scans={len(ocr_samples)}  ms median/p95/max={median(ocr_ms):.0f}/{pctl(ocr_ms, 95):.0f}/"
                  f"{max(ocr_ms, default=0):.0f}")
-    kinds = {k: sum(1 for _t, kk, _a in flashes if kk == k) for k in {kk for _t, kk, _a in flashes}}
-    rep.line(f"  FlashWatcher batches={len(flashes)} {kinds or ''} with an ARN-shaped token="
-             f"{sum(1 for _t, _k, found in flashes if found)}  disabled={watcher.disabled or 'no'}")
     rep.line("ARN visibility (times are seconds since the probe started):")
-    for ln in arn_visibility(uia_samples, ocr_samples, flashes, start):
+    for ln in arn_visibility(uia_samples, ocr_samples, start):
         rep.line("  " + ln)
-    rep.line("Fill in blueprint section 12: how long each ARN was visible by UIA vs OCR, and whether FlashWatcher caught it.")
+    rep.line("Fill in blueprint section 12: how long each ARN was visible by UIA vs OCR.")
     return 0
 
 
@@ -1033,10 +1018,10 @@ def _ocr_loop(state: Dict[str, int], stop: threading.Event, samples: List[Tuple[
         from core.vsdc.vsdc_ocr import VSDCOcrEngine
         engine = VSDCOcrEngine()
         if not engine.is_available:
-            rep.line("  OCR is not available on this PC - UIA and FlashWatcher only")
+            rep.line("  OCR is not available on this PC - UIA only")
             return
     except Exception as e:
-        rep.line(f"  OCR could not start ({type(e).__name__}) - UIA and FlashWatcher only")
+        rep.line(f"  OCR could not start ({type(e).__name__}) - UIA only")
         return
     while not stop.is_set():
         hwnd = state["hwnd"]
@@ -1056,7 +1041,7 @@ def _ocr_loop(state: Dict[str, int], stop: threading.Event, samples: List[Tuple[
 # ---- probe: switches --------------------------------------------------------------------------
 
 def probe_switches(args: argparse.Namespace, rep: Report) -> int:
-    from core.vsdc import vsdc_uia_text as u
+    from core.capture import uia_text as u
     rep.section(f"switches: {args.minutes} min, polled every {SWITCH_POLL_SEC:g} s")
     rep.line("Work normally. Only the number of switches is kept: no title, address or page text is read.")
     _countdown(args.delay)
@@ -1107,7 +1092,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tick", type=float, default=FRAME_TICK_SEC)
     p.set_defaults(run=probe_gate)
 
-    p = sub.add_parser("toast", parents=[common], help="how long an ARN is visible by UIA vs OCR, and FlashWatcher")
+    p = sub.add_parser("toast", parents=[common], help="how long an ARN is visible by UIA vs OCR")
     p.add_argument("--minutes", type=float, default=10)
     p.add_argument("--tick", type=float, default=TOAST_TICK_SEC)
     p.add_argument("--no-ocr", action="store_true")

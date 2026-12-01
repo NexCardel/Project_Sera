@@ -1,7 +1,10 @@
 # SDIS rework experiments: progress and open problems
 
-Last updated: 2026-11-13 (experiment 5, the three finders run on the recorder corpus: section 6.8, not
-yet reviewed by the owner). Before that: 2026-10-17 (experiment 4, container shapes over the whole page,
+Last updated: 2026-11-29 (maxPage built as a pre-dev tool: section 6.11.5). Before that: 2026-11-28
+(experiment 6, pairing by position vs serial order: section 6.10; the maxPage concept: section 6.11). Before that: 2026-11-25 (card match, match groups and group decode; the page map and comp page pages;
+the changelog; page diff and client diff; the arrangement experiment removed: section 6.9). Before that:
+2026-11-13 (experiment 5, the three finders run on the recorder corpus: section 6.8, not yet reviewed by
+the owner); 2026-10-17 (experiment 4, container shapes over the whole page,
 plus the table and geometry measurements: section 6.7). This file is written to be read **on its own**: it does not assume access to the
 repository. File names are given only so that the owner can find things; a reader does not need to open
 them. It holds no client values (counts, shapes and pixel numbers only).
@@ -60,13 +63,22 @@ the snapshots of one visit to one page. In experiment 1 the snapshots of a captu
 | 1 | **Comp page** | All snapshots of one capture are merged into one page. An anchor page is fixed once the loaded page sits still for a poll. Nodes that appear later are attached at the end, and nodes that leave keep `present = false`. Every node keeps the list of values it showed (`values`). | Built, committed (2026-10-07) |
 | – | **UIA renderer** | Draws a raw UIA read as an HTML page from the screen boxes only, so a person can see what the engine sees. Pre-dev tool only. | Built |
 | 2 | **Cards and rows, tree method** | In the UIA tree, siblings are grouped by likeness: Jaccard similarity of their element-type signatures ≥ θ. Each group is cut into slots, cards are paired across clients by a name slot, and lists are compared by template. | Built, reviewed and fixed 2026-10-11 |
-| 3 | **Arrangement ("packing pattern")** | Ignores the tree. The leaf elements and the direction from each leaf to the next form a string, and repeats in that string are the cards. | Designed and prototyped 2026-10-12/15. **Built 2026-10-16** (WP1–WP5, pre-dev). Works on the ITR cards; **finds no tiles on the real GST dashboard**. See section 6.6. |
+| 3 | **Arrangement ("packing pattern")** | Ignores the tree. The leaf elements and the direction from each leaf to the next form a string, and repeats in that string are the cards. | Designed and prototyped 2026-10-12/15. **Built 2026-10-16** (WP1–WP5, pre-dev). Works on the ITR cards; **finds no tiles on the real GST dashboard**. See section 6.6. **Removed 2026-11-25** (section 6.9.5). |
+| 4 | **Container shapes / record sets from boxes** | Every container outlined; record sets are lined-up boxes whose contents match. | Built 2026-10-17, record set rule changed 2026-11-16. Section 6.7. |
+| 5 | **The three finders on the recorder corpus** | Shape, tree and arrangement run on 17,609 production reads. | Run 2026-11-13. Section 6.8. |
+| – | **Card match, groups, decode** | Compares the cards of a record set node by node; groups and generalizes them. | Built 2026-11-16 to 11-25. Section 6.9.1. |
+| – | **Page map, comp page pages, changelog** | A comp page over time; one link showing several screens; reads stored as diffs. | Built 2026-11-19 to 11-24. Sections 6.9.2-6.9.3. |
+| – | **Page diff, client diff, page structure file** | The same link for two clients: what differs, and why. | Built 2026-11-25. Section 6.9.4. |
+| 6 | **Position vs serial pairing** | Two clients' nodes paired by boxes, by order, or both, scored on blinded sure pairs. | Run 2026-11-26. Section 6.10. |
 
-Pre-dev tests: 71 pass (cards 29, render 16, align 26). One cards test fails for an unrelated reason
-(P-X1, section 7).
+Pre-dev tests (2026-11-25): 156 test functions in 11 files (`tests/test_class_diff_*.py`). Not run for
+this note. The October count was 71 pass (cards 29, render 16, align 26), with one cards test failing for
+an unrelated reason (P-X1, section 7).
 
 **What a comp page node holds** (the input to every method): `id`, `parent`, `depth`, `type`, `text`,
-`key` (a path such as `Group[2]/Text[1]`, with sibling counters), `loose` (the key without counters),
+`key` (an 8-character ID of a path such as `Group[2]/Text[1]`, with sibling counters; since 28 Nov the
+path itself sits once in the file's `paths` table and `keys.path_of(key)` gives it back), `loose` (the
+path with element types only),
 `cls`, `values` (every text it showed), `present`, `left` / `came_back` (snapshot counts), and the raw
 UIA fields (`rect` = screen box, automation `id`, `role`, `aria`, and so on).
 
@@ -266,10 +278,10 @@ siblings under one parent.
   every container of the same shape (strict or loose) with a count; `[` and `]` walk to the parent and
   child; a click pins the highlight. A toggle hides wrappers that hold fewer than 2 texts.
 - `shape_map.py`: a wireframe map (text boxes as grey bars, never their text) and these inference rules:
-  - **record set:** a shape with 2+ instances that do not contain each other and each hold 2+ texts. The
-    members must be **alike** (fewest texts ≥ `LIKE` × most texts), and the set must not sit inside
-    another record set. `LIKE = 0.5` is **provisional, not measured**. It stops a generic layout wrapper
-    (a Bootstrap `row` of 3 texts beside one of 23) from swallowing the real records inside it.
+  - **record set** (changed 16 Nov, see "Record sets from boxes" below; the rule before that was: a
+    strict shape with 2+ disjoint instances of 2+ texts whose text counts are alike, `LIKE = 0.5`):
+    2+ containers of 2+ texts whose **boxes line up** and whose **contents match**, not inside another
+    record set. No type, id or class is read to find them.
   - **layout:** column, row, grid or scattered, with the gaps between neighbours and the size spread.
   - **parts and nested lists:** repeated shapes inside the members, counted per member. 1 per member is a
     part, k per member is a nested list, anything else "varies" (optional or a list). They are nested as
@@ -309,6 +321,34 @@ them.
 Each geometry signal fails where the other works. Neither beats shapes, so geometry is kept only as a
 possible check.
 
+**Record sets from boxes (16 Nov, after the card match).** The strict shape failed on the GSTR-1 page
+(capture 124102): the page title, 6 taxpayer fields and the 13 return tiles are all a classless `Group` in
+a classless `Group`, so they were one "record set" of 20, scattered, card match 43.9 %. The record set rule
+is now:
+- **Line up:** two boxes are in one column (same left edge and width, one below the other) or one row
+  (same top and height, side by side), within `TOL`. The size **along** the line is free, which is what
+  the same-size signal above lacked: ITR cards of 344 and 365 px stay together. A grid links both ways.
+- **Match inside:** a lined-up pair is linked only when `card_match.structural_score` ≥ `MATCH_MIN`. It is
+  the card match with every plain text read as one kind, so a date field and a name field are the same
+  structure. `MATCH_MIN = 50` is **provisional**: on the two pages measured, lined-up pairs score either
+  ≤ 41.6 or ≥ 60 (GSTR-1: 169 pairs, none between 42 and 80; ITR status: 681 pairs, none between 40 and 60).
+- **Sets** are the groups of linked boxes. Of a wrapper and the box in it, the outer one is kept. A set
+  wholly inside another set's members is a part. A set of cards that leaves a card out loses to the part
+  found in every card (the lift then walks back up).
+
+- **In the views window:** a "match inside %" box sends `--match-min` to both shape map views. The page
+  has a "Record sets from boxes" panel (pairs lined up, pairs matched, the highest score turned down) and
+  a "found by boxes: layout, weakest link %" line on each set.
+
+| Page | Before | Now |
+|---|---|---|
+| GSTR-1 (124102) | 20 mixed boxes, 43.9 % | 13 tiles, grid 4x4, 92.2 %; 8 taxpayer fields, grid 2x4 (2 strict shapes), 62.5 %; the 2 header strips (8.3 %) are no longer a set |
+| ITR status (125541) | 5 cards, 99.3 % | the same |
+| ITR status, 12 Oct (121513, 121834) | — | 5 and 4 cards, 99.3 % and 97.0 % |
+
+Not checked: the GST dashboard tiles and the bank cards in the table above (those captures are no longer on
+this PC). Their members differ more inside (4-8 and 8-10 texts), so they are the test for `MATCH_MIN`.
+
 **Tables (measured over the whole corpus on this PC: 22,473 reads, 42 page links).** 4,900+ tables
 appear on 9 links, all GST except one Google page.
 - No grid holes and no rows out of page order on any GST table.
@@ -342,7 +382,7 @@ clicks the values to capture.
 **Next.**
 - Run `--outline` and the shape map on pages not seen yet: list pages of short rows, Firefox captures, the
   bank page from a second client.
-- Measure `LIKE` from the gap in the members' text ratios.
+- Measure `MATCH_MIN` on more pages, first the GST dashboard tiles and the bank cards (contents differ).
 - Fix the three table gaps.
 - Draft the picker Part.
 
@@ -408,6 +448,399 @@ experiment 4 relied on ids).
 3. Decide whether the recorder should store class names.
 4. Write the picker as a blueprint Part before any build.
 
+### 6.9 Card match, page tools and differential analysis (2026-11-16 to 11-25)
+
+All of this is pre-dev (`tools/pre_dev/class_diff/`, plus `core/uia_render/render.py` for drawing). The
+production engine `core/sdis/` was not changed. The record finder is the shape map (experiment 4, record
+sets from boxes). This section looks **inside** the record sets and compares **two clients**. That is
+the "pick" step of the propose, pick, prove direction in section 6.8, built before its blueprint Part
+was written.
+
+#### 6.9.1 Card match: how alike the cards of one record set are (`card_match.py`)
+
+**Card match (16 Nov, `1fd956e`).** Each card is cut into its leaves (drawn texts, plus drawn boxes with
+no text such as an icon button) in page order. Each leaf gets a **kind** (a control: button, link, edit,
+combo, check, radio, image; or for plain text its value type from `core/sdis/labels.value_type`: text,
+number, date, period, amount, code and so on) and a **path** (its key below the card, without `[n]`
+counters). Two cards are compared in layers, each giving a percentage:
+1. **composition:** node counts per kind, Σ min(count A, count B) / max(nodes A, nodes B);
+2. **adjacency:** the leaves are aligned in page order (longest common subsequence, same kind needed,
+   same path preferred). Each aligned pair scores 1/3 each for the same path, left neighbours aligned
+   and right neighbours aligned.
+
+**Overall** = the mean of the layers. The equal weights are **provisional, not measured**. More layers can be
+added as one function each. `structural_score` is the same match with every plain text read as one kind;
+the record set rule uses it (`MATCH_MIN`, section 6.7).
+
+**Shared structure.** The medoid card (the one that matches the others best) is the reference. Each of its
+leaves becomes a **slot**, with the number of cards it was found in, and whether its text is the same in
+all cards (label) or differs (value). A value's label is the nearest same-text slot before it in the same
+block (the card's direct child). Leaves no slot took are **extras**, grouped by (kind, path). Nothing
+returned holds a text.
+
+**Match groups (19 Nov, `a9ba341`).** Two cards of a set are linked when their pair is ≥ `GROUP_MIN`,
+and a group is every card reached over links (transitive). `GROUP_MIN` was 80 %, and **dropped to 50 % on
+24 Nov. Neither value was measured.** This splits a set whose cards hold different contents (GST tiles
+with and without a status) into groups that are each alike.
+
+**Card match view in the render (19 Nov).** `render.py --cards` outlines every card of every record set
+and makes slot nodes pickable. A pick lights the same slot in every card, and a bar lists the picks to
+copy. This is the first click-to-pick prototype for records.
+
+**Group structure (24 Nov, `4a53476`).** `group_structure()` gives each match group a **generalized card**:
+each slot sits at the lower median box (x, y, w, h relative to the card) of its copies, with a jitter
+(how far the copies stray). The shape map's "Group structure" tab draws it beside each card of the group.
+Slots are coloured by role, dashed when they are not in every card, and extras are orange. Hovering a slot
+lights it in every card.
+
+**Group decode (25 Nov, `dbd7f1d`).** `decode_group()` / `decode_groups()` read each match group as a
+skeleton:
+- **core slots with generalized element paths**, so a class or id that drifts, or an extra wrapper in one
+  card, does not split a slot;
+- a second pass pairs **compatible kind shifts**, the same slot read as another value type;
+- **anomalies** in 1 or 2 cards: missing slots, extra elements, kind shifts, path drifts, card shape
+  differences;
+- each smaller group is **diffed against the largest (primary) group**.
+
+The shape map has a "Group decode" view for it, with an **Example** column.
+
+**Privacy note (open).** The Example column shows a node's latest text, so a shape map HTML page now
+holds client values. It stays in the git-ignored `output/` folder. The shape map module text still says
+its HTML "never" draws text, and should be corrected or the column made opt-in.
+
+#### 6.9.2 The comp page over time (`snapshot_diff.py`, `comp_map.py`)
+
+**Page map (19 Nov, `e399100`).** Each comp node now records the snapshots it was on (`seen` runs) and its
+text at each change (`steps`). That is enough to rebuild the page at any snapshot. `comp_map.py` draws the
+comp page with the renderer's looks and adds time, for a reader who is not technical:
+- **Everything:** every item, coloured by its story (there from the start, appeared later, went away,
+  came back, value changed). Items that went away are drawn faded behind the live page, so a closed popup
+  no longer covers it.
+- **At a moment:** a slider and Play.
+- **What happened:** a plain-words timeline.
+- **Click an item:** a plain card for that item.
+
+Comp files from before 19 Nov are rebuilt from their capture when it is still on the PC. Otherwise their
+times are marked approximate. This makes hover popups (bug 15) easy to see by eye, but **it does not fix
+them**: a popup open for the whole capture still looks like content.
+
+**Comp page pages (21 Nov, `aaf4251`).** One link can show several screens (a single-page app moving to its
+next step, search results filling the area under a form). Once the anchor page is fixed, a snapshot starts
+**page 2, 3...** of the same comp page when at least `SPLIT_SHARE` = 20 % of its texts, and at least
+`MIN_PAGE_TEXTS` = 10, are new to the current page. It goes **back** to an earlier page when more than
+`BACK_SHARE` = 50 % of those new texts match that page. Parts that stay (header, menu) are on every page
+they showed on. Each node lists `pages` and `present_pages`. `render.py` draws one section per page. The
+page map, shape map and card match read the whole comp page as one doc, so no node is lost. **The three
+cut-offs are not measured** (rule 3).
+
+#### 6.9.3 Changelog: every read stored as only what changed (`changelog.py`, 24 Nov, `d6d947e`)
+
+Keeping every read of every client page costs **300 to 400 MB a day**. A changelog keeps a page's first
+read in full and every later read as diffs. **Replay gives back every read exactly** (same fields, order
+and values).
+- One JSON line per read. A thread is one session (one client) on one link.
+- Diff ops per doc: unchanged run, field patch (`~`), gone (`-`), new (`+`).
+- Nodes are matched with `difflib` on their content **without** name, value, box and parent. So a block
+  that appears above a value does not renumber the value, and a changed text is a patch, not gone plus new.
+- It is crash-safe: a cut-off last line is skipped, and a restarted writer carries on as if it never
+  stopped.
+- Nothing is judged at storage time, so a better compare algorithm later never finds the stored data
+  wrong.
+
+`key_probe.py` writes `reads_<start>.jsonl` and `changelog_<start>.jsonl` for every capture and checks the
+replay at the end (`--no-changelog` skips it). The views window had a changelog view for one day; it was
+dropped on 25 Nov, but `changelog.py FILE` still makes the page. This is an answer to **P-X2** (keep
+snapshots or not): keep all of them, at diff size. **The size saving on real captures is not recorded
+here yet.**
+
+#### 6.9.4 Differential analysis: one link, two clients
+
+**Page diff (25 Nov, `ac010bb`).** `page_diff.py` takes two clients' comp pages, captures or reads (or session
+stamps with `--page`) and writes a `.txt` report of every difference that `compare.py`'s pairing finds:
+- values that differ, with their labels;
+- texts on one side only, grouped into blocks by box;
+- moved texts, listed but never counted as data;
+- page facts that differ.
+
+It ends with a summary of counts and the most significant differences. No new matching was invented. The
+views window gained a **Differential analysis** panel: client A is the picked file, and client B defaults
+to the same page from another session.
+
+**Client diff (25 Nov, `e48ac18`).** `client_diff.py` pairs **every** node of the two comp pages, containers
+included (align.py: shape and text anchors, then shape between anchors, then moved blocks). It reports
+two vectors.
+- **Vector 1, the node changes:**
+  - **only on A or only on B**, counted as blocks: one more card is one change, not twelve;
+  - **property:** role, required, disabled or present differs;
+  - **moved:** more than `TOL` px against its nearest boxed ancestor, and only when nothing explains it
+    (a longer name or an extra line above it is not a move).
+- **Every vector 1 change goes through the repetition finders**, in this order:
+  1. record sets, sibling groups or table rows on its own client;
+  2. same-shape siblings under paired parents, counted unequally;
+  3. a block that structurally matches a card of a record set (≥ `MATCH_MIN`).
+
+  A match gives **"more of the same: A has n, B has m"**. Nothing matched gives **"page structure"**.
+- **Vector 2, the value changes:** a paired text that differs, or a value-like property (value, help,
+  desc, aria) that differs, each with its label and whether it sits in a card.
+
+**Page structure file (`page_structure.py`).** The "page structure" nodes are added to
+`output/structure_<page>.json`: id = node shape + block shape, `seen` (which comparisons),
+`clients` (masked), `picked`. It holds **no client values**, and the same input gives the same bytes. The
+views window's **Page structure...** button is a picker: tick nodes and save. The page map marks these
+nodes with a dashed frame, solid once picked. This is the second click-to-pick prototype, for non-repeating
+datapoints. It covers part of label vs value outside groups (bug 11) and of P15.
+
+#### 6.9.5 Removed: the arrangement experiment (25 Nov, `ed1c1fd`)
+
+`arrange.py`, `compare.py --arrange`, `render.py --arrange` and their tests (about 1,500 lines) were
+removed. The views window had already lost its "groups" and "arrangement" views on 21 Nov, when card
+match replaced them. Experiment 3 is closed: section 6.8 found it the weakest finder, and lining up slots
+inside a record is now card match's job. The tree finder (`cards.py`) stays, because `client_diff.py`
+uses its sibling groups as a repetition finder.
+
+#### 6.9.6 Cut-offs in use, and how they were set
+
+| Cut-off | Value | Where | Measured? |
+|---|---|---|---|
+| `TOL` | 4 px | shape_map line-up, client_diff moves | from experiment 3 (two ITR pages) |
+| `MATCH_MIN` | 50 % | record set link, client_diff finder 3 | provisional: two pages, empty band 42-80 and 40-60 (section 6.7) |
+| `GROUP_MIN` | 50 % (was 80 %) | match groups | **no** |
+| layer weights | equal | card match overall | **no** |
+| `SPLIT_SHARE` / `MIN_PAGE_TEXTS` / `BACK_SHARE` | 20 % / 10 / 50 % | comp page pages | **no** |
+
+#### 6.9.7 Where experiment 5's "next" list stands
+
+1. Corpus adapter (type names, `aid`): **not done.**
+2. Why recording stopped after 11 Oct: **not checked.**
+3. Class names in the recorder: **not decided.** Group decode now tolerates class and id drift, which
+   makes class names less needed.
+4. Picker blueprint Part: **not written.** Two picker prototypes exist instead: slot picks in
+   `render.py --cards` (records) and the page structure picker (non-repeating nodes).
+
+#### 6.9.8 Next
+
+- Measure `GROUP_MIN`, the card match layer weights and the comp page page cut-offs on real captures,
+  or remove them (rule 3).
+- Run card match, group decode and client diff on the GST dashboard tiles and the bank cards from two
+  clients. Their contents differ, so they are the real test of match groups.
+- Record the changelog's size saving on a day of real captures, and decide P-X2.
+- Fix the shape map privacy note (the Example column).
+- Write the picker blueprint Part, from the two prototypes, together with the "prove" step (run a picked
+  rule over the whole corpus before it is saved).
+
+### 6.10 Experiment 6: pairing by position or by serial order? (2026-11-26)
+
+**The question (SDIS v2, concept 3).** Can two clients' pages be paired by the nodes' screen boxes (what the
+rendered page shows), and is that better than the serial pairing `core/sdis/align.py` does (shape and text,
+in page order)? The rendered HTML is drawn from the UIA `rect` fields, so it holds nothing the JSON lacks.
+The real question is geometry against order. Script: `exp_geo_vs_serial.py` (pre-dev). Test:
+`tests/test_class_diff_geo_vs_serial.py` (harness only, 5 pass).
+
+**Truth with no hand labelling ("leave anchors out").** There are two truth sets:
+- **Page-unique texts:** a text leaf whose (shape, text) occurs once on each page, present and boxed on both,
+  is paired with its twin.
+- **In-card look-alikes:** the case P15 lives in. Twin cards are cards whose page-unique texts (the card key)
+  all fall in one card on the other page. Inside twin cards, a text unique within the card but repeated on
+  the page (a label in every card) is paired with its twin.
+
+The truth is split into 5 folds. Each fold's texts are **blinded**: on A "x" + the text's pattern, on B
+"y" + the pattern. So they never match as text but keep their value type, which is what a differing client
+value looks like. Every method pairs the whole page, and only blinded nodes are scored.
+
+**Methods.** A same element type is required by every geometric method.
+- **serial:** align + pair_moved with `_column` off.
+- **serial+col:** as shipped.
+- **serial+y:** the anchor-relative Y term from exp_anchor_y, W = 1.
+- **geo-abs:** boxes against the page's first node, closest first (greedy).
+- **geo-shape:** geo-abs, but a pair must also share its shape.
+- **geo-anchor:** offset from the nearest unique-text anchor, carried to the anchor's twin.
+- **serial+rescue:** as shipped, then only serial's leftovers are paired by geometry (same shape, offset
+  from the nearest serially paired node).
+
+**Data.** Every local capture: 3 ITR itrStatus pages (2 Edge, 1 Chrome) and 2 GSTR-3B pages (Chrome, 2
+clients by GSTIN). That is 8 directed pairs, 314 page-unique and 175 in-card truth pairs. `client_ids`
+returns nothing on the ITR pages, so their clients are unconfirmed. Section 6.3 says the two Edge captures
+are two clients.
+
+| Method | Page-unique (314) | of which shifted > 4 px (170) | In-card look-alikes (175) | of which shifted (130) | Wrong / unpaired (all) | ms per run |
+|---|---|---|---|---|---|---|
+| serial | 98.7 % | 98.8 % | 96.6 % | 95.4 % | **0** / 10 | 5-22 |
+| serial+col (as shipped) | 98.7 % | 98.8 % | 96.6 % | 95.4 % | 0 / 10 | 5-22 |
+| serial+y | 98.7 % | 98.8 % | 96.6 % | 95.4 % | 0 / 10 | 5-23 |
+| geo-abs | 77.1 % | 57.6 % | 55.4 % | 40.0 % | 133 / 17 | 80-510 |
+| geo-shape | 99.4 % | 98.8 % | 56.6 % | 41.5 % | 78 / 0 | 180-1000 |
+| geo-anchor | 99.0 % | 98.2 % | 79.4 % | 72.3 % | 35 / 4 | 75-460 |
+| **serial+rescue** | **100 %** | 100 % | **100 %** | 100 % | 0 / 0 | 9-44 |
+
+**Reading.**
+- **Pure geometry is not usable.** It is perfect where nothing shifted (100 % on every unshifted pair). But
+  about half the truth pairs shifted by more than 4 px between clients or browsers. On shifted look-alikes
+  geometry picks the **neighbouring card**: the wrong partner sits 367-389 px from the twin, one card step.
+  Its failures are **wrong pairs** (silent errors). Serial's failures are **unpaired** (an honest "not
+  found").
+- **For page-unique (fixed) nodes the two are equal** once geometry is told the shape (99.4 % vs 98.7 %). So
+  for fixed nodes geometry is a valid second witness, not a replacement.
+- **The geometric tie-breaks in the shipped align never changed a pair:** `_column` and the anchor-Y term
+  gave the same pairs as no geometry at all. This agrees with the anchor-Y result in section 6.7.
+- **Serial first, geometry for the leftovers** paired all 489 truth pairs with no error, at about twice
+  serial's time.
+- **Speed.** Serial is the cheapest. The geometric methods here are naive all-pairs greedy in pure Python. A
+  spatial index would cut their cost, but not below serial's.
+
+**Not yet proved, so not built.**
+- **Over-pairing.** serial+rescue pairs every leftover of the smaller page: 429 pairs where serial made 409.
+  The truth sets only hold nodes that have a twin, so a pair forced between two nodes that are each truly
+  one-sided (an extra card on A, an unrelated notice of the same shape on B) is never scored.
+- **A guard needs a measured rule.** The rescue needs either a measured distance cut-off (rule 3) or a
+  structural guard: pair a leftover only under parents that are already paired. That needs a real page
+  pair where both sides hold one-sided content of the same shape.
+- **The sample is small.** It is 2 links and at most 3 sessions per link, with no Firefox, no GST dashboard
+  tiles and no bank cards.
+
+### 6.11 maxPage, one picker page per link (designed 2026-11-28, built 2026-11-29)
+
+6.11.1 to 6.11.4 record the owner's design and the decisions taken with it. 6.11.5 says what was built,
+where the build had to settle something the design left open, and what is still open. **Nothing is
+measured yet.**
+
+**The problem.** The picker must show the owner one page per link to pick datapoints from. Clients'
+copies of a link differ: one client has fields, cards or a whole section another lacks. Picking from one
+client's page misses what only other clients have. Picking from a merged page risks the capture worker
+taking a node from a page that does not truly hold that field.
+
+**The idea (owner's).** Each link has one **maxPage**: the fullest structure seen for it across clients.
+The first capture of a link becomes its maxPage. A later client whose page holds the same nodes plus
+extras replaces it. A tree that no earlier page had goes onto a page of its own, not into the main page.
+A capture almost never satisfies "holds every node" literally (an empty optional field, a status shown
+only to some clients), so the rule works piece by piece, as below.
+
+#### 6.11.1 How a capture is folded in
+
+Every comparison is on **structure only**: shape, path and labels. Values are blinded, as in experiment
+6. The steps run in this order:
+
+1. **Repeating elements first.** Card detection and group structure (section 6.9.1) reduce every record
+   set (cards, table rows) to one **generalized card** per match group. maxPage holds the skeleton, never
+   the copies, so 3 cards against 30 is no difference. Doing this first removes the largest source of
+   false "extras". A record set with several match groups (GST tiles with and without a status) is one
+   card with a primary group plus variant groups: the same front/back split as the page (6.11.2), one
+   level down.
+2. **Layers out.** Menus and popups drawn over the page (`find_layers`, section 6.9.2) are not page
+   structure. They are left out, so a client with a menu open does not grow maxPage.
+3. **Fixed elements.** Page-unique nodes are paired by serial + rescue (section 6.10: all 489 truth pairs
+   paired, no error).
+4. **Dynamic elements.** What is still unpaired is sorted:
+
+| Unpaired | Rule | Effect |
+|---|---|---|
+| maxPage node the capture lacks | stays; count the clients that lacked it | **optional** flag ("on the page for 4 of 6 clients"); the picker can warn the datapoint may be absent |
+| capture extra, **anchored** (parent paired, and at least one paired neighbour) | added into maxPage at that spot; the paired neighbours fix its place | shown in place, marked "some clients only" |
+| capture extra, **unanchored** (parent not paired) | goes to a separate backend page (variant), recording what it attaches to | its own page; expected to be rare |
+
+When a capture holds the whole maxPage, it becomes the **base drawing**: a real page with the most
+content. Extras from other clients are drawn at their anchor from the capture they came from. So the
+picker only ever shows geometry that was really captured, never an invented layout.
+
+#### 6.11.2 Backend and frontend
+
+- **Backend maxPage:** one link can hold **several pages (variants)**, one for each kind of node tree
+  the link really gives. Each variant is a real structure built from real captures.
+- **Frontend maxPage:** the one page the user sees and picks from. It is the primary tree plus the rarer
+  nodes, shown in place where they are anchored.
+
+This keeps the fields JSON unambiguous, and the capture worker never takes a node from a tree that does
+not hold that field.
+
+#### 6.11.3 Decisions
+
+1. **Frontend-to-backend mapping is automatic.** A pick is stored once, against the frontend node, with a
+   map `{variant: node}` for every variant that holds it. The map is not hand-made. It is what the pairing
+   already produces each time a capture is folded in (6.11.1): every paired node gets its variant's entry
+   at no extra cost. Picks are keyed by node shape and path, so they survive a change of base drawing.
+   The parts automation cannot settle alone:
+   - **look-alikes inside cards**: these are mapped through the generalized card's slot, not page order
+     (section 6.10's in-card truth);
+   - **wrong pairs**: these are the over-pairing risk of section 6.10. The guard is the same condition as
+     the anchored rule (parent already paired) and needs the same real page pair to prove it;
+   - **the "prove" step** (section 6.9.8): before a pick is saved, run its map over the whole corpus. A
+     variant where the field resolves to zero or several nodes is reported, not saved.
+2. **The capture worker checks the variant first.** For a live page it first decides which backend
+   variant the page is, then reads only the fields mapped in that variant. **A live page that fits no
+   variant captures nothing and is logged.** It never falls back to the closest variant.
+3. **One rule for "new variant" and "next page".** An unanchored tree making a new variant, and the comp
+   page pages split (`SPLIT_SHARE` / `MIN_PAGE_TEXTS` / `BACK_SHARE`, section 6.9.2), are the same
+   question: is this another screen of the link? They must use one rule, and its cut-offs are measured
+   (rule 3).
+
+#### 6.11.4 Open, and next
+
+- **How rare are unanchored extras?** Count it with `client_diff` on the capture pairs we have: how often
+  one side holds the other whole, and how often the rest is only anchored extras and optional nodes.
+- The variant-check rule (decision 2) needs a measured cut-off: how alike a live page must be to a
+  variant.
+- Folding back: when a new base drawing absorbs a tree that sat on a variant, that variant is rechecked
+  and removed if it is now empty.
+- Privacy: maxPage, its variants and the map hold structure only, no client values (rule 6). The base
+  drawing keeps a real page's boxes, never its texts.
+
+#### 6.11.5 Built (29 Nov, `max_page.py`, pre-dev)
+
+`tools/pre_dev/class_diff/max_page.py` folds each capture of a link into `output/maxpage_<page>.json` and
+draws `maxpage_<page>.html`: the main page, plus one next page per backend variant. Commands: `fold FILE...`
+(comp, capture or `reads_*.jsonl`), `view`, `pick LINK FRONT_ID --name`, and `read FILE` (the capture
+worker's read). Test: `tests/test_class_diff_max_page.py` (17 pass, fictional fixtures).
+
+**As designed:**
+- Repeats are collapsed first: each match group of every repeat (record sets, sibling groups, table rows)
+  is kept as one card, the one with the most leaves, which records how many copies it stood for.
+- Layers are left out (`find_layers`).
+- Pairing is serial, then the guarded rescue.
+- Missing nodes become optional (seen < of), and an extra block with a paired sibling is added inline.
+- A capture that holds the whole variant is its base drawing. Inserted nodes keep an offset from an
+  anchor node, so they follow a new base.
+- Picks are stored once against a frontend id, with a `{variant: node}` map that folding fills in. The
+  prove step runs on every pick after every fold.
+- `read` decides the variant first. A page that fits none reads nothing and is logged. A pick inside a
+  card reads the value in every copy of that card (same path below the card).
+
+**Settled in the build (owner to confirm):**
+1. **Which blocks are new sections.** The design said a new tree is "unanchored" when its parent is not
+   paired. But the topmost node of an extra block always has a paired parent, so that rule never fires.
+   Following the owner's example (the "Refund details" block goes to the next page), a block is a **new
+   section** when nothing beside it is paired, **or** when it alone passes the comp page split rule. The
+   capture becomes a new backend variant when its new sections, together, pass that rule. Below the rule,
+   a section with no paired sibling goes in under its parent, drawn as "loose".
+2. **One rule (decision 3).** The rule is `snapshot_diff`'s own `SPLIT_SHARE` (20 %) and `MIN_PAGE_TEXTS`
+   (10): the same constants, not a copy, so the two can only change together. They are still not measured.
+3. **Main page + section + more.** Such a capture fits the section's variant best, so it becomes that
+   variant's base. Folding back (6.11.4) only happens when the main page grows until a variant's section is
+   no longer another screen of it. A first build that let such a capture take over the main page was
+   dropped: every capture of a variant would have collapsed the variant.
+4. **Pairs must agree with the tree.** A pair is kept only when the two parents are partners too, so no
+   node sits in two places. On the ITR pair this lost no pair (176 of 177).
+5. **Privacy.** Texts are kept as hashes, for pairing only. A text becomes a plain label only when two
+   **identified** clients (by PAN / GSTIN) show it the same. A page with no ids is an unknown client and
+   never makes a label, because two sessions may be one client. `fold --sessions-are-clients` overrides
+   this when the owner knows they are different clients. A value two clients really share (a period both
+   filed) does become a label: it is a template text by SDIS's own definition.
+
+**On real captures:**
+- **ITR itrStatus, 2 Edge sessions:** 177 nodes after the collapse (10 repeats; one sibling group split
+  into match groups). The second capture paired 176 of 177. 3 nodes are optional and 2 were added inline.
+  There is no second variant.
+- **GST dashboard:** 1 capture, 91 nodes.
+- Both were folded in under a second.
+- No capture pair we have produces a backend variant, so variants, folding back and "fits no variant"
+  are proved only on fictional fixtures.
+
+**Still open:**
+- The views window has no maxPage button yet (command line only).
+- Picks are made by frontend id on the command line. The page shows each node's id and the command, but
+  there is no click-to-pick yet.
+- Card extras: the kept card is the fullest copy, so a slot that only another copy has is not in the
+  maxPage.
+- The capture worker (`core/`) does not use it yet (rule 7: pre-dev first).
+
 ## 7. Other open SDIS problems (outside the cards work)
 
 | # | Problem | Notes |
@@ -420,7 +853,7 @@ experiment 4 relied on ids).
 | Corpus mining | Staff PCs send their capture files to the admin PC, but the miner never reads the received files, and same-named day files from two PCs collide | Engineering, not method. |
 | P-X3 | Comp page order: content that loaded after the anchor page was fixed went to the end of the page | **Fixed 2026-10-16** (section 6.6). The settle rule ("fixed after one quiet poll") is unchanged. Pages that pause while loading still get fixed early, which is harmless now that order is kept. |
 | P-X1 | One pre-dev test fails because of an unrelated missing `Any` import in another module | Engineering. Queued separately. |
-| P-X2 | Keep snapshots, or build the comp page during capture and drop them? | The owner leans to dropping them. The decision waits for the experiments. |
+| P-X2 | Keep snapshots, or build the comp page during capture and drop them? | The owner leans to dropping them. Since 2026-11-24 a third option exists: keep every read as a changelog (diffs, exact replay, section 6.9.3). The decision waits for the size measurement. |
 
 Relevance ranking itself (which datapoints matter, shown as percentages) is planned but not designed in
 detail. The rough plan:

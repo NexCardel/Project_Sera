@@ -9,7 +9,7 @@ saved. These tests use the real rule set and ``make_observation`` (MappingProxyT
 """
 
 from core.rotation.watcher import SckWatcher, profile_dict, profile_value
-from core.sgt_i.observation import make_observation
+from core.scc.observation import make_observation
 
 LOGIN_LINK = "https://eportal.incometax.gov.in/iec/foservices/#/login"
 PASSWORD_PAGE = "https://eportal.incometax.gov.in/iec/foservices/#/login/password"

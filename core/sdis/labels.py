@@ -1,7 +1,7 @@
 """
 core/sdis/labels.py - what kind of value a text is, and which elements are composites
 =======================================================================================
-Value types (SGT-I's generic ones plus period, label, sentence, alphanumeric, control), the period
+Value types (the generic ones plus period, label, sentence, alphanumeric, control), the period
 rule, and composites (an element whose text is only its descendants' texts joined). Moved unchanged
 from the pre-dev compare.py, which imports it all back.
 """
@@ -10,7 +10,7 @@ import re
 from typing import Any, Dict, List
 
 from core.sdis.keys import BUTTON_CTYPES, CHOICE_CTYPES
-from core.sgt_i.pairs import classify_type
+from core.sdis.drafting import classify_type
 
 # Only these value types can be FIXED (template). Any other type (number, date, period, code,
 # alphanumeric, amount, email, phone, percentage, yes/no, control) is data-shaped: a bare number is
@@ -43,7 +43,7 @@ def is_period(text: str) -> bool:
 
 
 def value_type(text: str) -> str:
-    """SGT-I's generic type (core/sgt_i/pairs.classify_type: text, number, amount, date, code,
+    """The generic type (core/sdis/drafting.classify_type: text, number, amount, date, code,
     email, phone, percentage, yes/no), plus four for this comparison: "period" (a year, month or
     quarter span - A.Y. 2026-27, AY 26-27, April 2026, Q1), "label" (text ending in ':'),
     "sentence" (SENTENCE_WORDS+ words) - those two almost always furniture - and "alphanumeric"

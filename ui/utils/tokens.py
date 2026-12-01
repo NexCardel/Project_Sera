@@ -61,7 +61,7 @@ TOKENS = {
     "f_l": 14,
     "f_xl": 17,
     "f_xxl": 21,
-    "ff": "'Segoe UI',system-ui,sans-serif",
+    "ff": "'Calibri','Segoe UI',system-ui,sans-serif",
     "mono": "Consolas,'Cascadia Mono',ui-monospace,monospace",
     "h_ctl": 32,
     "h_inp": 34,

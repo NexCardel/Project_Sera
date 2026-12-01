@@ -1,10 +1,9 @@
 """
 core/scc/host.py - SCC-U's host: its own thread, a time budget, and an off switch
 =================================================================================
-Autofill-tweaks blueprint G.1, the contract between SGT-C (the Core) and SCC-U, built like
-SGT-I's host (core/sgt_i/host.py, docs/sgt-blueprint.md 14.2):
+Autofill-tweaks blueprint G.1, the contract between SGT-C (the Core) and SCC-U:
 
-  1. Read-only copy. The Core hands over an Observation (core/sgt_i/observation.py) plus the
+  1. Read-only copy. The Core hands over an Observation (core/scc/observation.py) plus the
      window it was read in, and carries on. submit() never blocks and never raises; nothing here
      holds a reference to a Core object, and there is no call that writes into the Core.
   2. More reads, never fewer. While an attempt waits for an outcome, SCC-U may ask the Core to
@@ -26,7 +25,7 @@ import time
 from collections import deque
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
-from core.sgt_i.observation import Observation
+from core.scc.observation import Observation
 
 PAGE_BUDGET_SEC = 1.0          # all handlers together, one page
 HANG_SEC = 15.0                # a page still running this long = hung

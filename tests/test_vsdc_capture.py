@@ -1,4 +1,4 @@
-"""The capture loop (core/vsdc/vsdc_capture): SGT's path out of the router.
+"""The capture loop (core/sgt/capture/loop): SGT's path out of the router.
 
 SGT never-miss blueprint WP4 with R1, R2, R7, R10. A fake platform (windows, screenshots) and the
 WP3 fake reader backend - no browser, no portal, no COM; every page, URL and line here is made up.
@@ -15,15 +15,45 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from core.vsdc import vsdc_capture, vsdc_diag, vsdc_gate
-from core.vsdc.vsdc_capture import CaptureLoop
-from core.vsdc.vsdc_reader import PageReader
-from core.vsdc.vsdc_windows import WindowInfo
+from core.vsdc import vsdc_diag
+from core.sgt.capture import loop
+from core.sgt.capture import gate as sgt_gate
+from core.sgt.capture.loop import CaptureLoop
+from core.capture.reader import PageReader
+from core.capture.windows import WindowInfo
 from tests.test_vsdc_reader import PORTAL, PORTAL_2, Clock, Doc, FakeBackend, Window, wait_until
 
 HWND = 7
 TITLE = "GST Portal - Google Chrome"
-TICK = vsdc_capture.FRAME_TICK_SEC
+TICK = loop.FRAME_TICK_SEC
+
+# UCW WP2: tests/test_ucw_remote_capture.py runs every test here again with READER = "remote" -
+# RemoteReader (the translation layer) over a capture worker on a thread, the same frames and pickling
+# as the worker process, with this module's fake backend.
+READER = "inproc"
+
+
+def make_reader(backend, clock):
+    if READER == "remote":
+        from core.capture.remote import RemoteReader, ThreadChild
+        reader = RemoteReader(spawn=lambda on_message: ThreadChild(backend, on_message, clock=clock), clock=clock,
+                              diag=lambda t: None, supervise=False)
+        wait_until(lambda: reader._ready)
+        return reader
+    return PageReader(backend=backend, clock=clock, diag=lambda t: None)
+
+
+def reader_lanes(reader):
+    """The lanes of the PageReader doing the reads (in this process, or the capture worker's)."""
+    chan = getattr(reader, "_chan", None)
+    return (chan.reader if chan is not None else reader)._lanes
+
+
+def reader_idle(reader):
+    lanes = reader_lanes(reader)
+    idle = all(w.job is None and w.queued is None and w.raw_queued is None
+               for lane in list(lanes.values()) for w in lane.workers())
+    return idle and not getattr(reader, "_sent", None)
 
 
 class FakePlatform:
@@ -74,9 +104,9 @@ class FakeSgt:
         pass
 
     def absorb(self, r, frame=None, ocr=None, now=None, blind_retries=0):
-        from core.vsdc import vsdc_scope
-        self.observed.append(SimpleNamespace(hwnd=r.ctx.hwnd, portal=vsdc_scope.portal_for_url(r.url) or r.ctx.portal,
-                                             url=vsdc_scope.sanitize_page_url(r.url), frame=frame, title=r.ctx.title,
+        from core.capture import scope as sgt_scope
+        self.observed.append(SimpleNamespace(hwnd=r.ctx.hwnd, portal=sgt_scope.portal_for_url(r.url) or r.ctx.portal,
+                                             url=sgt_scope.sanitize_page_url(r.url), frame=frame, title=r.ctx.title,
                                              tab=r.tab_after, read={"lines": list(r.lines), "docs": r.docs}))
 
     def wants_read(self, hwnd):
@@ -98,7 +128,7 @@ class Rig:
         self.win = Window(pid=1, tab=tab, docs=docs if docs is not None else [Doc(PORTAL, ["Fictional GST page"])],
                           bar=bar)
         self.backend = FakeBackend(self.clock, {HWND: self.win})
-        self.reader = PageReader(backend=self.backend, clock=self.clock, diag=lambda t: None)
+        self.reader = make_reader(self.backend, self.clock)
         self.platform = FakePlatform(self.clock, title=title)
         self.sgt = FakeSgt()
         self.health = MagicMock()
@@ -110,8 +140,7 @@ class Rig:
         self.reader.request = lambda ctx: (self.asked.append(ctx), request(ctx))[1]
 
     def settle(self):
-        wait_until(lambda: all(w.job is None and w.queued is None
-                               for lane in list(self.reader._lanes.values()) for w in lane.workers()))
+        wait_until(lambda: reader_idle(self.reader))
 
     def step(self, n=1, dt=TICK):
         for _ in range(n):
@@ -171,8 +200,8 @@ def test_title_grace_is_never_refreshed_by_a_title(rig):
         r.step()
         scope.append((r.clock(), r.health.window.call_args.args[1]))
     lost = r.clock.t - 40 * TICK
-    assert any(ok for t, ok in scope if t - lost < vsdc_capture.SCOPE_GRACE_SEC)
-    assert not any(ok for t, ok in scope if t - lost > vsdc_capture.SCOPE_GRACE_SEC + vsdc_capture.URL_FRESH_SEC)
+    assert any(ok for t, ok in scope if t - lost < loop.SCOPE_GRACE_SEC)
+    assert not any(ok for t, ok in scope if t - lost > loop.SCOPE_GRACE_SEC + loop.URL_FRESH_SEC)
 
 
 def test_a_url_change_bursts_three_reads(rig):
@@ -189,8 +218,8 @@ def test_a_still_page_costs_one_signature_per_tick(rig, monkeypatch):
     r = rig()
     r.warm()
     signed = []
-    real = vsdc_gate.frame_signature
-    monkeypatch.setattr(vsdc_gate, "frame_signature", lambda img: (signed.append(1), real(img))[1])
+    real = sgt_gate.frame_signature
+    monkeypatch.setattr(sgt_gate, "frame_signature", lambda img: (signed.append(1), real(img))[1])
     shots = r.platform.shots
     r.step(10)                                                # 3.5 s: still page, no periodic read yet
     assert len(signed) == 10 and r.platform.shots - shots == 10
@@ -274,7 +303,8 @@ def test_scope_stays_fresh_while_a_heavy_read_runs(rig):
     for _ in range(15):                                       # 5 s
         r.clock.advance(TICK)
         r.loop.tick()
-        wait_until(lambda: r.reader._lanes[HWND].scope.job is None)
+        wait_until(lambda: reader_lanes(r.reader)[HWND].scope.job is None
+                   and all(s.ctx.reason != "scope" for s in getattr(r.reader, "_sent", {}).values()))
         assert r.health.window.call_args.args[1] is True
         assert r.health.window.call_args.kwargs["url_readable"] is True
     assert r.platform.shots - shots == 15
@@ -297,11 +327,11 @@ def test_a_closed_window_ends_its_sgt_sessions(rig):
     r.platform.alive.clear()
     r.win.closed = True
     r.platform.fg = 0
-    r.step(int(vsdc_capture.PRUNE_EVERY_SEC / TICK) + 2)
+    r.step(int(loop.PRUNE_EVERY_SEC / TICK) + 2)
     assert (HWND, "window closed") in r.sgt.ended
 
 
-def test_sgt_i_can_ask_for_a_read(rig):
+def test_the_engine_can_ask_for_a_read(rig):
     r = rig()
     r.warm()
     r.sgt.want = True
@@ -343,7 +373,7 @@ class FakeLane:
         pass
 
     def finish(self, ctx, lines=("Fictional toast",), tab=None):
-        from core.vsdc.vsdc_reader import ReadResult
+        from core.capture.reader import ReadResult
         tab = ctx.tab if tab is None else tab
         self.finished.append(ReadResult(ctx=ctx, source="ocr", lines=list(lines), docs=[], doc_urls=[], tab_before=tab,
                                         tab_after=tab, url_before=ctx.url, url_after=ctx.url, started_at=ctx.asked_at,
@@ -394,7 +424,7 @@ def test_flash_ocr_fires_when_uia_is_inflight(rig):
 def test_flash_ocr_fires_when_uia_is_slow(rig):
     r = ocr_rig(rig)
     r.warm()
-    r.reader.page_ms = lambda hwnd, url: vsdc_gate.FLASH_UIA_SLOW_MS + 100
+    r.reader.page_ms = lambda hwnd, url: sgt_gate.FLASH_UIA_SLOW_MS + 100
     r.platform.paint(TOAST)
     r.step(1)
     assert [c.reason for c in r.lane.requests] == ["flash"]
@@ -434,7 +464,7 @@ def test_a_scan_the_lane_refuses_is_asked_again(rig):
     r = ocr_rig(rig)
     r.warm()
     r.lane.accept = False                                         # the window had a scan within the last second
-    r.reader.page_ms = lambda hwnd, url: vsdc_gate.FLASH_UIA_SLOW_MS + 100
+    r.reader.page_ms = lambda hwnd, url: sgt_gate.FLASH_UIA_SLOW_MS + 100
     r.platform.paint(TOAST)
     r.step(2)
     assert r.lane.requests == []
@@ -448,7 +478,7 @@ def test_a_scan_the_lane_refuses_is_asked_again(rig):
 def test_an_ocr_scan_is_absorbed_only_after_a_read_confirms_its_tab(rig):
     r = ocr_rig(rig)
     r.warm()
-    r.reader.page_ms = lambda hwnd, url: vsdc_gate.FLASH_UIA_SLOW_MS + 100
+    r.reader.page_ms = lambda hwnd, url: sgt_gate.FLASH_UIA_SLOW_MS + 100
     r.platform.paint(TOAST)
     r.step(1)
     (ctx,) = r.lane.requests
@@ -462,7 +492,7 @@ def test_an_ocr_scan_is_absorbed_only_after_a_read_confirms_its_tab(rig):
 def test_an_ocr_scan_taken_across_a_tab_switch_is_dropped(rig):
     r = ocr_rig(rig)
     r.warm()
-    r.reader.page_ms = lambda hwnd, url: vsdc_gate.FLASH_UIA_SLOW_MS + 100
+    r.reader.page_ms = lambda hwnd, url: sgt_gate.FLASH_UIA_SLOW_MS + 100
     r.win.tab = "tab-2"                                           # the user just switched tab: the loop does not know yet
     r.platform.paint(TOAST)                                       # so this picture is the new page, taken as the old one
     r.step(1)
@@ -476,7 +506,7 @@ def test_an_ocr_scan_taken_across_a_tab_switch_is_dropped(rig):
 def test_an_ocr_scan_from_before_sgt_was_switched_off_is_never_absorbed(rig):
     r = ocr_rig(rig)
     r.warm()
-    r.reader.page_ms = lambda hwnd, url: vsdc_gate.FLASH_UIA_SLOW_MS + 100
+    r.reader.page_ms = lambda hwnd, url: sgt_gate.FLASH_UIA_SLOW_MS + 100
     r.platform.paint(TOAST)
     r.step(1)
     (ctx,) = r.lane.requests
@@ -492,7 +522,7 @@ def test_a_closed_window_is_forgotten_by_the_lane(rig):
     r.platform.alive.clear()
     r.win.closed = True
     r.platform.fg = 0
-    r.step(int(vsdc_capture.PRUNE_EVERY_SEC / TICK) + 2)
+    r.step(int(loop.PRUNE_EVERY_SEC / TICK) + 2)
     assert HWND in r.lane.closed
 
 
@@ -560,11 +590,11 @@ def _behind(r, title=TITLE):
 
 
 def test_a_background_window_is_looked_at_every_bg_tick(rig):
-    from core.vsdc import vsdc_windows
+    from core.capture import windows as sgt_windows
     r = rig()
     _behind(r)
     r.step(30)                                                # 10.5 s at 0.35 s a tick
-    looks = 10.5 / vsdc_windows.BG_TICK_SEC
+    looks = 10.5 / sgt_windows.BG_TICK_SEC
     assert looks - 2 <= r.platform.shots <= looks + 1
     assert r.page_reads() and all(c.background for c in r.asked)
     assert r.backend.reads
@@ -640,12 +670,12 @@ def test_a_large_change_after_a_fast_read_keeps_the_normal_gap(rig):
     r.platform.paint((0, 0, 319, 319), 50)
     r.step(2)
     ws = r.loop._states[HWND]
-    assert ws.last_read_ms < vsdc_gate.FLASH_UIA_SLOW_MS
+    assert ws.last_read_ms < sgt_gate.FLASH_UIA_SLOW_MS
     before = ws.last_read_finished
     r.platform.paint((0, 0, 319, 319), 150)
     assert not CaptureLoop._urgent(ws, 'frame', r.clock())
-    assert not CaptureLoop._spaced(ws, 'frame', before + vsdc_capture.BURST_GAP_SEC, urgent=False)
-    assert CaptureLoop._spaced(ws, 'frame', before + vsdc_capture.MIN_READ_GAP_SEC, urgent=False)
+    assert not CaptureLoop._spaced(ws, 'frame', before + loop.BURST_GAP_SEC, urgent=False)
+    assert CaptureLoop._spaced(ws, 'frame', before + loop.MIN_READ_GAP_SEC, urgent=False)
 
 
 def test_a_missing_frame_signature_is_not_urgent(rig):
@@ -660,13 +690,13 @@ def test_a_missing_frame_signature_is_not_urgent(rig):
 
 
 def test_a_small_change_after_a_slow_read_is_not_urgent():
-    from core.vsdc.vsdc_capture import WindowState
+    from core.sgt.capture.loop import WindowState
     ws = WindowState(hwnd=1, frame_cells=20, last_read_ms=1200)
     assert not CaptureLoop._urgent(ws, 'frame', 1000.0)
 
 
 def test_urgent_has_a_cooldown():
-    from core.vsdc.vsdc_capture import WindowState
+    from core.sgt.capture.loop import WindowState
     now = 1000.0
     ws = WindowState(hwnd=1, frame_cells=500, last_read_ms=1200, last_urgent_at=now)
     assert not CaptureLoop._urgent(ws, 'frame', now + 1.0)

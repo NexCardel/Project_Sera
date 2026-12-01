@@ -118,7 +118,7 @@ def run(fl, fp, weight):
 def comp_pairs():
     by_page = {}
     for p in sorted(C.OUT_DIR.glob("comp_*.json")):
-        rec = json.loads(p.read_text(encoding="utf-8"))
+        rec = C.keys.adopt(json.loads(p.read_text(encoding="utf-8")))
         if rec.get("comp_page"):
             by_page.setdefault(C.page_key(rec), []).append((p, rec))
     for page, cs in sorted(by_page.items()):

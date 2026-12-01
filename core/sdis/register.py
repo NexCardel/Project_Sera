@@ -1,15 +1,15 @@
 """
 core/sdis/register.py - Part Q: a datapoint the user picked becomes an SGT field spec on every PC
 =================================================================================================
-draft_spec() drafts the spec the way the SGT-I miner drafts a mined one (core/sgt_i/miner.py
-draft_field): SDIS supplies the label, the value type and the values' shapes. The row goes into
+draft_spec() drafts the spec with core/sdis/drafting.py
+(draft_field): SDIS supplies the label, the value type and the values' shapes. The row goes into
 the synced `sdis_fields` table (sera_db/sdis.py); every PC then writes the active rows with
-write_fields_file() to <Sera data>/sdis_fields.json, which core/sgt/sgt_specs.SpecStore loads
+write_fields_file() to <Sera data>/sdis_fields.json, which core/sgt/specs/specs.SpecStore loads
 after the built-in file and the local override.
 
 A Profile builder field is a `profile` spec (it latches, like SGT's own profile). A dataset or
 Others field must not latch: it is a `current_dataset` spec, and SGT hands its hits to the
-containers (core/sgt/sgt_containers.py, by the "sdis." name), never to its built-in dataset
+containers (core/sgt/containers.py, by the "sdis." name), never to its built-in dataset
 (W4-7). The user's label goes into the
 spec's `note`, never its `labels` (the page labels it is found by), so renaming changes nothing
 that is captured. No values are written anywhere: the shapes are letters -> A, digits -> 9.
@@ -30,7 +30,7 @@ SECTIONS = {"profile": (PROFILE, "profile"), "dataset": (CURRENT, "dataset"),
             "others": (CURRENT, "info"), "info": (CURRENT, "info")}
 NAME_PREFIX = "sdis."                          # spec names never land on a built-in spec's name
 
-# SDIS value type -> the SGT-I miner's type. label / sentence / control have no drafted pattern:
+# SDIS value type -> the drafting type. label / sentence / control have no drafted pattern:
 # such a datapoint is not registered (never a guessed pattern). A period gets the shape pattern
 # of the values seen (a container's period field must be capturable).
 MINER_TYPES = {"text": "text", "number": "number", "amount": "amount", "date": "date", "code": "code",
@@ -38,7 +38,7 @@ MINER_TYPES = {"text": "text", "number": "number", "amount": "amount", "date": "
                "yes/no": "yes/no", "period": "code"}
 
 
-MIXED_SHAPES = "mixed shapes"                  # the miner's Drop reason that "register anyway" overrides
+MIXED_SHAPES = "mixed shapes"                  # drafting's Drop reason that "register anyway" overrides
 
 
 class NotRegistrable(ValueError):
@@ -50,7 +50,7 @@ def _get(obj: Any, name: str, default: Any = None) -> Any:
 
 
 def shape_of(text: str) -> str:
-    from core.sgt_i.pairs import mask_shape
+    from core.sdis.drafting import mask_shape
     return mask_shape(" ".join(str(text).split()))
 
 
@@ -79,7 +79,7 @@ def clean_label(label: str) -> str:
 
 
 def _taken_fields(base_paths: Sequence[Path]) -> set:
-    from core.sgt import sgt_specs
+    from core.sgt.specs import specs as sgt_specs
     reg = sgt_specs.load_registry(list(base_paths))
     return {s.field for s in reg.profile} | {s.field for s in reg.current} | {s.name for s in reg.records}
 
@@ -87,7 +87,7 @@ def _taken_fields(base_paths: Sequence[Path]) -> set:
 def field_name(label: str, taken: Iterable[str]) -> str:
     """A lower_case field name from the label that never lands on an existing field (it would
     merge into that field's captures)."""
-    from core.sgt_i.miner import _slug
+    from core.sdis.drafting import _slug
     taken = set(taken)
     base = _slug(label)[:36]
     name, n = base, 2
@@ -103,8 +103,8 @@ def draft_spec(datapoint: Any, memories: Sequence[Any], portal: str, container: 
     Raises NotRegistrable (a counts-only reason) when it cannot be drafted or the SGT loader
     refuses the drafted spec beside the existing ones. `loose` is the user's override for values
     with no common shape ("mixed shapes"): the spec then takes any one-line value beside the label."""
-    from core.sgt import sgt_specs
-    from core.sgt_i import miner
+    from core.sgt.specs import specs as sgt_specs
+    from core.sdis import drafting as miner
 
     if container not in SECTIONS:
         raise NotRegistrable("unknown container kind")
@@ -167,7 +167,7 @@ def fields_document(rows: Iterable[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def fields_path() -> Path:
-    from core.sgt.sgt_specs import sdis_fields_path
+    from core.sgt.specs.specs import sdis_fields_path
     return sdis_fields_path()
 
 
@@ -203,7 +203,7 @@ def register_field(db: Any, datapoint: Any, memories: Sequence[Any], portal: str
     The spec goes into sdis_fields linked to the field (mcl_gid), named sdis.<field>[.n]. Which
     container the field is in is a containers-file edit (core/sdis/config.py), never a spec
     change. Returns {mcl_gid, field_gid, field, name}; raises NotRegistrable."""
-    from core.sgt import sgt_specs
+    from core.sgt.specs import specs as sgt_specs
 
     library = {r["name"]: r for r in db.list_sdis_mcl()}
     specs = db.list_sdis_fields()
@@ -235,7 +235,7 @@ def register_field(db: Any, datapoint: Any, memories: Sequence[Any], portal: str
 
 
 def miner_check(spec: Dict[str, Any], base: Sequence[Path], section: str = PROFILE) -> Optional[str]:
-    from core.sgt_i import miner
+    from core.sdis import drafting as miner
     return miner.check_spec(section, spec, base)
 
 
