@@ -1502,7 +1502,13 @@ class SeraSyncDialog(QDialog):
             c_cnt = peer.get("client_count", 0)
             t_cnt = peer.get("tracker_count", 0)
             item5 = self.table.item(r_idx, 5) or QTableWidgetItem()
-            item5.setText(f"{c_cnt} CLI | {t_cnt} Dumps")
+            # The counts refresh every few minutes (sync CPU blueprint A1): say when they were taken.
+            counted_at = peer.get("counted_at")
+            counted = ""
+            if counted_at:
+                import time as _time
+                counted = " · " + _time.strftime("%H:%M", _time.localtime(counted_at))
+            item5.setText(f"{c_cnt} CLI | {t_cnt} Dumps{counted}")
             if not self.table.item(r_idx, 5): self.table.setItem(r_idx, 5, item5)
 
             # 6: Status (a pill: emerald Normal, amber when the office key differs)
@@ -1519,7 +1525,8 @@ class SeraSyncDialog(QDialog):
 
             # Every fact in the row's tooltip, so an elided or hidden column loses nothing.
             facts = (f"{item0.text()} · {item1.text()}\nIP {item2.text()} · Version {item3.text()}\n"
-                     f"Database changed {item4.text()}\nClients / dumps {c_cnt} / {t_cnt}\n{item6.text()}")
+                     f"Database changed {item4.text()}\nClients / dumps {c_cnt} / {t_cnt}"
+                     f"{(' (counted at' + counted[2:] + ')') if counted else ''}\n{item6.text()}")
             for item in (item0, item1, item2, item3, item4, item5, item6):
                 item.setToolTip(facts)
 

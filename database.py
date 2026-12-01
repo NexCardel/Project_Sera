@@ -42,6 +42,18 @@ _WRITE_GENERATION_LOCK = threading.Lock()
 # and the same for both databases.
 _SQLITE_TIMEOUT_SEC = 10.0
 
+# get_sync_metrics(): display-only counts, recounted in the background at most this often.
+SYNC_METRICS_MAX_AGE_SEC = 300.0
+_EMPTY_SYNC_METRICS = {
+    "client_count": 0,
+    "archived_count": 0,
+    "log_count": 0,
+    "tracker_count": 0,
+    "timeline_count": 0,
+    "latest_timestamp": "",
+    "counted_at": 0.0,
+}
+
 
 class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, AuditBackupMixin, SrpfMixin, TrackerDumpMixin, MaintenanceMixin, SdisMixin):
     def __init__(self, db_path: str, hex_key: str, raw_db_path: str = None, defer_startup_maintenance: bool = False, key_mode: str = None):
@@ -109,21 +121,12 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
             sync_tables.set_sync_device_id(conn, "raw", device_id)
 
     def _bump_sync_revision_if_configured(self):
-        """Invalidates the cached get_sync_metrics() result after a write. Named for the
-        Rev Score / sync_revision mechanism this used to also drive; P4-1 removed that
-        (and the write hook that broadcast to legacy LAN peers) along with the rest of the
-        legacy v2 protocol, but call sites throughout this module still rely on the cache
-        invalidation, so the method (and its many call sites) stayed."""
-        if hasattr(self, "_sync_metrics_cache"):
-            try:
-                del self._sync_metrics_cache
-            except AttributeError:
-                pass
-        if hasattr(self, "_sync_metrics_cache_ts"):
-            try:
-                del self._sync_metrics_cache_ts
-            except AttributeError:
-                pass
+        """No-op, kept for its many call sites. It used to drive the Rev Score / sync_revision
+        mechanism (removed in P4-1 with the legacy v2 protocol) and then to clear the
+        get_sync_metrics() cache after every write, which made the beacon recount every row of
+        tracker_dump nearly every 5 s. The counts are display-only, so they now refresh on
+        their own at most every SYNC_METRICS_MAX_AGE_SEC (sync CPU blueprint A1)."""
+        return None
 
     @contextmanager
     def _connect(self):
@@ -427,7 +430,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
     def _is_office_mode(self) -> bool:
         return getattr(self, "key_mode", "legacy") == "office"
 
-    def get_sync_metrics(self) -> dict:
+    def get_sync_metrics(self, wait: bool = False) -> dict:
         """
         Returns database structural metrics used by the Sera Sync beacon and panel:
         - client_count: Total active non-deleted client records
@@ -436,15 +439,40 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         - tracker_count: Total tracker dump captures in rawPayload.db
         - timeline_count: Total SDC session timelines in rawPayload.db
         - latest_timestamp: ISO timestamp of most recent audit log / capture entry
+        - counted_at: time.time() when these counts were taken (0.0 = not counted yet)
 
-        Uses a 15-second cache to prevent heavy SQLite lock contention on background thread.
+        The counts are display-only (the "Data Counts" column), so this never counts on the
+        caller's thread: it returns the last result at once and, when that is older than
+        SYNC_METRICS_MAX_AGE_SEC, starts one background recount (sync CPU blueprint A1). Before
+        the first count finishes it returns zeros. ``wait=True`` counts now, on this thread.
         """
+        import threading
+        import time
+        if wait:
+            return self._count_sync_metrics()
+        cached = getattr(self, "_sync_metrics_cache", None)
+        ts = getattr(self, "_sync_metrics_cache_ts", 0.0)
+        if cached is None or time.time() - ts >= SYNC_METRICS_MAX_AGE_SEC:
+            lock = self.__dict__.setdefault("_sync_metrics_lock", threading.Lock())
+            with lock:
+                start = not getattr(self, "_sync_metrics_refreshing", False)
+                if start:
+                    self._sync_metrics_refreshing = True
+            if start:
+                def _refresh():
+                    try:
+                        self._count_sync_metrics()
+                    finally:
+                        self._sync_metrics_refreshing = False
+                threading.Thread(target=_refresh, name="sera-sync-metrics", daemon=True).start()
+        if cached is None:
+            return dict(_EMPTY_SYNC_METRICS)
+        return cached
+
+    def _count_sync_metrics(self) -> dict:
+        """Counts the get_sync_metrics() values now and caches them. Slow on a large rawPayload.db."""
         import time
         now = time.time()
-        if hasattr(self, "_sync_metrics_cache") and hasattr(self, "_sync_metrics_cache_ts"):
-            if now - self._sync_metrics_cache_ts < 15:
-                return self._sync_metrics_cache
-
         try:
             with self._connect() as conn:
                 cur = conn.execute("SELECT COUNT(*) FROM clients WHERE is_archived = 0")
@@ -485,20 +513,18 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
                 "tracker_count": tracker_count,
                 "timeline_count": timeline_count,
                 "latest_timestamp": latest_ts,
+                "counted_at": now,
             }
             self._sync_metrics_cache = res
             self._sync_metrics_cache_ts = now
             return res
         except Exception as e:
             print(f"[database] get_sync_metrics failed: {e}")
-            return {
-                "client_count": 0,
-                "archived_count": 0,
-                "log_count": 0,
-                "tracker_count": 0,
-                "timeline_count": 0,
-                "latest_timestamp": "",
-            }
+            # Wait a full period before trying again instead of retrying on every beacon.
+            if getattr(self, "_sync_metrics_cache", None) is None:
+                self._sync_metrics_cache = dict(_EMPTY_SYNC_METRICS)
+            self._sync_metrics_cache_ts = now
+            return dict(_EMPTY_SYNC_METRICS)
 
     def make_snapshot(self, dest_path: str) -> str:
         """Creates a consistent snapshot of this database at dest_path using sqlcipher_export."""
