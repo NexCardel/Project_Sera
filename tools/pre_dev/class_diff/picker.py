@@ -136,8 +136,10 @@ def template_texts(v: Dict[str, Any], ch: Dict[str, List[str]]) -> set:
 
 
 def page_data(mp: Dict[str, Any], caps: List[mps.SerialCapture], mask: bool = False,
-              mcl: Optional[List[str]] = None, fields: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    txt = texts_of(mp, caps)
+              mcl: Optional[List[str]] = None, fields: Optional[Dict[str, Any]] = None,
+              texts: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """texts: {node id: text} already worked out (the catalog keeps them); else taken from caps."""
+    txt = texts if texts is not None else texts_of(mp, caps)
     variants = []
     for v in mp["variants"]:
         bx = mpg.boxes(v)

@@ -1,6 +1,7 @@
 # SDIS rework experiments: progress and open problems
 
-Last updated: 2026-12-01 (serial cards prototype: section 6.11.6). Before that: 2026-11-29 (maxPage
+Last updated: 2026-12-01 (the catalog, every link of every portal: section 6.11.8). Before that: 2026-12-01
+(serial cards prototype: section 6.11.6). Before that: 2026-11-29 (maxPage
 built as a pre-dev tool: section 6.11.5). Before that: 2026-11-28
 (experiment 6, pairing by position vs serial order: section 6.10; the maxPage concept: section 6.11). Before that: 2026-11-25 (card match, match groups and group decode; the page map and comp page pages;
 the changelog; page diff and client diff; the arrangement experiment removed: section 6.9). Before that:
@@ -924,6 +925,66 @@ is written. `--log` appends a counts-only line to `output/fields_runs.jsonl`.
     identity) would have to supply it.
 - A page of another link is skipped. Tests: `tests/test_class_diff_picker_fields.py` (10 pass, fictional
   fixtures, a fake reader for the worker).
+
+#### 6.11.8 The catalog: every link of every portal (1 Dec, `catalog.py`, pre-dev)
+
+6.11.7's picker works on one link at a time, from files named on the command line, and keeps its picks in
+the browser. The catalog does the same for **whole portals**. It is not connected to the app: nothing in
+Sera opens it, and the app's databases are never opened. Start it with `catalog.bat`, which opens
+`http://127.0.0.1:8765/`.
+
+- **Backend: SQLite, two files** under `output/catalog/`, split by privacy (rule 6):
+  - `catalog.db` holds **structure only**: portals, links, each link's serial maxPage (texts as hashes),
+    capture metadata (session, browser, masked client id, counts), the fields and their history. A test
+    checks that no fixture value appears in it.
+  - `catalog_local.db` holds **client data, this PC only**: each capture's comp page, the page texts and
+    the window titles. `catalog.py purge-local` deletes it. The catalog then shows labels only and cannot
+    rebuild.
+- **Ingest:**
+  - Sources are the recorder's day files, `reads_*.jsonl`, `comp_*.json` / `capture_*.json`, or a folder
+    of them. Each becomes one comp page per (session, link).
+  - An unchanged file is skipped; a grown day file is read again.
+  - When the same session appears twice at one link, the copy with more nodes is kept.
+  - A touched link is marked "needs build".
+- **Build:** each link gets a serial maxPage (6.11.6) from all its captures, the fullest client being the
+  base. Then every field of the link is resolved again:
+  - **ok**: its node still holds the same path;
+  - **moved**: exactly one other node holds its path, so the field follows it;
+  - **lost**: no node, or several, hold its path. The field is kept and flagged, and the owner re-picks it.
+    It is never a guess.
+- **Fields are checked on the server:**
+  - the node must exist, and a name is unique within its link;
+  - "every card" is allowed only inside a numbered card;
+  - path, type, card chain and the `{variant: node}` map come from the maxPage, never from the browser.
+- **Test:** every field is read from every capture of the link (`fields_live.resolve`, offline). Values
+  are shown in the local UI, never stored.
+- **Export:** `fields_<link>.json` (fields_live format) plus its `maxserial_<link>.json` for each link with
+  fields, and a `catalog_<portal>.json` manifest per portal. An export can be imported into another link
+  or catalog, where fields are matched by path.
+- **UI (`catalog_ui.html`, served by `catalog_server.py`):**
+  - views: Overview, Portal, All fields, and per link the Page (the picker), Fields, Captures, Test and
+    History tabs;
+  - "Add captures" and "Build changed" run as background jobs;
+  - "Mask values" hides page texts, window titles and read values, for screen sharing;
+  - the server listens on 127.0.0.1 only, refuses a foreign Host header, and needs a random per-run token
+    on every API call.
+
+**On the real corpus** (the recorder folder, the experiment captures and `output/`):
+- 13 files gave 288 captures and 41 links across 3 portals (Income Tax 10, GST 8, Email 23). All 41
+  built, none failed.
+- A full ingest plus build took 1 min 45 s. The largest link, `www.google.com/search` (28 captures, 11
+  pages, 11,722 nodes), built in about 13 s and opens in the UI in 0.3 s.
+- On ITR `itrStatus` (13 captures, 4 pages), a field saved in the UI stayed `ok` through a forced re-ingest
+  and rebuild. The test read all 13 captures; each fitted a page variant.
+- 72 of the 288 captures identify a client by PAN or GSTIN, most of them on the ITR password page. On
+  other links labels are rare, and masked pages show little text. The "count every session as a different client" setting changes this, when the owner knows
+  the sessions are different clients.
+
+Tests: `tests/test_class_diff_catalog.py` (19 pass, fictional fixtures).
+
+**Open:**
+- Lost fields need the owner; nothing re-picks them automatically.
+- The capture worker (`core/`) does not read the catalog yet (rule 7).
 
 ## 7. Other open SDIS problems (outside the cards work)
 
