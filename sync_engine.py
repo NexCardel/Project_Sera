@@ -23,11 +23,20 @@ ways with the final vectors. The peer's final vectors go to ``_sync_peer_vectors
 address that worked to ``_local_addresses`` (P2-5).
 
 What is sent: ``_sync_changes`` rows (own and forwarded) with ``origin_seq`` above the peer's
-vector for that stream, ordered by ``(hlc, origin, origin_seq)``, ``data`` as stored. Each batch
+vector for that stream, ordered by ``(hlc, origin, origin_seq)``, ``data`` as stored. Only streams
+where this PC holds more than the peer's vector are read (``held_tops``, sync CPU blueprint D1),
+each with a range read on ``(origin, origin_seq)``, merged in HLC order (D2). Each batch
 is applied in one transaction (P3-4 ``apply_batch``) together with the vector update, so an
 interrupted session resumes from the vectors at the next round. The sender walks a cursor
 instead of re-reading the peer's vector after each ACK, so a change the receiver can't take
-(e.g. a forged admin change it rejects) is sent once per session, not forever.
+(e.g. a forged admin change it rejects) is sent once per session, not forever. The vectors in
+each ACK only narrow what is still to send: a change the peer got from another PC meanwhile is
+not sent again (sync CPU blueprint C1).
+
+The receiver drops changes at or below its own vector before opening a transaction (C2), waits
+and retries a batch that hit a locked database up to ``LOCK_RETRIES`` times in the same session
+instead of failing it (C3), and retries parked changes once per session, after the last batch,
+instead of after every batch (C5).
 
 Remote changes are applied only in mode ``live``. In ``shadow`` they go to ``shadow_apply``
 (P3-7 provides it); without one this PC doesn't accept changes (HELLO ``accepts: false``) and
@@ -84,6 +93,7 @@ import random
 import socket
 import threading
 import time
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Callable, Optional
@@ -116,6 +126,14 @@ MAX_ADDRESSES_PER_ROUND = 3
 ONLINE_SECONDS = 60.0
 DIGEST_MIN_INTERVAL_SECONDS = 600.0     # at most once per peer every 10 minutes (P3-7a)
 DIGEST_COMPUTE_TIMEOUT = 5.0            # a slower replica read replies "busy" instead of blocking
+UNREACHABLE_BACKOFF_MAX_SECONDS = 600.0  # an unreachable PC is dialled 40 s, 80 s, ... up to 10 min apart (A4)
+ACTIVITY_LOG_SECONDS = 300.0             # one "sync activity" line in sync.log this often (Part E)
+# Sync only when something changed (sync CPU blueprint Part B).
+FINGERPRINT_REFRESH_SECONDS = 5.0        # the scheduler re-reads this PC's fingerprint this often (B1)
+FINGERPRINT_BEACON_MAX_AGE_SECONDS = 30.0  # a peer's fingerprint counts only from a beacon this fresh (B2)
+SAFETY_NET_SECONDS = 300.0               # a full session with every PC at least this often, matching or not (B4)
+LOCK_RETRIES = 3                         # a batch that hit a locked database is retried this often (C3)
+LOCK_RETRY_DELAY_SECONDS = (1.0, 2.0)    # ... this far apart (uniform)
 
 DBS = ("master", "raw")
 _STREAM_SUFFIX = {"master": ":m", "raw": ":r"}
@@ -150,6 +168,7 @@ class SessionResult:
     tables: set = field(default_factory=set)
     peer_vectors: dict = field(default_factory=dict)
     error: Optional[str] = None   # None = completed; else the bye reason / transport error
+    parked_retry_due: bool = False     # batches applied without retrying parked changes (C5)
 
     @property
     def ok(self) -> bool:
@@ -216,6 +235,56 @@ def _small_int(value):
     return None
 
 
+class _SendCursor:
+    """Where ``_next_batch`` is in each stream the peer is behind on (D2): the highest
+    ``origin_seq`` read so far, rows read but not sent yet, and the streams read to the end."""
+
+    def __init__(self, start: dict):
+        self.read_to = dict(start)                  # origin -> highest origin_seq read (or the peer's)
+        self.buf = {o: deque() for o in start}      # origin -> rows read, not sent, in origin_seq order
+        self.ended = set()                          # origins with nothing left above read_to
+
+    def narrow(self, theirs: dict) -> None:
+        """The peer now has up to ``theirs`` (an ACK, C1): never send it those again."""
+        for origin in self.read_to:
+            have = theirs.get(origin, 0)
+            if have > self.read_to[origin]:
+                self.read_to[origin] = have
+            if self.buf[origin] and self.buf[origin][0]["origin_seq"] <= have:
+                self.buf[origin] = deque(r for r in self.buf[origin] if r["origin_seq"] > have)
+
+    def streams(self) -> list:
+        return [o for o in self.read_to if self.buf[o] or o not in self.ended]
+
+    def to_refill(self) -> list:
+        return [o for o in self.read_to if not self.buf[o] and o not in self.ended]
+
+    def fill(self, origin: str, rows: list, limit: int) -> None:
+        self.buf[origin] = deque(rows)
+        if rows:
+            self.read_to[origin] = rows[-1]["origin_seq"]
+        if len(rows) < limit:
+            self.ended.add(origin)
+
+    def peek(self) -> Optional[dict]:
+        heads = [b[0] for b in self.buf.values() if b]
+        if not heads:
+            return None
+        return min(heads, key=lambda r: (r["hlc"] or "", r["origin"], r["origin_seq"]))
+
+    def pop(self, item: dict) -> None:
+        self.buf[item["origin"]].popleft()
+
+
+def _is_locked(exc: BaseException) -> bool:
+    """A database another writer holds ("database is locked" / "database table is locked" /
+    "busy"), as opposed to a real failure (C3)."""
+    if type(exc).__name__ != "OperationalError":
+        return False
+    text = str(exc).lower()
+    return "locked" in text or "busy" in text
+
+
 def _canonical(obj) -> str:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -244,6 +313,8 @@ class SyncEngine:
                  on_event: Optional[Callable[[str, dict], None]] = None,
                  shadow_apply: Optional[Callable[[str, list], object]] = None,
                  own_cert_pem: Optional[str] = None,
+                 peer_fingerprint: Optional[Callable[..., Optional[str]]] = None,
+                 on_fingerprint_changed: Optional[Callable[[], None]] = None,
                  interval: float = SYNC_INTERVAL_SECONDS, jitter: float = SYNC_JITTER_SECONDS,
                  poke_debounce: float = POKE_DEBOUNCE_SECONDS, rng: Optional[random.Random] = None):
         import sera_keys
@@ -269,6 +340,14 @@ class SyncEngine:
         self._on_event = on_event
         self.shadow_apply = shadow_apply
         self._own_pem = own_cert_pem
+        # Part B: peer_fingerprint(device_id, max_age_seconds) -> the "vh" of that PC's latest
+        # beacon (DiscoveryService.get_beacon_fingerprint); on_fingerprint_changed() asks for an
+        # early beacon (DiscoveryService.send_beacon_soon).
+        self._peer_fingerprint = peer_fingerprint
+        self._on_fingerprint_changed = on_fingerprint_changed
+        self._fingerprint: Optional[str] = None
+        self._fp_master = None                      # (connection, stamp, members_rev, schema) memo
+        self._last_full: dict[str, float] = {}      # device_id -> last completed session (monotonic)
         self.interval = interval
         self.jitter = jitter
         self.poke_debounce = poke_debounce
@@ -281,6 +360,14 @@ class SyncEngine:
         self._apply_locks = {w: threading.Lock() for w in DBS}
         self._peers: dict[str, dict] = {}
         self._backoff: dict[str, float] = {}
+        # device_id -> (failures in a row, last failure, next timer try), all time.monotonic() (A4)
+        self._unreachable: dict[str, tuple] = {}
+        # A session received changes since the last stall check (A5). True at start-up so gaps
+        # already in the change log get timed.
+        self._stalls_due = True
+        # Counters for the periodic "sync activity" line (sync CPU blueprint Part E): sessions
+        # that move nothing are otherwise never logged, so their rate couldn't be measured.
+        self._activity = self._new_activity()
         self._gaps: dict[str, tuple] = {}          # stream -> (vector, first_seen, have_up_to)
         self._stall_reported: set[tuple] = set()
         self._digest_last: dict[str, float] = {}   # device_id -> last digest exchange (monotonic)
@@ -300,6 +387,11 @@ class SyncEngine:
         self._poke_out = threading.Event()
         self._poke_sender: Optional[threading.Thread] = None
 
+        # Per-thread kept-open connections and own-vector cache (A2/A3). Bumping _conn_gen
+        # retires every thread's connections at its next use.
+        self._local = threading.local()
+        self._conn_gen = 0
+
         with self._conn("master") as conn:
             sync_discovery.ensure_address_book_table(conn)
             sync_admin.ensure_members_table(conn)
@@ -308,14 +400,99 @@ class SyncEngine:
 
     @contextmanager
     def _conn(self, which: str):
-        """Private autocommit connection (never runs the sealer)."""
-        import sync_capture
-        path = self.db.db_path if which == "master" else self.db.raw_db_path
-        conn = sync_capture._open(path, self.db.hex_key, 5.0)
+        """Private autocommit connection (never runs the sealer).
+
+        Inside ``_keeping_conns()`` (the scheduler thread for its whole life, and any thread for
+        the length of one session) there is one connection per thread and DB file, kept open so
+        its page cache survives between queries (sync CPU blueprint A2: opening an encrypted
+        connection per query was ~18% of the app's CPU). Outside it, as before, each block opens
+        and closes its own connection, so nothing holds the DB files open between sessions
+        (start-up swaps, go-live and restore move them). A transaction a caller left open is
+        rolled back here, as closing the connection used to do. A connection that raised is
+        closed and reopened on next use. A nested ``_conn`` for the same file on the same thread
+        gets its own short-lived connection, so it can never end the outer block's transaction."""
+        busy = getattr(self._local, "busy", None)
+        if busy is None:
+            busy = self._local.busy = set()
+        if which in busy or not self._keeping():
+            import sync_capture
+            conn = sync_capture._open(self._db_path(which), self.db.hex_key, 5.0)
+            try:
+                yield conn
+            finally:
+                conn.close()
+            return
+        conn = self._thread_conn(which)
+        busy.add(which)
+        ok = False
         try:
             yield conn
+            ok = True
         finally:
-            conn.close()
+            busy.discard(which)
+            if ok:
+                try:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                except Exception:
+                    ok = False
+            if not ok:
+                self._drop_thread_conn(which)
+
+    def _keeping(self) -> bool:
+        return getattr(self._local, "keep", 0) > 0
+
+    @contextmanager
+    def _keeping_conns(self):
+        """While inside, this thread's ``_conn`` blocks share kept-open connections; they are
+        closed when the outermost block on this thread ends (A2)."""
+        local = self._local
+        local.keep = getattr(local, "keep", 0) + 1
+        try:
+            yield
+        finally:
+            local.keep -= 1
+            if local.keep == 0:
+                self._close_thread_conns()
+
+    def _db_path(self, which: str) -> str:
+        return self.db.db_path if which == "master" else self.db.raw_db_path
+
+    def _thread_conn(self, which: str):
+        import sync_capture
+        local = self._local
+        if getattr(local, "gen", None) != self._conn_gen:
+            self._close_thread_conns()
+            local.conns = {}
+            local.gen = self._conn_gen
+        path = self._db_path(which)
+        entry = local.conns.get(which)
+        if entry is not None and entry[0] != path:
+            self._drop_thread_conn(which)
+            entry = None
+        if entry is None:
+            entry = (path, sync_capture._open(path, self.db.hex_key, 5.0))
+            local.conns[which] = entry
+        return entry[1]
+
+    def _drop_thread_conn(self, which: str) -> None:
+        conns = getattr(self._local, "conns", None) or {}
+        entry = conns.pop(which, None)
+        if entry is not None:
+            try:
+                entry[1].close()
+            except Exception:
+                pass
+        cache = getattr(self._local, "vectors", None)
+        if cache is not None:
+            cache.pop(which, None)
+            cache.pop(("tops", which), None)
+
+    def _close_thread_conns(self) -> None:
+        """Closes this thread's connections (other threads close theirs on next use or exit)."""
+        for which in list((getattr(self._local, "conns", None) or {}).keys()):
+            self._drop_thread_conn(which)
+        self._local.vectors = {}
 
     def _mode(self) -> str:
         return self.db.get_sync_mode()
@@ -337,12 +514,102 @@ class SyncEngine:
             return 0
 
     def own_vectors(self) -> dict:
-        """``{stream: max_seq}`` of both DB files."""
+        """``{stream: max_seq}`` of both DB files.
+
+        Kept in memory per DB file and re-read only when the file changed since the last read
+        (sync CPU blueprint A3). ``PRAGMA data_version`` changes whenever any other connection,
+        in this process or another, commits to the file, and ``total_changes`` covers this
+        connection's own writes, so no writer (sealer, apply, shadow, another process) has to
+        remember to update the cache."""
         out = {}
         for which in DBS:
             with self._conn(which) as conn:
-                out.update({o: int(s) for o, s in conn.execute("SELECT origin, max_seq FROM _sync_vector")})
+                if not self._keeping():
+                    out.update({o: int(s) for o, s in conn.execute("SELECT origin, max_seq FROM _sync_vector")})
+                    continue
+                stamp = (conn.execute("PRAGMA data_version").fetchone()[0], conn.total_changes)
+                cache = getattr(self._local, "vectors", None)
+                if cache is None:
+                    cache = self._local.vectors = {}
+                hit = cache.get(which)
+                # data_version is per connection: a hit needs the same connection object.
+                if hit is not None and hit[0] is conn and hit[1] == stamp:
+                    vec = hit[2]
+                else:
+                    vec = {o: int(s) for o, s in conn.execute("SELECT origin, max_seq FROM _sync_vector")}
+                    cache[which] = (conn, stamp, vec)
+                out.update(vec)
         return out
+
+    # -- fingerprint (sync CPU blueprint Part B)
+
+    def fingerprint(self) -> Optional[str]:
+        """This PC's last computed fingerprint, for the beacon's ``vh`` (no database read; the
+        scheduler refreshes it). None while the engine is stopped, so no PC skips this one."""
+        return self._fingerprint if self._running else None
+
+    def _compute_fingerprint(self) -> str:
+        """A short hash of everything a session would compare: both DBs' vectors (all streams),
+        the membership revision, the schema version, the sync mode and whether this PC accepts
+        changes. Two PCs with equal fingerprints have nothing to exchange in either direction
+        (vectors only advance while contiguous, sync_apply). The membership/schema part is read
+        again only when master.db changed (same data_version memo as own_vectors, A3)."""
+        vectors = {o: s for o, s in self.own_vectors().items() if int(s) > 0}
+        memo = None
+        with self._conn("master") as conn:
+            if self._keeping():
+                stamp = (conn.execute("PRAGMA data_version").fetchone()[0], conn.total_changes)
+                memo = self._fp_master
+                if memo is not None and (memo[0] is not conn or memo[1] != stamp):
+                    memo = None
+        if memo is None:
+            rev, schema = self.members_rev(self._member_records()), self._schema_version()
+            if self._keeping():
+                self._fp_master = (conn, stamp, rev, schema)
+        else:
+            rev, schema = memo[2], memo[3]
+        body = {"v": vectors, "m": rev, "s": schema, "mode": self._mode(), "a": self._accepts()}
+        return hashlib.sha256(_canonical(body).encode("utf-8")).hexdigest()[:16]
+
+    def refresh_fingerprint(self) -> Optional[str]:
+        """Recomputes the fingerprint (scheduler thread). A change asks for an early beacon so
+        the other PCs see it within about a second instead of at the next 10 s beacon (B5)."""
+        try:
+            fp = self._compute_fingerprint()
+        except Exception:
+            _log.exception("could not compute the sync fingerprint")
+            fp = None                                   # unknown: no PC skips this one
+        changed = fp != self._fingerprint
+        self._fingerprint = fp
+        if changed and fp is not None and self._on_fingerprint_changed is not None:
+            try:
+                self._on_fingerprint_changed()
+            except Exception:
+                _log.exception("could not announce the new sync fingerprint")
+        return fp
+
+    def _in_sync_skips(self, device_id: str, now: Optional[float] = None) -> bool:
+        """True when the timer round may skip ``device_id`` (B2): a session with it completed in
+        the last SAFETY_NET_SECONDS (B4) and its latest beacon, under 30 s old, carries this PC's
+        own fingerprint. A beacon is unauthenticated (rule 6): the worst a forged one can do is
+        delay this timer session until the safety net. Pokes are never skipped."""
+        now = time.monotonic() if now is None else now
+        mine = self._fingerprint
+        if mine is None or self._peer_fingerprint is None:
+            return False
+        with self._lock:
+            last = self._last_full.get(device_id)
+        if last is None or now - last >= SAFETY_NET_SECONDS:
+            return False
+        try:
+            theirs = self._peer_fingerprint(device_id, max_age_seconds=FINGERPRINT_BEACON_MAX_AGE_SECONDS)
+        except Exception:
+            return False
+        if theirs != mine:
+            return False
+        with self._lock:
+            self._peer(device_id)["in_sync_at"] = time.time()
+        return True
 
     def _member_records(self) -> list:
         import sync_admin
@@ -415,11 +682,13 @@ class SyncEngine:
     def _peer(self, device_id: str) -> dict:
         return self._peers.setdefault(device_id, {"last_ok": None, "last_attempt": None,
                                                   "last_error": None, "needs_update": None,
-                                                  "clock_ahead": None})
+                                                  "clock_ahead": None, "in_sync_at": None})
 
     def peer_status(self) -> dict:
-        """``{device_id: {last_ok, last_attempt, last_error, needs_update, online}}``
-        (``time.time()`` values; ``online`` = a session completed in the last minute)."""
+        """``{device_id: {last_ok, last_attempt, last_error, needs_update, in_sync_at, online}}``
+        (``time.time()`` values; ``online`` = a session completed in the last minute, or the
+        timer skipped that PC in the last minute because its beacon showed the same data (B2) --
+        the timer only skips a PC it had a session with in the last 5 minutes)."""
         now = time.time()
         with self._lock:
             out = {}
@@ -429,7 +698,8 @@ class SyncEngine:
                 if ca and now - ca.get("seen_at", 0) > 3600.0:
                     d["clock_ahead"] = None
                     st["clock_ahead"] = None
-                d["online"] = bool(st["last_ok"] and now - st["last_ok"] <= ONLINE_SECONDS)
+                seen = max(st["last_ok"] or 0.0, st.get("in_sync_at") or 0.0)
+                d["online"] = bool(seen and now - seen <= ONLINE_SECONDS)
                 out[dev] = d
             return out
 
@@ -462,6 +732,10 @@ class SyncEngine:
 
     def sync_with(self, device_id: str) -> SessionResult:
         """One session with ``device_id``, trying its addresses in connect order (P2-5)."""
+        with self._keeping_conns():
+            return self._sync_with(device_id)
+
+    def _sync_with(self, device_id: str) -> SessionResult:
         result = SessionResult(device_id, initiator=True)
         if device_id == self.device_id or not self._is_member(device_id):
             result.error = "not_a_member"
@@ -512,8 +786,45 @@ class SyncEngine:
                 self._record_address(device_id, ip, port)
             return result
         result.error = last_error
+        self._note_unreachable(device_id)
         self._finish(result)
         return result
+
+    # -- back-off for an unreachable PC (sync CPU blueprint A4)
+
+    def _note_unreachable(self, device_id: str) -> None:
+        """No address of ``device_id`` answered: the timer waits 2x, 4x, ... the interval
+        (capped at UNREACHABLE_BACKOFF_MAX_SECONDS) before dialling it again."""
+        now = time.monotonic()
+        with self._lock:
+            n = self._unreachable.get(device_id, (0, 0.0, 0.0))[0] + 1
+            delay = min(UNREACHABLE_BACKOFF_MAX_SECONDS, self.interval * (2 ** min(n, 16)))
+            self._unreachable[device_id] = (n, now, now + delay)
+
+    def _clear_unreachable(self, device_id: str) -> None:
+        with self._lock:
+            self._unreachable.pop(device_id, None)
+
+    def _timer_skips(self, device_id: str, now: Optional[float] = None) -> bool:
+        """True while ``device_id`` is backed off after failed dials. A beacon from it seen since
+        the last failure ends the back-off (a beacon can only make this PC try sooner, never
+        skip data). Pokes and ``sync_with`` itself are never held back."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            entry = self._unreachable.get(device_id)
+        if entry is None or now >= entry[2]:
+            return False
+        if self._beacon_sighting is not None:
+            try:
+                seen = self._beacon_sighting(device_id, max_age_seconds=max(0.0, now - entry[1]))
+            except TypeError:
+                seen = None    # a sighting callback without max_age_seconds: wait out the back-off
+            except Exception:
+                seen = None
+            if seen:
+                self._clear_unreachable(device_id)
+                return False
+        return True
 
     def sync_all(self) -> list:
         """One session with each reachable member, one at a time."""
@@ -538,6 +849,10 @@ class SyncEngine:
 
     def handle_session(self, session: Session) -> None:
         """Server handler (``transport.serve(engine.handle_session)``)."""
+        with self._keeping_conns():
+            self._handle_session(session)
+
+    def _handle_session(self, session: Session) -> None:
         dev = session.peer_device_id
         result = SessionResult(dev, initiator=False)
         lock = self._peer_lock(dev)
@@ -661,14 +976,62 @@ class SyncEngine:
                 self._send_bye(session, "protocol")
                 result.error = "internal"
         finally:
+            if result.parked_retry_due:
+                # After the final bye, so the peer isn't kept waiting for it (C5). Also after an
+                # interrupted session: what it applied may be what a parked change waited for.
+                self._retry_parked_after_session(result)
             self._finish(result)
+
+    @staticmethod
+    def _new_activity() -> dict:
+        return {"since": time.monotonic(), "dialled": 0, "answered": 0, "failed": 0, "moved": 0,
+                "sent": 0, "received": 0, "applied": 0, "apply_failed": 0, "backed_off": 0, "stall_checks": 0,
+                "in_sync": 0, "already_here": 0, "lock_waits": 0}
+
+    def _count(self, key: str, n: int = 1) -> None:
+        with self._lock:
+            self._activity[key] += n
+
+    def _log_activity(self, now: Optional[float] = None, force: bool = False) -> Optional[str]:
+        """Logs (and returns) one summary line of the sessions since the last one, at most every
+        ACTIVITY_LOG_SECONDS. Format is parsed by tools/sync_cpu_measure.ps1."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            a = self._activity
+            secs = now - a["since"]
+            if not force and secs < ACTIVITY_LOG_SECONDS:
+                return None
+            self._activity = self._new_activity()
+            self._activity["since"] = now
+        line = ("sync activity: %d s, %d sessions (%d dialled, %d answered), %d failed, %d moved data, "
+                "%d sent, %d received, %d applied, %d apply failures, %d skipped by back-off, %d stall checks, "
+                "%d skipped as in sync, %d received already here, %d lock waits"
+                % (int(secs), a["dialled"] + a["answered"], a["dialled"], a["answered"], a["failed"],
+                   a["moved"], a["sent"], a["received"], a["applied"], a["apply_failed"], a["backed_off"],
+                   a["stall_checks"], a["in_sync"], a["already_here"], a["lock_waits"]))
+        _log.info(line)
+        return line
 
     def _finish(self, result: SessionResult) -> None:
         with self._lock:
+            a = self._activity
+            if result.error not in ("busy", "backoff", "not_a_member", "no_address"):
+                a["dialled" if result.initiator else "answered"] += 1
+                if not result.ok:
+                    a["failed"] += 1
+                    if result.error == "apply_failed":
+                        a["apply_failed"] += 1
+            if result.moved:
+                a["moved"] += 1
+            a["sent"] += result.sent
+            a["received"] += result.received
+            a["applied"] += result.applied
             st = self._peer(result.device_id)
             if result.ok:
                 st["last_ok"] = time.time()
                 st["last_error"] = None
+                self._unreachable.pop(result.device_id, None)
+                self._last_full[result.device_id] = time.monotonic()    # B4 safety-net clock
             else:
                 st["last_error"] = result.error
         if result.ok:
@@ -680,7 +1043,8 @@ class SyncEngine:
             _log.info("sync with %s did not complete: %s", result.device_id, result.error)
             self._event("sync_failed", device_id=result.device_id, reason=result.error)
         if result.received:
-            self._check_stalls()
+            # Checked once per scheduler round, not after every session that received data (A5).
+            self._stalls_due = True
         if result.emitted:
             # A merge decision made while applying a REMOTE batch (natural-key merge, P3-4) needs
             # forwarding, so wake the poke sender -- but this is not this PC's own edit, so it
@@ -814,7 +1178,9 @@ class SyncEngine:
     # -- changes
 
     def _send_changes(self, session: Session, peer: dict) -> int:
-        """Our changes the peer lacks (by its HELLO vectors), in batches that each wait for an ACK."""
+        """Our changes the peer lacks (by its HELLO vectors), in batches that each wait for an ACK.
+        Each ACK's vectors are merged in before the next batch is read (C1), so what the peer got
+        from another PC meanwhile is not sent again. The cursor still only moves forward."""
         sent = 0
         if not peer["accepts"] or not self._can_send():
             session.send({"t": F_DONE})
@@ -825,7 +1191,8 @@ class SyncEngine:
             session.send({"t": F_NEED_SNAPSHOT, "streams": behind})
             session.send({"t": F_DONE})
             return 0
-        vec_json = json.dumps(peer["vectors"])
+        theirs = dict(peer["vectors"])
+        vec_json = json.dumps(theirs)
         for which in DBS:
             cursor = ("", "", 0)
             while True:
@@ -834,29 +1201,89 @@ class SyncEngine:
                     break
                 session.send({"t": F_CHANGES, "stream": which, "items": items})
                 sent += len(items)
-                self._recv(session, wait=ACK_WAIT_SECONDS, expect=(F_ACK,))
+                ack = self._recv(session, wait=ACK_WAIT_SECONDS, expect=(F_ACK,))
+                if self._merge_ack_vectors(theirs, ack.get("vectors")):
+                    vec_json = json.dumps(theirs)
         session.send({"t": F_DONE})
         return sent
 
-    def _next_batch(self, which: str, vec_json: str, cursor: tuple):
+    @staticmethod
+    def _merge_ack_vectors(theirs: dict, acked) -> bool:
+        """Raises ``theirs`` to the vectors of an ACK (never lowers it). True if anything moved."""
+        acked = _valid_vectors(acked)
+        if not acked:
+            return False
+        moved = False
+        for origin, seq in acked.items():
+            if seq > theirs.get(origin, 0):
+                theirs[origin] = seq
+                moved = True
+        return moved
+
+    def held_tops(self, which: str) -> dict:
+        """``{stream: highest origin_seq held}`` in one DB file's ``_sync_changes`` (D1).
+
+        Unlike ``own_vectors`` this counts changes held past a gap, so comparing it with a peer's
+        vectors never hides a change the peer lacks. Read with a skip-scan of the
+        ``UNIQUE(origin, origin_seq)`` index (two index seeks per stream, no row data), and
+        cached per kept-open connection like ``own_vectors`` (A3)."""
+        sql = ("WITH RECURSIVE o(origin) AS ("
+               " SELECT (SELECT MIN(origin) FROM _sync_changes)"
+               " UNION ALL SELECT (SELECT MIN(origin) FROM _sync_changes WHERE origin > o.origin)"
+               " FROM o WHERE o.origin IS NOT NULL) "
+               "SELECT origin, (SELECT MAX(origin_seq) FROM _sync_changes c WHERE c.origin = o.origin) "
+               "FROM o WHERE origin IS NOT NULL")
         with self._conn(which) as conn:
-            rows = conn.execute(
-                "SELECT c.origin, c.origin_seq, c.hlc, c.tbl, c.row_key, c.op, c.data, c.sig "
-                "FROM _sync_changes c LEFT JOIN json_each(?) v ON v.key = c.origin "
-                "WHERE c.origin_seq > COALESCE(v.value, 0) AND (c.hlc, c.origin, c.origin_seq) > (?, ?, ?) "
-                "ORDER BY c.hlc, c.origin, c.origin_seq LIMIT ?",
-                (vec_json, cursor[0], cursor[1], cursor[2], MAX_BATCH_CHANGES)).fetchall()
+            if not self._keeping():
+                return {o: int(s) for o, s in conn.execute(sql) if s is not None}
+            stamp = (conn.execute("PRAGMA data_version").fetchone()[0], conn.total_changes)
+            cache = getattr(self._local, "vectors", None)
+            if cache is None:
+                cache = self._local.vectors = {}
+            hit = cache.get(("tops", which))
+            if hit is not None and hit[0] is conn and hit[1] == stamp:
+                return dict(hit[2])
+            tops = {o: int(s) for o, s in conn.execute(sql) if s is not None}
+            cache[("tops", which)] = (conn, stamp, tops)
+            return dict(tops)
+
+    def _next_batch(self, which: str, vec_json: str, cursor):
+        """The next batch of ``which``'s changes the peer lacks, in ``(hlc, origin, origin_seq)``
+        order, at most MAX_BATCH_CHANGES / about MAX_BATCH_BYTES. Returns ``(items, cursor)``;
+        pass the returned cursor back in (start with any non-``_SendCursor`` value).
+
+        Part D: only streams where this PC holds more than the peer's vector are read at all
+        (D1, ``held_tops``), each with a range read on ``(origin, origin_seq)`` (D2), merged
+        across streams in HLC order. ``vec_json`` may rise between calls (ACKs, C1); rows the peer
+        now has are dropped, and a stream's position only moves forward."""
+        try:
+            theirs = _valid_vectors(json.loads(vec_json)) or {}
+        except (TypeError, ValueError):
+            theirs = {}
+        if not isinstance(cursor, _SendCursor):
+            tops = self.held_tops(which)
+            cursor = _SendCursor({o: theirs.get(o, 0) for o, top in tops.items() if top > theirs.get(o, 0)})
+        cursor.narrow(theirs)
+        if not cursor.streams():
+            return [], cursor                       # D1: nothing to send, nothing read
         items, size = [], 0
-        for row in rows:
-            item = dict(zip(_CHANGE_COLS, row))
-            n = len(json.dumps(item, ensure_ascii=False)) + 1
-            if items and size + n > MAX_BATCH_BYTES:
-                break
-            items.append(item)
-            size += n
-        if items:
-            last = items[-1]
-            cursor = (last["hlc"], last["origin"], last["origin_seq"])
+        with self._conn(which) as conn:
+            while len(items) < MAX_BATCH_CHANGES:
+                for origin in cursor.to_refill():
+                    rows = conn.execute(
+                        "SELECT origin, origin_seq, hlc, tbl, row_key, op, data, sig FROM _sync_changes "
+                        "WHERE origin = ? AND origin_seq > ? ORDER BY origin_seq LIMIT ?",
+                        (origin, cursor.read_to[origin], MAX_BATCH_CHANGES)).fetchall()
+                    cursor.fill(origin, [dict(zip(_CHANGE_COLS, r)) for r in rows], MAX_BATCH_CHANGES)
+                item = cursor.peek()
+                if item is None:
+                    break
+                n = len(json.dumps(item, ensure_ascii=False)) + 1
+                if items and size + n > MAX_BATCH_BYTES:
+                    break
+                cursor.pop(item)
+                items.append(item)
+                size += n
         return items, cursor
 
     def _receive_changes(self, session: Session, result: SessionResult) -> None:
@@ -881,8 +1308,17 @@ class SyncEngine:
                 raise self._abort(session, "bad_batch", "change for the other database")
             if not self._accepts():
                 raise self._abort(session, "protocol", "changes sent to a PC that doesn't accept them")
+            mine = self.own_vectors()
+            todo = [i for i in items if not self._already_here(i, mine)]
+            if len(todo) < len(items):
+                self._count("already_here", len(items) - len(todo))
+            if not todo:
+                result.received += len(items)
+                session.send({"t": F_ACK, "vectors": mine})
+                continue
+            live = self._mode() == "live"
             try:
-                applied = self._apply(which, items)
+                applied = self._apply_waiting(session, which, todo, retry_parked=not live)
             except sync_apply.ApplyError as exc:
                 _log.warning("malformed batch from %s dropped: %s", session.peer_device_id, exc)
                 raise self._abort(session, "bad_batch", str(exc))
@@ -890,8 +1326,10 @@ class SyncEngine:
                 _log.warning("batch from %s not applied (will retry next round): %s",
                              session.peer_device_id, type(exc).__name__)
                 raise self._abort(session, "apply_failed", type(exc).__name__)
+            if live:
+                result.parked_retry_due = True
             result.received += len(items)
-            result.applied += len(items) - applied.skipped
+            result.applied += len(todo) - applied.skipped
             result.emitted += applied.emitted
             result.tables |= set(applied.tables)
             if applied.clock_ahead:
@@ -911,11 +1349,87 @@ class SyncEngine:
                 self._event("parked", count=applied.parked)
             session.send({"t": F_ACK, "vectors": self.own_vectors()})
 
-    def _apply(self, which: str, items: list):
+    @staticmethod
+    def _already_here(item: dict, mine: dict) -> bool:
+        """At or below this PC's vector for its stream: applied in an earlier batch or session,
+        so it is dropped without opening a transaction (C2). A vector only counts changes held
+        without a gap. Anything malformed goes on to sync_apply, which rejects it."""
+        seq = item.get("origin_seq")
+        origin = item.get("origin")
+        if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(origin, str):
+            return False
+        return seq <= mine.get(origin, 0)
+
+    def _apply(self, which: str, items: list, retry_parked: bool = True):
         with self._apply_locks[which]:
             if self._mode() == "live":
-                return self.db.apply_changes(which, items, admin_pubkey=self.admin_pubkey)
+                if retry_parked:
+                    return self.db.apply_changes(which, items, admin_pubkey=self.admin_pubkey)
+                return self.db.apply_changes(which, items, admin_pubkey=self.admin_pubkey, retry_parked=False)
             return self.shadow_apply(which, items)
+
+    def _wait_for_lock(self, attempt: int, what: str, peer: str) -> bool:
+        """Logs and sleeps before retry ``attempt`` (1-based) of something that hit a locked
+        database (C3). False when there are no tries left or the engine is stopping."""
+        if attempt > LOCK_RETRIES or self._stop.is_set():
+            return False
+        self._count("lock_waits")
+        _log.info("%s for %s waited for a locked database (try %d of %d)", what, peer, attempt, LOCK_RETRIES)
+        return not self._stop.wait(random.uniform(*LOCK_RETRY_DELAY_SECONDS))
+
+    def _apply_waiting(self, session: Session, which: str, items: list, retry_parked: bool = True):
+        """``_apply``, retried in the same session while the database is locked by another
+        writer (C3). The batch was rolled back each time, so retrying it is safe."""
+        attempt = 0
+        while True:
+            try:
+                return self._apply(which, items, retry_parked=retry_parked)
+            except Exception as exc:
+                attempt += 1
+                if not _is_locked(exc) or not self._wait_for_lock(attempt, "batch", session.peer_device_id):
+                    raise
+
+    def _parked_work_waiting(self) -> bool:
+        """Anything parked in either DB file, or a rawPayload.db re-pointing job left (C5).
+        Read on the kept-open connections, so a session with nothing parked costs three
+        one-row reads."""
+        import sync_apply
+        import sync_capture
+        for which in DBS:
+            with self._conn(which) as conn:
+                if conn.execute("SELECT 1 FROM _sync_parked LIMIT 1").fetchone() is not None:
+                    return True
+        with self._conn("master") as conn:
+            jobs = sync_capture._meta(conn, sync_apply.REPOINT_META_KEY)
+        return bool(jobs) and jobs.strip() != "[]"
+
+    def _retry_parked_after_session(self, result: SessionResult) -> None:
+        """Retries parked changes once after a session that applied batches with
+        ``retry_parked=False`` (C5). A failure leaves them parked for the next session."""
+        retry = getattr(self.db, "retry_parked_changes", None)
+        if retry is None:
+            return
+        try:
+            if not self._parked_work_waiting():
+                return
+            attempt = 0
+            while True:
+                try:
+                    with self._apply_locks["master"]:
+                        r = retry(admin_pubkey=self.admin_pubkey)
+                    break
+                except Exception as exc:
+                    attempt += 1
+                    if not _is_locked(exc) or not self._wait_for_lock(attempt, "parked retry", result.device_id):
+                        raise
+        except Exception as exc:
+            _log.warning("parked changes not retried after the session with %s (the next one will): %s",
+                         result.device_id, type(exc).__name__)
+            return
+        result.tables |= set(r.tables)
+        result.emitted += r.emitted
+        if r.unparked:
+            _log.info("%d parked changes applied after the session with %s", r.unparked, result.device_id)
 
     def _store_peer_vectors(self, device_id: str, vectors: dict) -> None:
         import sync_compaction
@@ -929,20 +1443,27 @@ class SyncEngine:
             rows = [(device_id, s, v, now) for s, v in vectors.items() if stream_db(s) == which]
             if not rows:
                 continue
-            try:
-                with self._conn(which) as conn:
-                    conn.execute("BEGIN IMMEDIATE")
-                    try:
-                        conn.executemany(
-                            "INSERT INTO _sync_peer_vectors(device_id, origin, max_seq, seen_at) VALUES (?, ?, ?, ?) "
-                            "ON CONFLICT(device_id, origin) DO UPDATE SET max_seq = excluded.max_seq, "
-                            "seen_at = excluded.seen_at", rows)
-                        conn.execute("COMMIT")
-                    except BaseException:
-                        conn.execute("ROLLBACK")
-                        raise
-            except Exception:
-                _log.exception("could not store the vectors of %s", device_id)
+            attempt = 0
+            while True:
+                try:
+                    with self._conn(which) as conn:
+                        conn.execute("BEGIN IMMEDIATE")
+                        try:
+                            conn.executemany(
+                                "INSERT INTO _sync_peer_vectors(device_id, origin, max_seq, seen_at) VALUES (?, ?, ?, ?) "
+                                "ON CONFLICT(device_id, origin) DO UPDATE SET max_seq = excluded.max_seq, "
+                                "seen_at = excluded.seen_at", rows)
+                            conn.execute("COMMIT")
+                        except BaseException:
+                            conn.execute("ROLLBACK")
+                            raise
+                    break
+                except Exception as exc:
+                    attempt += 1
+                    if _is_locked(exc) and self._wait_for_lock(attempt, "storing the vectors", device_id):
+                        continue
+                    _log.exception("could not store the vectors of %s", device_id)
+                    break
 
     # ------------------------------------------------------------ peer digest exchange (P3-7a)
 
@@ -1139,6 +1660,7 @@ class SyncEngine:
         dev = poke["dev"]
         if dev == self.device_id or not self._is_member(dev):
             return False
+        self._clear_unreachable(dev)    # it just reached us: end its back-off (A4)
         with self._cond:
             if not self._running:
                 return False
@@ -1264,6 +1786,8 @@ class SyncEngine:
             self._running = False
             self._stop.set()
             self._cond.notify_all()
+        self._fingerprint = None
+        self._fp_master = None
         self._poke_out.set()
         with self._lock:
             sock, self._poke_sock = self._poke_sock, None
@@ -1277,6 +1801,10 @@ class SyncEngine:
                 t.join(timeout)
         self._thread = self._poke_thread = self._poke_sender = None
         self._poke_out.clear()
+        # The scheduler closed its connections on the way out; retire any other thread's (A2).
+        self._conn_gen += 1
+        if not self._keeping():
+            self._close_thread_conns()
 
     @property
     def running(self) -> bool:
@@ -1286,12 +1814,19 @@ class SyncEngine:
         return max(1.0, self.interval + self._rng.uniform(-self.jitter, self.jitter))
 
     def _schedule_loop(self) -> None:
+        # The scheduler keeps its connections for its whole life; they close when it stops (A2).
+        with self._keeping_conns():
+            self._schedule_rounds()
+
+    def _schedule_rounds(self) -> None:
         next_round = time.monotonic() + self._next_round_delay()
+        self.refresh_fingerprint()
+        next_fp = time.monotonic() + FINGERPRINT_REFRESH_SECONDS
         while True:
             with self._cond:
                 while not self._stop.is_set():
                     now = time.monotonic()
-                    due = min([next_round] + list(self._poke_due.values()))
+                    due = min([next_round, next_fp] + list(self._poke_due.values()))
                     if due <= now:
                         break
                     self._cond.wait(due - now)
@@ -1303,21 +1838,47 @@ class SyncEngine:
                     del self._poke_due[d]
             for dev in poked:
                 self._safe_sync(dev)
-            if time.monotonic() >= next_round:
+            round_due = time.monotonic() >= next_round
+            if poked or round_due or time.monotonic() >= next_fp:
+                # Kept-open connections and the A3 memo make this a few PRAGMA reads when
+                # nothing changed. Fresh right before the round, so a skip compares today's data.
+                self.refresh_fingerprint()
+                next_fp = time.monotonic() + FINGERPRINT_REFRESH_SECONDS
+            if round_due:
                 next_round = time.monotonic() + self._next_round_delay()
                 try:
                     members = self.reachable_members()
                 except Exception:
                     _log.exception("could not list members to sync with")
                     members = []
+                now = time.monotonic()
                 for dev in members:
                     if self._stop.is_set():
                         return
+                    if self._timer_skips(dev, now):
+                        self._count("backed_off")
+                        continue
+                    if self._in_sync_skips(dev, now):
+                        self._count("in_sync")
+                        continue
                     self._safe_sync(dev)
+                    # Data that session moved changes this PC's fingerprint: compare the next PC
+                    # against the new one.
+                    self.refresh_fingerprint()
+                # The stall check scans the change log: only when changes arrived since the last
+                # one, or while a gap is still being timed (A5).
+                if self._stalls_due or self._gaps:
+                    self._stalls_due = False
+                    self._count("stall_checks")
+                    try:
+                        self._check_stalls()
+                    except Exception:
+                        self._stalls_due = True
+                        _log.exception("stuck-stream check failed")
                 try:
-                    self._check_stalls()
+                    self._log_activity()
                 except Exception:
-                    _log.exception("stuck-stream check failed")
+                    _log.exception("could not log sync activity")
                 if not self._stop.is_set() and self._mode() == "live":
                     self._maybe_compact()
 

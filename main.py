@@ -523,7 +523,12 @@ class SeraApp:
                     on_event=self.on_sync_engine_event,
                     shadow_apply=sync_shadow.make_shadow_apply(self.db, self.app_dir),
                     own_cert_pem=own_cert_pem,
+                    # Sync CPU blueprint Part B: the timer skips a PC whose beacon shows the
+                    # same data; a changed fingerprint goes out in an early beacon.
+                    peer_fingerprint=self.discovery_service.get_beacon_fingerprint,
+                    on_fingerprint_changed=self.discovery_service.send_beacon_soon,
                 )
+                self.discovery_service.fingerprint_fn = self.sync_engine.fingerprint
                 self._sync_engine_server = self.sync_transport.serve(
                     lambda session: sync_office.dispatch_session(session, self.app_dir, self.sync_engine),
                     host="0.0.0.0",

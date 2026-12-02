@@ -51,6 +51,8 @@ OFFICE_TAG_INFO = b"sera-office-tag-v1"
 OFFICE_TAG_LEN = 16
 
 BEACON_INTERVAL_SECONDS = 10.0
+BEACON_SOON_MIN_GAP_SECONDS = 1.0   # an early beacon (fingerprint changed, B5) at most this often
+_FINGERPRINT_RE = re.compile(r"^[0-9a-f]{16,64}$")
 ADDRESS_BOOK_TABLE = "_local_addresses"
 GOSSIP_MAX_AGE_DAYS = 7
 GOSSIP_MAX_ENTRIES = 500
@@ -160,8 +162,10 @@ def make_beacon_payload(
     pair_port: int = PAIRING_PORT,
     beacon_port: int = BEACON_PORT,
     host_name: str | None = None,
+    fingerprint: str | None = None,
 ) -> dict:
-    """Builds a Sera Sync v3 beacon payload."""
+    """Builds a Sera Sync v3 beacon payload. ``fingerprint`` (optional field ``vh``, sync CPU
+    blueprint B1): a short hash of this PC's sync data; older builds ignore it."""
     payload = {
         "magic": BEACON_V3_MAGIC,
         "office": str(office_tag),
@@ -175,6 +179,8 @@ def make_beacon_payload(
     if host_name:
         # Optional: the PC's own (Windows) name, shown as "Device name" in the Members panel.
         payload["host"] = str(host_name)[:MAX_STRING_LEN]
+    if isinstance(fingerprint, str) and _FINGERPRINT_RE.match(fingerprint):
+        payload["vh"] = fingerprint
     if pair:
         if office_name is not None:
             payload["office_name"] = str(office_name)[:MAX_STRING_LEN]
@@ -242,6 +248,10 @@ def parse_beacon(data: bytes, sender_ip: str | None = None) -> dict | None:
     host = payload.get("host")
     if isinstance(host, str) and host and len(host) <= MAX_STRING_LEN:
         res["host"] = host
+
+    vh = payload.get("vh")
+    if isinstance(vh, str) and _FINGERPRINT_RE.match(vh):
+        res["vh"] = vh
 
     if pair:
         office_name = payload.get("office_name")
@@ -831,6 +841,7 @@ class DiscoveryService:
         on_pairing_beacon: Callable[[dict], None] | None = None,
         listen: bool = True,
         on_poke: Callable[[bytes, str], Any] | None = None,
+        fingerprint_fn: Callable[[], str | None] | None = None,
     ):
         self.db_conn = db_conn
         self.open_db = open_db
@@ -851,6 +862,9 @@ class DiscoveryService:
         self.listen = bool(listen)
         # P3-5: sync pokes share the beacon port; they go to SyncEngine.handle_poke.
         self.on_poke = on_poke
+        # Sync CPU blueprint B1: fingerprint_fn() -> this PC's "vh" (SyncEngine.fingerprint).
+        self.fingerprint_fn = fingerprint_fn
+        self._beacon_soon = threading.Event()
 
         self.on_peer_discovered = on_peer_discovered
         self.on_pairing_beacon = on_pairing_beacon
@@ -888,6 +902,29 @@ class DiscoveryService:
                 if (now - s["seen_at"] <= max_age_seconds)
             ]
 
+    def get_beacon_fingerprint(self, device_id: str, max_age_seconds: float = 30.0) -> str | None:
+        """The ``vh`` of ``device_id``'s most recent beacon if that beacon is fresh, else None
+        (an old build sends none). Only ever used to skip a timer session (sync CPU blueprint B2)."""
+        now = time.monotonic()
+        with self._sightings_lock:
+            s = self._beacon_sightings.get(device_id)
+            if s and (now - s["seen_at"] <= max_age_seconds):
+                return s.get("vh")
+        return None
+
+    def send_beacon_soon(self) -> None:
+        """Asks the sender for a beacon now instead of at the next interval (B5: this PC's
+        fingerprint changed). Rate-limited to one per BEACON_SOON_MIN_GAP_SECONDS."""
+        self._beacon_soon.set()
+
+    def _own_fingerprint(self) -> str | None:
+        if self.fingerprint_fn is None:
+            return None
+        try:
+            return self.fingerprint_fn()
+        except Exception:
+            return None
+
     def add_manual_destination(self, ip: str, port: int):
         """Adds a manual (ip, port) destination for unicast beacons."""
         dest = (str(ip).strip(), int(port))
@@ -918,6 +955,7 @@ class DiscoveryService:
             return
         self._is_running = False
         self._stop_event.set()
+        self._beacon_soon.set()
         if self._udp_sock:
             try:
                 self._udp_sock.close()
@@ -980,6 +1018,7 @@ class DiscoveryService:
                     "bport": peer_bport,
                     "name": beacon["name"],
                     "host": beacon.get("host"),
+                    "vh": beacon.get("vh"),
                     "seen_at": now_mono,
                 }
 
@@ -1027,6 +1066,7 @@ class DiscoveryService:
             pair_port=self.pair_port,
             beacon_port=self.beacon_port,
             host_name=self.host_name,
+            fingerprint=self._own_fingerprint(),
         )
         packet = encode_beacon(payload)
         if sock:
@@ -1088,7 +1128,12 @@ class DiscoveryService:
                     self.send_beacons_now()
                 except Exception:
                     pass
-                self._stop_event.wait(BEACON_INTERVAL_SECONDS)
+                # The regular interval, or earlier when send_beacon_soon() asks (B5), but never
+                # more often than BEACON_SOON_MIN_GAP_SECONDS.
+                if self._stop_event.wait(BEACON_SOON_MIN_GAP_SECONDS):
+                    break
+                self._beacon_soon.wait(max(0.0, BEACON_INTERVAL_SECONDS - BEACON_SOON_MIN_GAP_SECONDS))
+                self._beacon_soon.clear()
 
         t = threading.Thread(target=sender_loop, name="sync-v3-discovery-sender", daemon=True)
         t.start()
@@ -1110,6 +1155,7 @@ class DiscoveryService:
             pair_port=self.pair_port,
             beacon_port=self.beacon_port,
             host_name=self.host_name,
+            fingerprint=self._own_fingerprint(),
         )
         packet = encode_beacon(payload)
 

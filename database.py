@@ -42,6 +42,18 @@ _WRITE_GENERATION_LOCK = threading.Lock()
 # and the same for both databases.
 _SQLITE_TIMEOUT_SEC = 10.0
 
+# get_sync_metrics(): display-only counts, recounted in the background at most this often.
+SYNC_METRICS_MAX_AGE_SEC = 300.0
+_EMPTY_SYNC_METRICS = {
+    "client_count": 0,
+    "archived_count": 0,
+    "log_count": 0,
+    "tracker_count": 0,
+    "timeline_count": 0,
+    "latest_timestamp": "",
+    "counted_at": 0.0,
+}
+
 
 class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, AuditBackupMixin, SrpfMixin, TrackerDumpMixin, MaintenanceMixin, SdisMixin):
     def __init__(self, db_path: str, hex_key: str, raw_db_path: str = None, defer_startup_maintenance: bool = False, key_mode: str = None):
@@ -109,21 +121,12 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
             sync_tables.set_sync_device_id(conn, "raw", device_id)
 
     def _bump_sync_revision_if_configured(self):
-        """Invalidates the cached get_sync_metrics() result after a write. Named for the
-        Rev Score / sync_revision mechanism this used to also drive; P4-1 removed that
-        (and the write hook that broadcast to legacy LAN peers) along with the rest of the
-        legacy v2 protocol, but call sites throughout this module still rely on the cache
-        invalidation, so the method (and its many call sites) stayed."""
-        if hasattr(self, "_sync_metrics_cache"):
-            try:
-                del self._sync_metrics_cache
-            except AttributeError:
-                pass
-        if hasattr(self, "_sync_metrics_cache_ts"):
-            try:
-                del self._sync_metrics_cache_ts
-            except AttributeError:
-                pass
+        """No-op, kept for its many call sites. It used to drive the Rev Score / sync_revision
+        mechanism (removed in P4-1 with the legacy v2 protocol) and then to clear the
+        get_sync_metrics() cache after every write, which made the beacon recount every row of
+        tracker_dump nearly every 5 s. The counts are display-only, so they now refresh on
+        their own at most every SYNC_METRICS_MAX_AGE_SEC (sync CPU blueprint A1)."""
+        return None
 
     @contextmanager
     def _connect(self):
@@ -362,11 +365,16 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         except Exception:
             return None
 
-    def apply_changes(self, which: str, changes, admin_pubkey: str = None, now_ms: int = None):
+    def apply_changes(self, which: str, changes, admin_pubkey: str = None, now_ms: int = None,
+                      retry_parked: bool = True):
         """Applies remote changes to master.db ("master") or rawPayload.db ("raw") in one
         transaction (sync_apply.apply_batch, P3-4). After master.db it finishes any
         rawPayload.db re-pointing left by a client/service merge and retries rawPayload.db's
-        parked changes (their client may just have arrived). Returns sync_apply.ApplyResult."""
+        parked changes (their client may just have arrived). Returns sync_apply.ApplyResult.
+
+        ``retry_parked=False`` (sync CPU blueprint C5) applies the batch only: parked changes are
+        not retried and re-pointing runs only when this batch queued a job. The caller then runs
+        ``retry_parked_changes()`` once, e.g. at the end of a sync session."""
         import sync_apply
         import sync_capture
         if which not in ("master", "raw"):
@@ -376,14 +384,17 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         kw = dict(admin_pubkey=admin_pubkey, get_signer=self._admin_signer,
                   seq_state=sync_capture.seq_state_path(self.db_path), now_ms=now_ms)
         if which == "master":
-            result = sync_apply.apply_batch(self.db_path, self.hex_key, "master", changes, **kw)
+            result = sync_apply.apply_batch(self.db_path, self.hex_key, "master", changes,
+                                            retry_parked=retry_parked, **kw)
             if result.applied or result.unparked or result.merges:
                 self._note_write()
-            sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
-            raw = sync_apply.retry_parked(self.raw_db_path, self.hex_key, "raw",
-                                          master_path=self.db_path, **kw)
-            result.tables |= raw.tables
-            result.unparked += raw.unparked
+            if retry_parked or result.raw_repoints:
+                sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
+            if retry_parked:
+                raw = sync_apply.retry_parked(self.raw_db_path, self.hex_key, "raw",
+                                              master_path=self.db_path, **kw)
+                result.tables |= raw.tables
+                result.unparked += raw.unparked
 
             # Blueprint §5 P3-6: resequence on admin PC after an applied batch that inserted clients,
             # debounced to at most once per 10 minutes.
@@ -403,9 +414,31 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
                         self._resequence_pending = True
 
             return result
-        sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
+        if retry_parked:
+            sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
         return sync_apply.apply_batch(self.raw_db_path, self.hex_key, "raw", changes,
-                                      master_path=self.db_path, **kw)
+                                      master_path=self.db_path, retry_parked=retry_parked, **kw)
+
+    def retry_parked_changes(self, admin_pubkey: str = None, now_ms: int = None):
+        """Retries the parked changes of both DB files and finishes any rawPayload.db
+        re-pointing (sync CPU blueprint C5): what ``apply_changes`` does after every batch,
+        run once after a sync session that applied batches with ``retry_parked=False``.
+        Returns a sync_apply.ApplyResult (``unparked``, ``tables``)."""
+        import sync_apply
+        import sync_capture
+        if admin_pubkey is None:
+            admin_pubkey = self._office_admin_pubkey()
+        kw = dict(admin_pubkey=admin_pubkey, get_signer=self._admin_signer,
+                  seq_state=sync_capture.seq_state_path(self.db_path), now_ms=now_ms)
+        result = sync_apply.retry_parked(self.db_path, self.hex_key, "master", **kw)
+        if result.unparked or result.merges:
+            self._note_write()
+        sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
+        raw = sync_apply.retry_parked(self.raw_db_path, self.hex_key, "raw", master_path=self.db_path, **kw)
+        result.tables |= raw.tables
+        result.unparked += raw.unparked
+        result.emitted += raw.emitted
+        return result
 
     def start_seal_timer(self, interval: float = None) -> None:
         """Seals every 5 s (writes by DOM_Parser/SDC_Parser and other processes). Idempotent."""
@@ -427,7 +460,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
     def _is_office_mode(self) -> bool:
         return getattr(self, "key_mode", "legacy") == "office"
 
-    def get_sync_metrics(self) -> dict:
+    def get_sync_metrics(self, wait: bool = False) -> dict:
         """
         Returns database structural metrics used by the Sera Sync beacon and panel:
         - client_count: Total active non-deleted client records
@@ -436,15 +469,40 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         - tracker_count: Total tracker dump captures in rawPayload.db
         - timeline_count: Total SDC session timelines in rawPayload.db
         - latest_timestamp: ISO timestamp of most recent audit log / capture entry
+        - counted_at: time.time() when these counts were taken (0.0 = not counted yet)
 
-        Uses a 15-second cache to prevent heavy SQLite lock contention on background thread.
+        The counts are display-only (the "Data Counts" column), so this never counts on the
+        caller's thread: it returns the last result at once and, when that is older than
+        SYNC_METRICS_MAX_AGE_SEC, starts one background recount (sync CPU blueprint A1). Before
+        the first count finishes it returns zeros. ``wait=True`` counts now, on this thread.
         """
+        import threading
+        import time
+        if wait:
+            return self._count_sync_metrics()
+        cached = getattr(self, "_sync_metrics_cache", None)
+        ts = getattr(self, "_sync_metrics_cache_ts", 0.0)
+        if cached is None or time.time() - ts >= SYNC_METRICS_MAX_AGE_SEC:
+            lock = self.__dict__.setdefault("_sync_metrics_lock", threading.Lock())
+            with lock:
+                start = not getattr(self, "_sync_metrics_refreshing", False)
+                if start:
+                    self._sync_metrics_refreshing = True
+            if start:
+                def _refresh():
+                    try:
+                        self._count_sync_metrics()
+                    finally:
+                        self._sync_metrics_refreshing = False
+                threading.Thread(target=_refresh, name="sera-sync-metrics", daemon=True).start()
+        if cached is None:
+            return dict(_EMPTY_SYNC_METRICS)
+        return cached
+
+    def _count_sync_metrics(self) -> dict:
+        """Counts the get_sync_metrics() values now and caches them. Slow on a large rawPayload.db."""
         import time
         now = time.time()
-        if hasattr(self, "_sync_metrics_cache") and hasattr(self, "_sync_metrics_cache_ts"):
-            if now - self._sync_metrics_cache_ts < 15:
-                return self._sync_metrics_cache
-
         try:
             with self._connect() as conn:
                 cur = conn.execute("SELECT COUNT(*) FROM clients WHERE is_archived = 0")
@@ -485,20 +543,18 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
                 "tracker_count": tracker_count,
                 "timeline_count": timeline_count,
                 "latest_timestamp": latest_ts,
+                "counted_at": now,
             }
             self._sync_metrics_cache = res
             self._sync_metrics_cache_ts = now
             return res
         except Exception as e:
             print(f"[database] get_sync_metrics failed: {e}")
-            return {
-                "client_count": 0,
-                "archived_count": 0,
-                "log_count": 0,
-                "tracker_count": 0,
-                "timeline_count": 0,
-                "latest_timestamp": "",
-            }
+            # Wait a full period before trying again instead of retrying on every beacon.
+            if getattr(self, "_sync_metrics_cache", None) is None:
+                self._sync_metrics_cache = dict(_EMPTY_SYNC_METRICS)
+            self._sync_metrics_cache_ts = now
+            return dict(_EMPTY_SYNC_METRICS)
 
     def make_snapshot(self, dest_path: str) -> str:
         """Creates a consistent snapshot of this database at dest_path using sqlcipher_export."""

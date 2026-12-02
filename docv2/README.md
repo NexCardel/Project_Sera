@@ -56,7 +56,7 @@ there; once a feature is built, the chapter it belongs to describes it as it is.
 | File | Feature | Status |
 |------|---------|--------|
 | [Blueprint/attention-recommender-blueprint.md](Blueprint/attention-recommender-blueprint.md) | Sera Insights: the "needs attention" card under autofill cards, and the learning analytics behind it | Proposed 2026-11-28 |
-| [Blueprint/sync-cpu-blueprint.md](Blueprint/sync-cpu-blueprint.md) | Sera Sync low-CPU redesign: sync only when something changed, send each change once, no change-log scans | Proposed 2026-12-01 |
+| [Blueprint/sync-cpu-blueprint.md](Blueprint/sync-cpu-blueprint.md) | Sera Sync low-CPU redesign: sync only when something changed, send each change once, no change-log scans | A–E built 2026-12-02 (C4 not needed yet) |
 
 ## Reading order
 

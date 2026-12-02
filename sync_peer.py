@@ -432,7 +432,7 @@ def _utc_now_iso() -> str:
 
 
 class PeerInfo:
-    __slots__ = ("username", "host", "ip", "sync_port", "app_version", "db_mtime", "last_seen", "client_count", "tracker_count", "timeline_count", "key_id")
+    __slots__ = ("username", "host", "ip", "sync_port", "app_version", "db_mtime", "last_seen", "client_count", "tracker_count", "timeline_count", "key_id", "counted_at")
 
     def __init__(
         self,
@@ -447,7 +447,11 @@ class PeerInfo:
         tracker_count=0,
         timeline_count=0,
         key_id=None,
+        counted_at=None,
     ):
+        # counted_at: this PC's time.time() when the peer took its counts (None = unknown,
+        # e.g. an older build that doesn't send counts_age).
+        self.counted_at = counted_at
         self.username = username
         self.host = host
         self.ip = ip
@@ -476,6 +480,7 @@ class PeerInfo:
             "tracker_count": self.tracker_count,
             "timeline_count": self.timeline_count,
             "key_id": self.key_id,
+            "counted_at": self.counted_at,
         }
 
 
@@ -885,6 +890,11 @@ class SyncPeerService:
             "timeline_count": metrics.get("timeline_count", 0),
             "latest_timestamp": metrics.get("latest_timestamp", ""),
         }
+        # How old the counts are, in seconds (an age, not a time, so clock differences between
+        # PCs don't matter). Left out until the first count has finished.
+        counted_at = metrics.get("counted_at") or 0.0
+        if counted_at:
+            body["counts_age"] = max(0, int(time.time() - counted_at))
         if self.key_id:
             body["key_id"] = self.key_id
         return json.dumps(body, separators=(",", ":")).encode("utf-8")
@@ -976,6 +986,11 @@ class SyncPeerService:
         raw_key_id = body.get("key_id")
         peer_key_id = str(raw_key_id).strip() if raw_key_id else None
 
+        counted_at = None
+        age = body.get("counts_age")
+        if isinstance(age, int) and not isinstance(age, bool) and 0 <= age <= 10 ** 7:
+            counted_at = time.time() - age
+
         peer = PeerInfo(
             username=body.get("username", "Unknown"),
             host=body["host"],
@@ -988,6 +1003,7 @@ class SyncPeerService:
             tracker_count=tracker_cnt,
             timeline_count=timeline_cnt,
             key_id=peer_key_id,
+            counted_at=counted_at,
         )
 
         pk = peer.key()

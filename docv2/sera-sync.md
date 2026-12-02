@@ -34,6 +34,11 @@ local-only `_local_addresses` table. A UDP **poke** after a local change makes m
 about a second. Manual peer addresses can be added (`sync_manual_peers`). The legacy v2 beacon
 listener (`sync_peer.py`) shares the same socket.
 
+Optional field `vh`: a 16-hex **fingerprint** of the PC's sync data (both databases' vectors,
+members rev, schema version, mode, accepts). The engine recomputes it every 5 s and after each session.
+When it changes, an extra beacon goes out at once (at most one a second). Older builds ignore the
+field and send none.
+
 ## Transport (`sync_transport.py`)
 
 Mutual TLS on **49159**. Trust store = certificates of active members + this PC; after the handshake
@@ -91,8 +96,13 @@ compared with this PC's latest), then apply changes in HLC order, each in a save
 `hello` (protocol, schema version, office tag, per-stream vectors, members rev, mode, accepts) →
 `members` if revisions differ → initiator's `changes` batches (≤ 500 changes / ~1 MB, each `ack`ed
 after it is applied) → `done` → responder's changes → `done` → `bye` with final vectors. Streams:
-`master` and `raw`. An interrupted session resumes from the vectors. Scheduler: each reachable
-member every 20 ± 5 s, at most one session per peer and 3 in total. When two PCs dial each other at
+`master` and `raw`. An interrupted session resumes from the vectors. The sender reads only the streams where it holds more than the peer's vector (highest change held, so changes past a gap still go), each with a range read on `(origin, origin_seq)`, merged in HLC order; a peer that is up to date costs no change-log read. The sender raises its view of the peer's vectors from every `ack`, so what the peer got from another PC meanwhile isn't sent again; the receiver drops changes at or below its own vectors without opening a transaction, retries a batch that hit a locked database up to 3 times (1–2 s apart) in the same session, and retries parked changes once after the session instead of after every batch. Scheduler: each reachable
+member every 20 ± 5 s, at most one session per peer and 3 in total. A timer round **skips** a member
+whose beacon (under 30 s old) shows this PC's own fingerprint, as long as a session with it completed
+in the last 5 minutes; otherwise it dials as before. Pokes are never skipped. A member on an older
+build (no `vh`) is dialled every round. A skip counts as "Online" and as "Last sync" in the panel.
+Beacons are unauthenticated, so a forged one can at most delay a timer session until the 5-minute
+safety net. When two PCs dial each other at
 once, the smaller device id keeps its session. A stream that cannot advance for a while is reported
 as **stalled**; nothing is skipped.
 

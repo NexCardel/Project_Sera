@@ -1,6 +1,7 @@
 # Sera Sync — low-CPU redesign — blueprint
 
-**Status:** proposed 2026-12-01. Nothing built yet. Written from a design conversation with the
+**Status:** Parts A, B, C (without C4), D and E built (2026-12-02, branch `sync-cpu-part-a`).
+Written from a design conversation with the
 user the same day, on top of the investigation report
 [docs/sync-cpu-investigation-2026-11-30.md](../../docs/sync-cpu-investigation-2026-11-30.md)
 (branch `docs/sync-cpu-investigation`).
@@ -143,6 +144,26 @@ regular interval.
 **Open question for B:** `members_rev` and mode/accepts differences should also end the skip.
 Either add them into the `vh` hash or leave them to the 5-minute safety net. Decide when building.
 
+**As built (2026-12-02):**
+- The question above: `vh` hashes the vectors **and** `members_rev`, schema version, mode and
+  accepts, so any of them differing ends the skip. Vector entries at 0 are left out so two PCs
+  that agree don't differ on an empty row.
+- `SyncEngine.refresh_fingerprint()` runs on the scheduler thread every 5 s, before each timer
+  round and after each session. It uses the kept-open connections, and `members_rev`/schema are
+  read again only when `master.db`'s data_version moved. `DiscoveryService` reads the cached value
+  (`fingerprint_fn`), so the beacon never touches the database for it.
+- B5 built: a changed fingerprint calls `DiscoveryService.send_beacon_soon()` (at most one extra
+  beacon a second). The regular interval stays 10 s.
+- A skipped PC sets `in_sync_at`, which counts as "Online" and "Last sync" in the Sera Sync panel,
+  so a quiet PC doesn't show Offline between safety-net sessions.
+- The `sync activity:` line ends with `N skipped as in sync`. `tools/sync_cpu_measure.ps1` reports
+  it.
+- Tests: `tests/test_sync_cpu_part_b.py` (beacon field, mixed old/new builds, safety net, poke,
+  scheduler rounds).
+- Seen while testing (also before Part B): when a PC applies a batch, it can produce changes of
+  its own that go back on the next session. The fingerprints stay different until they do, so
+  this costs one extra session, not a skip. Worth a look in Part C.
+
 ---
 
 ## Part C — send and apply each change once
@@ -171,6 +192,29 @@ measured with C3 in place first; it may not be needed.
 batch ([sync_apply.py:1072](../../sync_apply.py)). Run them once per session that applied
 something, and only if anything is parked.
 
+**As built (2026-12-02), C1–C3 and C5; C4 not built (measure first):**
+- C1: `_send_changes` merges each ACK's vectors into its copy of the peer's vectors (only ever
+  raising them) before reading the next batch. The cursor still only moves forward, so a change the
+  peer can't take is still sent once per session, not forever.
+- C2: `_receive_changes` drops items with `origin_seq <=` this PC's vector (`own_vectors()`, the
+  A3 cache) before `_apply`. A batch that is all known gets an ACK without opening a transaction.
+  The vector only counts changes held without a gap, so nothing past a gap is dropped. Malformed
+  items are never dropped here; `sync_apply` still rejects them.
+- C3: a `database is locked` / `busy` OperationalError is retried up to `LOCK_RETRIES` (3) times,
+  1–2 s apart, for a batch (inside the peer's 120 s ACK wait) and for `_store_peer_vectors`. Any
+  other error fails the batch as before. Logged as `... waited for a locked database (try n of 3)`,
+  not as "database is locked", so the measure script's lock count still means real failures.
+- C5: in mode live the engine applies with `apply_changes(..., retry_parked=False)`: no parked
+  retry and no raw re-pointing after each batch (re-pointing still runs right after a batch that
+  queued a job). After the session — after the final bye, so the peer isn't kept waiting, and also
+  after an interrupted session — `SeraDatabase.retry_parked_changes()` runs once, only if something
+  is parked or a re-pointing job is left (checked on the kept-open connections). Shadow mode still
+  retries per batch. Direct callers of `apply_changes` keep the old default.
+- The `sync activity:` line ends with `N received already here, N lock waits`;
+  `tools/sync_cpu_measure.ps1` reports both.
+- Tests: `tests/test_sync_cpu_part_c.py`.
+- Not looked at yet: the Part B note (a PC applying a batch emits merge changes that go back).
+
 ---
 
 ## Part D — know what a PC lacks without scanning
@@ -186,6 +230,25 @@ rows that came back) so that `sync_apply` sees parents before children as today.
 mixed-stream batches park more changes (`missing_parent`) than before; if they do, keep HLC order
 over the chosen streams only.
 
+**As built (2026-12-02):**
+- D1 compares the peer's vectors with `SyncEngine.held_tops(which)` — the highest `origin_seq`
+  **held** per stream — not with `own_vectors()`. The vector stops at a gap, so comparing with it
+  would hide a change this PC holds past the gap that the peer lacks (rule 1). `held_tops` reads the
+  stream list with a skip-scan of the `UNIQUE(origin, origin_seq)` index (two index seeks per
+  stream, no row data) and is cached per kept-open connection like `own_vectors` (A3). An origin
+  doesn't always have a `_sync_vector` row (the shadow receipt path only adds one when the vector
+  moves), which is why it isn't read from there.
+- D2: `_next_batch` keeps a `_SendCursor` per DB: the position in each stream the peer is behind
+  on and up to `MAX_BATCH_CHANGES` rows read ahead per stream. Batches are a k-way merge of the
+  stream heads by `(hlc, origin, origin_seq)`, so they come out in the same order as the old
+  single query. ACK vectors (C1) drop rows the peer now has. No JSON join, no walk of the HLC index.
+- A peer that is up to date costs one cached `held_tops` per DB and no change-log read.
+- Query plans checked in the tests: every read is an index `SEARCH`, never a `SCAN`.
+- Parking: batch order is unchanged, so no more `missing_parent` parks are expected. Still worth
+  watching in the Part E busy measurement.
+- Tests: `tests/test_sync_cpu_part_d.py`; the existing batch tests in `test_sync_engine.py` pass
+  unchanged.
+
 ---
 
 ## Part E — measure
@@ -200,6 +263,26 @@ Before Part A and after each part, on the same office PC, with the same procedur
 
 **Done when:** in a quiet office, sync sessions happen only on pokes and every 5 minutes, disk
 reads stay near zero between them, and `database is locked` no longer appears in `sync.log`.
+
+**Tool:** [tools/sync_cpu_measure.ps1](../../tools/sync_cpu_measure.ps1) (with `sync_cpu_measure.bat`;
+copy both to the PC). It finds the running Sera (installed `Amas_Sera.exe` or `main.py` from source),
+samples CPU and disk reads once a second, reads `logs\sync.log` for the same window and saves
+`samples.csv` + `summary.txt` under `%USERPROFILE%\AmanAssociates_Sera\logs\cpu-measure\<label>`.
+From Part A on, the engine logs one `sync activity:` line every 5 minutes (sessions dialled /
+answered, failures, back-off skips, stall checks), so the rate of sessions that move nothing can be
+counted. Older builds don't have it: their "sessions per minute" shows n/a.
+
+How to test a part (Part A as the example), on the same office PC each time:
+
+1. Current build, Sera running at least 10 minutes, minimised to the tray:
+   `sync_cpu_measure.bat before-quiet` (nobody entering data), then `sync_cpu_measure.bat before-busy`
+   while another PC enters data.
+2. Install the build of this part on that PC only. Part A changes no protocol, so the other PCs can
+   stay on the old build.
+3. After 10 minutes: `sync_cpu_measure.bat after-quiet` and `sync_cpu_measure.bat after-busy`.
+4. `sync_cpu_measure.bat compare before-quiet after-quiet` (and the same for busy).
+5. Optional profile: add `-PySpy` (needs `pip install --user py-spy`); it runs after the sampling,
+   because py-spy slows the app down while it profiles.
 
 Tests for each part go next to the existing sync tests (`tests/test_sync_*`), including a mixed
 old/new build test for B1/B2 (a peer without `vh` is still synced every round).

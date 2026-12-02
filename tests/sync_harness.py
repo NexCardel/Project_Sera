@@ -464,8 +464,22 @@ class HarnessNode:
                 self._active_sessions.discard(session)
 
     def sync_with(self, peer: "HarnessNode | int | str"):
-        """One P3-5 session from this node to ``peer`` (returns sync_engine.SessionResult)."""
-        return self.engine.sync_with(self.harness.get_node(peer).device_id)
+        """One P3-5 session from this node to ``peer`` (returns sync_engine.SessionResult).
+
+        Waits (up to 2 s) until neither node still runs a session with the other: right after a
+        session the responder may still hold its per-peer lock for a moment, and dialling back
+        at once would get ``busy`` -- never seen in the app, where rounds are 20 s apart."""
+        other = self.harness.get_node(peer)
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            with self._lock:
+                mine = any(s.peer_device_id == other.device_id for s in self._active_sessions)
+            with other._lock:
+                theirs = any(s.peer_device_id == self.device_id for s in other._active_sessions)
+            if not (mine or theirs):
+                break
+            time.sleep(0.01)
+        return self.engine.sync_with(other.device_id)
 
     def close(self) -> None:
         """Stops the sync engine and transport server and closes active sessions."""
