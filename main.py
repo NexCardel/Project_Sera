@@ -43,10 +43,10 @@ except Exception:
 # Only the Material Design icon font is used; loading qtawesome's other 11 costs ~15 MB.
 from ui.utils.icon_fonts import restrict_icon_fonts
 from ui.utils.ui_scale import choose_startup_scale, next_manual_value, read_settings, write_settings, MODE_MANUAL
-from ui.utils.ui_scale import make_app_font, platform_args, read_sharp_text
+from ui.utils.ui_scale import make_app_font, platform_args, read_text_rendering
 restrict_icon_fonts()
 from core.memlog import mark as memory_mark
-from core import startup_boost
+from core import resource_governor, startup_boost
 
 def _safe_qta_icon(icon_name, color=None):
     if qta is not None:
@@ -221,16 +221,15 @@ class SeraApp:
                 Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
             )
 
-        # Sharp text (per PC, default on): Qt's GDI font engine and a fully hinted, whole-pixel app font.
-        # Qt 6.8+ defaults to DirectWrite with light hinting, which looks soft on low-res screens.
-        _sharp_text = read_sharp_text()
-        memory_mark(f"[UI] sharp_text={_sharp_text}")
+        # Text rendering (per PC, Settings -> Display): Qt's font engine and the app font's hinting / AA.
+        _text_mode = read_text_rendering()
+        memory_mark(f"[UI] text_rendering={_text_mode}")
 
         memory_mark("start-up: code loaded")
-        self.app = QApplication(platform_args(sys.argv, _sharp_text))
+        self.app = QApplication(platform_args(sys.argv, _text_mode))
         # Avoid Windows legacy bitmap-font fallback warnings (8514oem/Fixedsys)
         # and keep all dialogs consistent with the app stylesheet.
-        self.app.setFont(make_app_font(_sharp_text))
+        self.app.setFont(make_app_font(_text_mode))
         self.app.setQuitOnLastWindowClosed(False)
         APP_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -527,6 +526,8 @@ class SeraApp:
                     # same data; a changed fingerprint goes out in an early beacon.
                     peer_fingerprint=self.discovery_service.get_beacon_fingerprint,
                     on_fingerprint_changed=self.discovery_service.send_beacon_soon,
+                    # Weaker PCs sync less often (core/resource_governor.py).
+                    interval=resource_governor.sync_interval(sync_engine.SYNC_INTERVAL_SECONDS),
                 )
                 self.discovery_service.fingerprint_fn = self.sync_engine.fingerprint
                 self._sync_engine_server = self.sync_transport.serve(
@@ -3245,7 +3246,8 @@ class SeraApp:
     def _after_startup(self):
         """Once per launch: drop the logon priority boost, and keep the autostart entry right."""
         if startup_boost.launched_at_startup():
-            QTimer.singleShot(startup_boost.BOOST_SECONDS * 1000, startup_boost.restore_priority)
+            # The boost ends at this PC's own priority (below normal on a weak PC), not plain normal.
+            QTimer.singleShot(startup_boost.BOOST_SECONDS * 1000, resource_governor.settle_priority)
 
         def _repair():
             try:
@@ -3281,6 +3283,7 @@ if __name__ == "__main__":
         if not first_instance:
             sys.exit(0)     # Sera is already open in this session; the logon launch has nothing to add
         startup_boost.raise_priority()
+    resource_governor.apply_main(boosting=startup_boost.launched_at_startup())
     _setup_sync_log(APP_DIR)
     _setup_os_assist_log(APP_DIR)
     SeraApp().run()

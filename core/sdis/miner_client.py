@@ -54,6 +54,8 @@ class MinerClient:
             self.command(captures, state, rebuild), cwd=str(REPO),
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        from core import resource_governor
+        resource_governor.adopt(self.proc, "miner")
         self._reader = threading.Thread(target=self._read, args=(self.proc,), name="sdis-miner", daemon=True)
         self._reader.start()
 
