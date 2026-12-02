@@ -23,7 +23,9 @@ ways with the final vectors. The peer's final vectors go to ``_sync_peer_vectors
 address that worked to ``_local_addresses`` (P2-5).
 
 What is sent: ``_sync_changes`` rows (own and forwarded) with ``origin_seq`` above the peer's
-vector for that stream, ordered by ``(hlc, origin, origin_seq)``, ``data`` as stored. Each batch
+vector for that stream, ordered by ``(hlc, origin, origin_seq)``, ``data`` as stored. Only streams
+where this PC holds more than the peer's vector are read (``held_tops``, sync CPU blueprint D1),
+each with a range read on ``(origin, origin_seq)``, merged in HLC order (D2). Each batch
 is applied in one transaction (P3-4 ``apply_batch``) together with the vector update, so an
 interrupted session resumes from the vectors at the next round. The sender walks a cursor
 instead of re-reading the peer's vector after each ACK, so a change the receiver can't take
@@ -91,6 +93,7 @@ import random
 import socket
 import threading
 import time
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Callable, Optional
@@ -230,6 +233,47 @@ def _small_int(value):
     if isinstance(value, int) and not isinstance(value, bool) and -10**9 < value < 10**9:
         return value
     return None
+
+
+class _SendCursor:
+    """Where ``_next_batch`` is in each stream the peer is behind on (D2): the highest
+    ``origin_seq`` read so far, rows read but not sent yet, and the streams read to the end."""
+
+    def __init__(self, start: dict):
+        self.read_to = dict(start)                  # origin -> highest origin_seq read (or the peer's)
+        self.buf = {o: deque() for o in start}      # origin -> rows read, not sent, in origin_seq order
+        self.ended = set()                          # origins with nothing left above read_to
+
+    def narrow(self, theirs: dict) -> None:
+        """The peer now has up to ``theirs`` (an ACK, C1): never send it those again."""
+        for origin in self.read_to:
+            have = theirs.get(origin, 0)
+            if have > self.read_to[origin]:
+                self.read_to[origin] = have
+            if self.buf[origin] and self.buf[origin][0]["origin_seq"] <= have:
+                self.buf[origin] = deque(r for r in self.buf[origin] if r["origin_seq"] > have)
+
+    def streams(self) -> list:
+        return [o for o in self.read_to if self.buf[o] or o not in self.ended]
+
+    def to_refill(self) -> list:
+        return [o for o in self.read_to if not self.buf[o] and o not in self.ended]
+
+    def fill(self, origin: str, rows: list, limit: int) -> None:
+        self.buf[origin] = deque(rows)
+        if rows:
+            self.read_to[origin] = rows[-1]["origin_seq"]
+        if len(rows) < limit:
+            self.ended.add(origin)
+
+    def peek(self) -> Optional[dict]:
+        heads = [b[0] for b in self.buf.values() if b]
+        if not heads:
+            return None
+        return min(heads, key=lambda r: (r["hlc"] or "", r["origin"], r["origin_seq"]))
+
+    def pop(self, item: dict) -> None:
+        self.buf[item["origin"]].popleft()
 
 
 def _is_locked(exc: BaseException) -> bool:
@@ -442,6 +486,7 @@ class SyncEngine:
         cache = getattr(self._local, "vectors", None)
         if cache is not None:
             cache.pop(which, None)
+            cache.pop(("tops", which), None)
 
     def _close_thread_conns(self) -> None:
         """Closes this thread's connections (other threads close theirs on next use or exit)."""
@@ -1175,25 +1220,70 @@ class SyncEngine:
                 moved = True
         return moved
 
-    def _next_batch(self, which: str, vec_json: str, cursor: tuple):
+    def held_tops(self, which: str) -> dict:
+        """``{stream: highest origin_seq held}`` in one DB file's ``_sync_changes`` (D1).
+
+        Unlike ``own_vectors`` this counts changes held past a gap, so comparing it with a peer's
+        vectors never hides a change the peer lacks. Read with a skip-scan of the
+        ``UNIQUE(origin, origin_seq)`` index (two index seeks per stream, no row data), and
+        cached per kept-open connection like ``own_vectors`` (A3)."""
+        sql = ("WITH RECURSIVE o(origin) AS ("
+               " SELECT (SELECT MIN(origin) FROM _sync_changes)"
+               " UNION ALL SELECT (SELECT MIN(origin) FROM _sync_changes WHERE origin > o.origin)"
+               " FROM o WHERE o.origin IS NOT NULL) "
+               "SELECT origin, (SELECT MAX(origin_seq) FROM _sync_changes c WHERE c.origin = o.origin) "
+               "FROM o WHERE origin IS NOT NULL")
         with self._conn(which) as conn:
-            rows = conn.execute(
-                "SELECT c.origin, c.origin_seq, c.hlc, c.tbl, c.row_key, c.op, c.data, c.sig "
-                "FROM _sync_changes c LEFT JOIN json_each(?) v ON v.key = c.origin "
-                "WHERE c.origin_seq > COALESCE(v.value, 0) AND (c.hlc, c.origin, c.origin_seq) > (?, ?, ?) "
-                "ORDER BY c.hlc, c.origin, c.origin_seq LIMIT ?",
-                (vec_json, cursor[0], cursor[1], cursor[2], MAX_BATCH_CHANGES)).fetchall()
+            if not self._keeping():
+                return {o: int(s) for o, s in conn.execute(sql) if s is not None}
+            stamp = (conn.execute("PRAGMA data_version").fetchone()[0], conn.total_changes)
+            cache = getattr(self._local, "vectors", None)
+            if cache is None:
+                cache = self._local.vectors = {}
+            hit = cache.get(("tops", which))
+            if hit is not None and hit[0] is conn and hit[1] == stamp:
+                return dict(hit[2])
+            tops = {o: int(s) for o, s in conn.execute(sql) if s is not None}
+            cache[("tops", which)] = (conn, stamp, tops)
+            return dict(tops)
+
+    def _next_batch(self, which: str, vec_json: str, cursor):
+        """The next batch of ``which``'s changes the peer lacks, in ``(hlc, origin, origin_seq)``
+        order, at most MAX_BATCH_CHANGES / about MAX_BATCH_BYTES. Returns ``(items, cursor)``;
+        pass the returned cursor back in (start with any non-``_SendCursor`` value).
+
+        Part D: only streams where this PC holds more than the peer's vector are read at all
+        (D1, ``held_tops``), each with a range read on ``(origin, origin_seq)`` (D2), merged
+        across streams in HLC order. ``vec_json`` may rise between calls (ACKs, C1); rows the peer
+        now has are dropped, and a stream's position only moves forward."""
+        try:
+            theirs = _valid_vectors(json.loads(vec_json)) or {}
+        except (TypeError, ValueError):
+            theirs = {}
+        if not isinstance(cursor, _SendCursor):
+            tops = self.held_tops(which)
+            cursor = _SendCursor({o: theirs.get(o, 0) for o, top in tops.items() if top > theirs.get(o, 0)})
+        cursor.narrow(theirs)
+        if not cursor.streams():
+            return [], cursor                       # D1: nothing to send, nothing read
         items, size = [], 0
-        for row in rows:
-            item = dict(zip(_CHANGE_COLS, row))
-            n = len(json.dumps(item, ensure_ascii=False)) + 1
-            if items and size + n > MAX_BATCH_BYTES:
-                break
-            items.append(item)
-            size += n
-        if items:
-            last = items[-1]
-            cursor = (last["hlc"], last["origin"], last["origin_seq"])
+        with self._conn(which) as conn:
+            while len(items) < MAX_BATCH_CHANGES:
+                for origin in cursor.to_refill():
+                    rows = conn.execute(
+                        "SELECT origin, origin_seq, hlc, tbl, row_key, op, data, sig FROM _sync_changes "
+                        "WHERE origin = ? AND origin_seq > ? ORDER BY origin_seq LIMIT ?",
+                        (origin, cursor.read_to[origin], MAX_BATCH_CHANGES)).fetchall()
+                    cursor.fill(origin, [dict(zip(_CHANGE_COLS, r)) for r in rows], MAX_BATCH_CHANGES)
+                item = cursor.peek()
+                if item is None:
+                    break
+                n = len(json.dumps(item, ensure_ascii=False)) + 1
+                if items and size + n > MAX_BATCH_BYTES:
+                    break
+                cursor.pop(item)
+                items.append(item)
+                size += n
         return items, cursor
 
     def _receive_changes(self, session: Session, result: SessionResult) -> None:

@@ -1,6 +1,6 @@
 # Sera Sync — low-CPU redesign — blueprint
 
-**Status:** Parts A, B, C (without C4) and E built (2026-12-02, branch `sync-cpu-part-a`); D proposed.
+**Status:** Parts A, B, C (without C4), D and E built (2026-12-02, branch `sync-cpu-part-a`).
 Written from a design conversation with the
 user the same day, on top of the investigation report
 [docs/sync-cpu-investigation-2026-11-30.md](../../docs/sync-cpu-investigation-2026-11-30.md)
@@ -229,6 +229,25 @@ walking the whole HLC index with a JSON join. Batches stay in HLC order across s
 rows that came back) so that `sync_apply` sees parents before children as today. Measure whether
 mixed-stream batches park more changes (`missing_parent`) than before; if they do, keep HLC order
 over the chosen streams only.
+
+**As built (2026-12-02):**
+- D1 compares the peer's vectors with `SyncEngine.held_tops(which)` — the highest `origin_seq`
+  **held** per stream — not with `own_vectors()`. The vector stops at a gap, so comparing with it
+  would hide a change this PC holds past the gap that the peer lacks (rule 1). `held_tops` reads the
+  stream list with a skip-scan of the `UNIQUE(origin, origin_seq)` index (two index seeks per
+  stream, no row data) and is cached per kept-open connection like `own_vectors` (A3). An origin
+  doesn't always have a `_sync_vector` row (the shadow receipt path only adds one when the vector
+  moves), which is why it isn't read from there.
+- D2: `_next_batch` keeps a `_SendCursor` per DB: the position in each stream the peer is behind
+  on and up to `MAX_BATCH_CHANGES` rows read ahead per stream. Batches are a k-way merge of the
+  stream heads by `(hlc, origin, origin_seq)`, so they come out in the same order as the old
+  single query. ACK vectors (C1) drop rows the peer now has. No JSON join, no walk of the HLC index.
+- A peer that is up to date costs one cached `held_tops` per DB and no change-log read.
+- Query plans checked in the tests: every read is an index `SEARCH`, never a `SCAN`.
+- Parking: batch order is unchanged, so no more `missing_parent` parks are expected. Still worth
+  watching in the Part E busy measurement.
+- Tests: `tests/test_sync_cpu_part_d.py`; the existing batch tests in `test_sync_engine.py` pass
+  unchanged.
 
 ---
 
