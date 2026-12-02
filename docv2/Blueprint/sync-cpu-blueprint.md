@@ -1,6 +1,7 @@
 # Sera Sync — low-CPU redesign — blueprint
 
-**Status:** proposed 2026-12-01. Nothing built yet. Written from a design conversation with the
+**Status:** Parts A, B and E built (2026-12-02, branch `sync-cpu-part-a`); C and D proposed.
+Written from a design conversation with the
 user the same day, on top of the investigation report
 [docs/sync-cpu-investigation-2026-11-30.md](../../docs/sync-cpu-investigation-2026-11-30.md)
 (branch `docs/sync-cpu-investigation`).
@@ -142,6 +143,26 @@ regular interval.
 
 **Open question for B:** `members_rev` and mode/accepts differences should also end the skip.
 Either add them into the `vh` hash or leave them to the 5-minute safety net. Decide when building.
+
+**As built (2026-12-02):**
+- The question above: `vh` hashes the vectors **and** `members_rev`, schema version, mode and
+  accepts, so any of them differing ends the skip. Vector entries at 0 are left out so two PCs
+  that agree don't differ on an empty row.
+- `SyncEngine.refresh_fingerprint()` runs on the scheduler thread every 5 s, before each timer
+  round and after each session. It uses the kept-open connections, and `members_rev`/schema are
+  read again only when `master.db`'s data_version moved. `DiscoveryService` reads the cached value
+  (`fingerprint_fn`), so the beacon never touches the database for it.
+- B5 built: a changed fingerprint calls `DiscoveryService.send_beacon_soon()` (at most one extra
+  beacon a second). The regular interval stays 10 s.
+- A skipped PC sets `in_sync_at`, which counts as "Online" and "Last sync" in the Sera Sync panel,
+  so a quiet PC doesn't show Offline between safety-net sessions.
+- The `sync activity:` line ends with `N skipped as in sync`. `tools/sync_cpu_measure.ps1` reports
+  it.
+- Tests: `tests/test_sync_cpu_part_b.py` (beacon field, mixed old/new builds, safety net, poke,
+  scheduler rounds).
+- Seen while testing (also before Part B): when a PC applies a batch, it can produce changes of
+  its own that go back on the next session. The fingerprints stay different until they do, so
+  this costs one extra session, not a skip. Worth a look in Part C.
 
 ---
 

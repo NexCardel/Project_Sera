@@ -619,7 +619,10 @@ class SeraSyncDialog(QDialog):
                     # (P3-5 deviation 9), so a peer that always dials us shows stale/"never"
                     # there while peer_status()'s last_ok is current -- prefer it when we have
                     # it (P3-8 review, item 6).
-                    engine_last_ok = peer_status.get(dev_id, {}).get("last_ok")
+                    # A timer round that skipped the PC because its beacon showed the same data
+                    # (sync CPU blueprint B2) confirms it was in sync at that moment too.
+                    st = peer_status.get(dev_id, {})
+                    engine_last_ok = max(st.get("last_ok") or 0.0, st.get("in_sync_at") or 0.0)
                     if engine_last_ok:
                         # Same format as the address book's local_ok_at (UTC, "...Z") -- P3-8b
                         # fix (c): the two sources used to mix a naive-local-time stamp here

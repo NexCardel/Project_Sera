@@ -55,7 +55,8 @@ if ($Compare.Count -gt 0) {
         @("'database is locked' lines", "locked_lines"),
         @("Vector store failures", "vector_store_failures"),
         @("Unreachable-PC attempts", "unreachable"),
-        @("Skipped by back-off", "skipped_by_backoff")
+        @("Skipped by back-off", "skipped_by_backoff"),
+        @("Skipped as in sync", "skipped_in_sync")
     )
     "{0,-30} {1,14} {2,14} {3,9}" -f "", $a.label, $b.label, "change"
     "{0,-30} {1,14} {2,14} {3,9}" -f "", "($($a.version))", "($($b.version))", ""
@@ -164,7 +165,7 @@ foreach ($name in @("sync.log.3", "sync.log.2", "sync.log.1", "sync.log")) {
 
 $s = @{ sessions_moved = 0; sent = 0; received = 0; locked_lines = 0; vector_store_failures = 0;
         unreachable = 0; failed = 0; activity_lines = 0; activity_sessions = 0; activity_seconds = 0;
-        skipped_by_backoff = 0; stall_checks = 0 }
+        skipped_by_backoff = 0; stall_checks = 0; skipped_in_sync = 0; in_sync_lines = 0 }
 $inWindow = $false
 foreach ($l in $logLines) {
     if ($l.Length -ge 19 -and $l[4] -eq '-' -and $l[10] -eq ' ') {
@@ -187,6 +188,9 @@ foreach ($l in $logLines) {
         $s.activity_lines++
         $s.activity_seconds += [int]$Matches[1]; $s.activity_sessions += [int]$Matches[2]
         $s.skipped_by_backoff += [int]$Matches[3]; $s.stall_checks += [int]$Matches[4]
+    }
+    if ($l -match 'sync activity: .* (\d+) skipped as in sync') {     # Part B on
+        $s.in_sync_lines++; $s.skipped_in_sync += [int]$Matches[1]
     }
 }
 
@@ -224,6 +228,7 @@ $summary = [ordered]@{
     unreachable = $s.unreachable
     skipped_by_backoff = if ($s.activity_lines) { $s.skipped_by_backoff } else { $null }
     stall_checks = if ($s.activity_lines) { $s.stall_checks } else { $null }
+    skipped_in_sync = if ($s.in_sync_lines) { $s.skipped_in_sync } else { $null }
 }
 $summary | ConvertTo-Json | Out-File -FilePath (Join-Path $runDir "summary.json") -Encoding utf8
 
@@ -242,6 +247,7 @@ sync.log in the same window
   failed sessions       $($s.failed) ($($s.unreachable) unreachable)
   skipped by back-off   $(if ($s.activity_lines) { $s.skipped_by_backoff } else { 'n/a' })
   stall checks          $(if ($s.activity_lines) { $s.stall_checks } else { 'n/a' })
+  skipped as in sync    $(if ($s.in_sync_lines) { $s.skipped_in_sync } else { 'n/a (before Part B)' })
 "@
 $text | Out-File -FilePath (Join-Path $runDir "summary.txt") -Encoding utf8
 Write-Host ""

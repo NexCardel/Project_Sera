@@ -118,6 +118,10 @@ DIGEST_MIN_INTERVAL_SECONDS = 600.0     # at most once per peer every 10 minutes
 DIGEST_COMPUTE_TIMEOUT = 5.0            # a slower replica read replies "busy" instead of blocking
 UNREACHABLE_BACKOFF_MAX_SECONDS = 600.0  # an unreachable PC is dialled 40 s, 80 s, ... up to 10 min apart (A4)
 ACTIVITY_LOG_SECONDS = 300.0             # one "sync activity" line in sync.log this often (Part E)
+# Sync only when something changed (sync CPU blueprint Part B).
+FINGERPRINT_REFRESH_SECONDS = 5.0        # the scheduler re-reads this PC's fingerprint this often (B1)
+FINGERPRINT_BEACON_MAX_AGE_SECONDS = 30.0  # a peer's fingerprint counts only from a beacon this fresh (B2)
+SAFETY_NET_SECONDS = 300.0               # a full session with every PC at least this often, matching or not (B4)
 
 DBS = ("master", "raw")
 _STREAM_SUFFIX = {"master": ":m", "raw": ":r"}
@@ -246,6 +250,8 @@ class SyncEngine:
                  on_event: Optional[Callable[[str, dict], None]] = None,
                  shadow_apply: Optional[Callable[[str, list], object]] = None,
                  own_cert_pem: Optional[str] = None,
+                 peer_fingerprint: Optional[Callable[..., Optional[str]]] = None,
+                 on_fingerprint_changed: Optional[Callable[[], None]] = None,
                  interval: float = SYNC_INTERVAL_SECONDS, jitter: float = SYNC_JITTER_SECONDS,
                  poke_debounce: float = POKE_DEBOUNCE_SECONDS, rng: Optional[random.Random] = None):
         import sera_keys
@@ -271,6 +277,14 @@ class SyncEngine:
         self._on_event = on_event
         self.shadow_apply = shadow_apply
         self._own_pem = own_cert_pem
+        # Part B: peer_fingerprint(device_id, max_age_seconds) -> the "vh" of that PC's latest
+        # beacon (DiscoveryService.get_beacon_fingerprint); on_fingerprint_changed() asks for an
+        # early beacon (DiscoveryService.send_beacon_soon).
+        self._peer_fingerprint = peer_fingerprint
+        self._on_fingerprint_changed = on_fingerprint_changed
+        self._fingerprint: Optional[str] = None
+        self._fp_master = None                      # (connection, stamp, members_rev, schema) memo
+        self._last_full: dict[str, float] = {}      # device_id -> last completed session (monotonic)
         self.interval = interval
         self.jitter = jitter
         self.poke_debounce = poke_debounce
@@ -463,6 +477,76 @@ class SyncEngine:
                 out.update(vec)
         return out
 
+    # -- fingerprint (sync CPU blueprint Part B)
+
+    def fingerprint(self) -> Optional[str]:
+        """This PC's last computed fingerprint, for the beacon's ``vh`` (no database read; the
+        scheduler refreshes it). None while the engine is stopped, so no PC skips this one."""
+        return self._fingerprint if self._running else None
+
+    def _compute_fingerprint(self) -> str:
+        """A short hash of everything a session would compare: both DBs' vectors (all streams),
+        the membership revision, the schema version, the sync mode and whether this PC accepts
+        changes. Two PCs with equal fingerprints have nothing to exchange in either direction
+        (vectors only advance while contiguous, sync_apply). The membership/schema part is read
+        again only when master.db changed (same data_version memo as own_vectors, A3)."""
+        vectors = {o: s for o, s in self.own_vectors().items() if int(s) > 0}
+        memo = None
+        with self._conn("master") as conn:
+            if self._keeping():
+                stamp = (conn.execute("PRAGMA data_version").fetchone()[0], conn.total_changes)
+                memo = self._fp_master
+                if memo is not None and (memo[0] is not conn or memo[1] != stamp):
+                    memo = None
+        if memo is None:
+            rev, schema = self.members_rev(self._member_records()), self._schema_version()
+            if self._keeping():
+                self._fp_master = (conn, stamp, rev, schema)
+        else:
+            rev, schema = memo[2], memo[3]
+        body = {"v": vectors, "m": rev, "s": schema, "mode": self._mode(), "a": self._accepts()}
+        return hashlib.sha256(_canonical(body).encode("utf-8")).hexdigest()[:16]
+
+    def refresh_fingerprint(self) -> Optional[str]:
+        """Recomputes the fingerprint (scheduler thread). A change asks for an early beacon so
+        the other PCs see it within about a second instead of at the next 10 s beacon (B5)."""
+        try:
+            fp = self._compute_fingerprint()
+        except Exception:
+            _log.exception("could not compute the sync fingerprint")
+            fp = None                                   # unknown: no PC skips this one
+        changed = fp != self._fingerprint
+        self._fingerprint = fp
+        if changed and fp is not None and self._on_fingerprint_changed is not None:
+            try:
+                self._on_fingerprint_changed()
+            except Exception:
+                _log.exception("could not announce the new sync fingerprint")
+        return fp
+
+    def _in_sync_skips(self, device_id: str, now: Optional[float] = None) -> bool:
+        """True when the timer round may skip ``device_id`` (B2): a session with it completed in
+        the last SAFETY_NET_SECONDS (B4) and its latest beacon, under 30 s old, carries this PC's
+        own fingerprint. A beacon is unauthenticated (rule 6): the worst a forged one can do is
+        delay this timer session until the safety net. Pokes are never skipped."""
+        now = time.monotonic() if now is None else now
+        mine = self._fingerprint
+        if mine is None or self._peer_fingerprint is None:
+            return False
+        with self._lock:
+            last = self._last_full.get(device_id)
+        if last is None or now - last >= SAFETY_NET_SECONDS:
+            return False
+        try:
+            theirs = self._peer_fingerprint(device_id, max_age_seconds=FINGERPRINT_BEACON_MAX_AGE_SECONDS)
+        except Exception:
+            return False
+        if theirs != mine:
+            return False
+        with self._lock:
+            self._peer(device_id)["in_sync_at"] = time.time()
+        return True
+
     def _member_records(self) -> list:
         import sync_admin
         with self._conn("master") as conn:
@@ -534,11 +618,13 @@ class SyncEngine:
     def _peer(self, device_id: str) -> dict:
         return self._peers.setdefault(device_id, {"last_ok": None, "last_attempt": None,
                                                   "last_error": None, "needs_update": None,
-                                                  "clock_ahead": None})
+                                                  "clock_ahead": None, "in_sync_at": None})
 
     def peer_status(self) -> dict:
-        """``{device_id: {last_ok, last_attempt, last_error, needs_update, online}}``
-        (``time.time()`` values; ``online`` = a session completed in the last minute)."""
+        """``{device_id: {last_ok, last_attempt, last_error, needs_update, in_sync_at, online}}``
+        (``time.time()`` values; ``online`` = a session completed in the last minute, or the
+        timer skipped that PC in the last minute because its beacon showed the same data (B2) --
+        the timer only skips a PC it had a session with in the last 5 minutes)."""
         now = time.time()
         with self._lock:
             out = {}
@@ -548,7 +634,8 @@ class SyncEngine:
                 if ca and now - ca.get("seen_at", 0) > 3600.0:
                     d["clock_ahead"] = None
                     st["clock_ahead"] = None
-                d["online"] = bool(st["last_ok"] and now - st["last_ok"] <= ONLINE_SECONDS)
+                seen = max(st["last_ok"] or 0.0, st.get("in_sync_at") or 0.0)
+                d["online"] = bool(seen and now - seen <= ONLINE_SECONDS)
                 out[dev] = d
             return out
 
@@ -830,7 +917,8 @@ class SyncEngine:
     @staticmethod
     def _new_activity() -> dict:
         return {"since": time.monotonic(), "dialled": 0, "answered": 0, "failed": 0, "moved": 0,
-                "sent": 0, "received": 0, "applied": 0, "apply_failed": 0, "backed_off": 0, "stall_checks": 0}
+                "sent": 0, "received": 0, "applied": 0, "apply_failed": 0, "backed_off": 0, "stall_checks": 0,
+                "in_sync": 0}
 
     def _count(self, key: str, n: int = 1) -> None:
         with self._lock:
@@ -848,10 +936,11 @@ class SyncEngine:
             self._activity = self._new_activity()
             self._activity["since"] = now
         line = ("sync activity: %d s, %d sessions (%d dialled, %d answered), %d failed, %d moved data, "
-                "%d sent, %d received, %d applied, %d apply failures, %d skipped by back-off, %d stall checks"
+                "%d sent, %d received, %d applied, %d apply failures, %d skipped by back-off, %d stall checks, "
+                "%d skipped as in sync"
                 % (int(secs), a["dialled"] + a["answered"], a["dialled"], a["answered"], a["failed"],
                    a["moved"], a["sent"], a["received"], a["applied"], a["apply_failed"], a["backed_off"],
-                   a["stall_checks"]))
+                   a["stall_checks"], a["in_sync"]))
         _log.info(line)
         return line
 
@@ -874,6 +963,7 @@ class SyncEngine:
                 st["last_ok"] = time.time()
                 st["last_error"] = None
                 self._unreachable.pop(result.device_id, None)
+                self._last_full[result.device_id] = time.monotonic()    # B4 safety-net clock
             else:
                 st["last_error"] = result.error
         if result.ok:
@@ -1471,6 +1561,8 @@ class SyncEngine:
             self._running = False
             self._stop.set()
             self._cond.notify_all()
+        self._fingerprint = None
+        self._fp_master = None
         self._poke_out.set()
         with self._lock:
             sock, self._poke_sock = self._poke_sock, None
@@ -1503,11 +1595,13 @@ class SyncEngine:
 
     def _schedule_rounds(self) -> None:
         next_round = time.monotonic() + self._next_round_delay()
+        self.refresh_fingerprint()
+        next_fp = time.monotonic() + FINGERPRINT_REFRESH_SECONDS
         while True:
             with self._cond:
                 while not self._stop.is_set():
                     now = time.monotonic()
-                    due = min([next_round] + list(self._poke_due.values()))
+                    due = min([next_round, next_fp] + list(self._poke_due.values()))
                     if due <= now:
                         break
                     self._cond.wait(due - now)
@@ -1519,7 +1613,13 @@ class SyncEngine:
                     del self._poke_due[d]
             for dev in poked:
                 self._safe_sync(dev)
-            if time.monotonic() >= next_round:
+            round_due = time.monotonic() >= next_round
+            if poked or round_due or time.monotonic() >= next_fp:
+                # Kept-open connections and the A3 memo make this a few PRAGMA reads when
+                # nothing changed. Fresh right before the round, so a skip compares today's data.
+                self.refresh_fingerprint()
+                next_fp = time.monotonic() + FINGERPRINT_REFRESH_SECONDS
+            if round_due:
                 next_round = time.monotonic() + self._next_round_delay()
                 try:
                     members = self.reachable_members()
@@ -1533,7 +1633,13 @@ class SyncEngine:
                     if self._timer_skips(dev, now):
                         self._count("backed_off")
                         continue
+                    if self._in_sync_skips(dev, now):
+                        self._count("in_sync")
+                        continue
                     self._safe_sync(dev)
+                    # Data that session moved changes this PC's fingerprint: compare the next PC
+                    # against the new one.
+                    self.refresh_fingerprint()
                 # The stall check scans the change log: only when changes arrived since the last
                 # one, or while a gap is still being timed (A5).
                 if self._stalls_due or self._gaps:
