@@ -365,11 +365,16 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         except Exception:
             return None
 
-    def apply_changes(self, which: str, changes, admin_pubkey: str = None, now_ms: int = None):
+    def apply_changes(self, which: str, changes, admin_pubkey: str = None, now_ms: int = None,
+                      retry_parked: bool = True):
         """Applies remote changes to master.db ("master") or rawPayload.db ("raw") in one
         transaction (sync_apply.apply_batch, P3-4). After master.db it finishes any
         rawPayload.db re-pointing left by a client/service merge and retries rawPayload.db's
-        parked changes (their client may just have arrived). Returns sync_apply.ApplyResult."""
+        parked changes (their client may just have arrived). Returns sync_apply.ApplyResult.
+
+        ``retry_parked=False`` (sync CPU blueprint C5) applies the batch only: parked changes are
+        not retried and re-pointing runs only when this batch queued a job. The caller then runs
+        ``retry_parked_changes()`` once, e.g. at the end of a sync session."""
         import sync_apply
         import sync_capture
         if which not in ("master", "raw"):
@@ -379,14 +384,17 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         kw = dict(admin_pubkey=admin_pubkey, get_signer=self._admin_signer,
                   seq_state=sync_capture.seq_state_path(self.db_path), now_ms=now_ms)
         if which == "master":
-            result = sync_apply.apply_batch(self.db_path, self.hex_key, "master", changes, **kw)
+            result = sync_apply.apply_batch(self.db_path, self.hex_key, "master", changes,
+                                            retry_parked=retry_parked, **kw)
             if result.applied or result.unparked or result.merges:
                 self._note_write()
-            sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
-            raw = sync_apply.retry_parked(self.raw_db_path, self.hex_key, "raw",
-                                          master_path=self.db_path, **kw)
-            result.tables |= raw.tables
-            result.unparked += raw.unparked
+            if retry_parked or result.raw_repoints:
+                sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
+            if retry_parked:
+                raw = sync_apply.retry_parked(self.raw_db_path, self.hex_key, "raw",
+                                              master_path=self.db_path, **kw)
+                result.tables |= raw.tables
+                result.unparked += raw.unparked
 
             # Blueprint §5 P3-6: resequence on admin PC after an applied batch that inserted clients,
             # debounced to at most once per 10 minutes.
@@ -406,9 +414,31 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
                         self._resequence_pending = True
 
             return result
-        sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
+        if retry_parked:
+            sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
         return sync_apply.apply_batch(self.raw_db_path, self.hex_key, "raw", changes,
-                                      master_path=self.db_path, **kw)
+                                      master_path=self.db_path, retry_parked=retry_parked, **kw)
+
+    def retry_parked_changes(self, admin_pubkey: str = None, now_ms: int = None):
+        """Retries the parked changes of both DB files and finishes any rawPayload.db
+        re-pointing (sync CPU blueprint C5): what ``apply_changes`` does after every batch,
+        run once after a sync session that applied batches with ``retry_parked=False``.
+        Returns a sync_apply.ApplyResult (``unparked``, ``tables``)."""
+        import sync_apply
+        import sync_capture
+        if admin_pubkey is None:
+            admin_pubkey = self._office_admin_pubkey()
+        kw = dict(admin_pubkey=admin_pubkey, get_signer=self._admin_signer,
+                  seq_state=sync_capture.seq_state_path(self.db_path), now_ms=now_ms)
+        result = sync_apply.retry_parked(self.db_path, self.hex_key, "master", **kw)
+        if result.unparked or result.merges:
+            self._note_write()
+        sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
+        raw = sync_apply.retry_parked(self.raw_db_path, self.hex_key, "raw", master_path=self.db_path, **kw)
+        result.tables |= raw.tables
+        result.unparked += raw.unparked
+        result.emitted += raw.emitted
+        return result
 
     def start_seal_timer(self, interval: float = None) -> None:
         """Seals every 5 s (writes by DOM_Parser/SDC_Parser and other processes). Idempotent."""

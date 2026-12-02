@@ -27,7 +27,14 @@ vector for that stream, ordered by ``(hlc, origin, origin_seq)``, ``data`` as st
 is applied in one transaction (P3-4 ``apply_batch``) together with the vector update, so an
 interrupted session resumes from the vectors at the next round. The sender walks a cursor
 instead of re-reading the peer's vector after each ACK, so a change the receiver can't take
-(e.g. a forged admin change it rejects) is sent once per session, not forever.
+(e.g. a forged admin change it rejects) is sent once per session, not forever. The vectors in
+each ACK only narrow what is still to send: a change the peer got from another PC meanwhile is
+not sent again (sync CPU blueprint C1).
+
+The receiver drops changes at or below its own vector before opening a transaction (C2), waits
+and retries a batch that hit a locked database up to ``LOCK_RETRIES`` times in the same session
+instead of failing it (C3), and retries parked changes once per session, after the last batch,
+instead of after every batch (C5).
 
 Remote changes are applied only in mode ``live``. In ``shadow`` they go to ``shadow_apply``
 (P3-7 provides it); without one this PC doesn't accept changes (HELLO ``accepts: false``) and
@@ -122,6 +129,8 @@ ACTIVITY_LOG_SECONDS = 300.0             # one "sync activity" line in sync.log 
 FINGERPRINT_REFRESH_SECONDS = 5.0        # the scheduler re-reads this PC's fingerprint this often (B1)
 FINGERPRINT_BEACON_MAX_AGE_SECONDS = 30.0  # a peer's fingerprint counts only from a beacon this fresh (B2)
 SAFETY_NET_SECONDS = 300.0               # a full session with every PC at least this often, matching or not (B4)
+LOCK_RETRIES = 3                         # a batch that hit a locked database is retried this often (C3)
+LOCK_RETRY_DELAY_SECONDS = (1.0, 2.0)    # ... this far apart (uniform)
 
 DBS = ("master", "raw")
 _STREAM_SUFFIX = {"master": ":m", "raw": ":r"}
@@ -156,6 +165,7 @@ class SessionResult:
     tables: set = field(default_factory=set)
     peer_vectors: dict = field(default_factory=dict)
     error: Optional[str] = None   # None = completed; else the bye reason / transport error
+    parked_retry_due: bool = False     # batches applied without retrying parked changes (C5)
 
     @property
     def ok(self) -> bool:
@@ -220,6 +230,15 @@ def _small_int(value):
     if isinstance(value, int) and not isinstance(value, bool) and -10**9 < value < 10**9:
         return value
     return None
+
+
+def _is_locked(exc: BaseException) -> bool:
+    """A database another writer holds ("database is locked" / "database table is locked" /
+    "busy"), as opposed to a real failure (C3)."""
+    if type(exc).__name__ != "OperationalError":
+        return False
+    text = str(exc).lower()
+    return "locked" in text or "busy" in text
 
 
 def _canonical(obj) -> str:
@@ -912,13 +931,17 @@ class SyncEngine:
                 self._send_bye(session, "protocol")
                 result.error = "internal"
         finally:
+            if result.parked_retry_due:
+                # After the final bye, so the peer isn't kept waiting for it (C5). Also after an
+                # interrupted session: what it applied may be what a parked change waited for.
+                self._retry_parked_after_session(result)
             self._finish(result)
 
     @staticmethod
     def _new_activity() -> dict:
         return {"since": time.monotonic(), "dialled": 0, "answered": 0, "failed": 0, "moved": 0,
                 "sent": 0, "received": 0, "applied": 0, "apply_failed": 0, "backed_off": 0, "stall_checks": 0,
-                "in_sync": 0}
+                "in_sync": 0, "already_here": 0, "lock_waits": 0}
 
     def _count(self, key: str, n: int = 1) -> None:
         with self._lock:
@@ -937,10 +960,10 @@ class SyncEngine:
             self._activity["since"] = now
         line = ("sync activity: %d s, %d sessions (%d dialled, %d answered), %d failed, %d moved data, "
                 "%d sent, %d received, %d applied, %d apply failures, %d skipped by back-off, %d stall checks, "
-                "%d skipped as in sync"
+                "%d skipped as in sync, %d received already here, %d lock waits"
                 % (int(secs), a["dialled"] + a["answered"], a["dialled"], a["answered"], a["failed"],
                    a["moved"], a["sent"], a["received"], a["applied"], a["apply_failed"], a["backed_off"],
-                   a["stall_checks"], a["in_sync"]))
+                   a["stall_checks"], a["in_sync"], a["already_here"], a["lock_waits"]))
         _log.info(line)
         return line
 
@@ -1110,7 +1133,9 @@ class SyncEngine:
     # -- changes
 
     def _send_changes(self, session: Session, peer: dict) -> int:
-        """Our changes the peer lacks (by its HELLO vectors), in batches that each wait for an ACK."""
+        """Our changes the peer lacks (by its HELLO vectors), in batches that each wait for an ACK.
+        Each ACK's vectors are merged in before the next batch is read (C1), so what the peer got
+        from another PC meanwhile is not sent again. The cursor still only moves forward."""
         sent = 0
         if not peer["accepts"] or not self._can_send():
             session.send({"t": F_DONE})
@@ -1121,7 +1146,8 @@ class SyncEngine:
             session.send({"t": F_NEED_SNAPSHOT, "streams": behind})
             session.send({"t": F_DONE})
             return 0
-        vec_json = json.dumps(peer["vectors"])
+        theirs = dict(peer["vectors"])
+        vec_json = json.dumps(theirs)
         for which in DBS:
             cursor = ("", "", 0)
             while True:
@@ -1130,9 +1156,24 @@ class SyncEngine:
                     break
                 session.send({"t": F_CHANGES, "stream": which, "items": items})
                 sent += len(items)
-                self._recv(session, wait=ACK_WAIT_SECONDS, expect=(F_ACK,))
+                ack = self._recv(session, wait=ACK_WAIT_SECONDS, expect=(F_ACK,))
+                if self._merge_ack_vectors(theirs, ack.get("vectors")):
+                    vec_json = json.dumps(theirs)
         session.send({"t": F_DONE})
         return sent
+
+    @staticmethod
+    def _merge_ack_vectors(theirs: dict, acked) -> bool:
+        """Raises ``theirs`` to the vectors of an ACK (never lowers it). True if anything moved."""
+        acked = _valid_vectors(acked)
+        if not acked:
+            return False
+        moved = False
+        for origin, seq in acked.items():
+            if seq > theirs.get(origin, 0):
+                theirs[origin] = seq
+                moved = True
+        return moved
 
     def _next_batch(self, which: str, vec_json: str, cursor: tuple):
         with self._conn(which) as conn:
@@ -1177,8 +1218,17 @@ class SyncEngine:
                 raise self._abort(session, "bad_batch", "change for the other database")
             if not self._accepts():
                 raise self._abort(session, "protocol", "changes sent to a PC that doesn't accept them")
+            mine = self.own_vectors()
+            todo = [i for i in items if not self._already_here(i, mine)]
+            if len(todo) < len(items):
+                self._count("already_here", len(items) - len(todo))
+            if not todo:
+                result.received += len(items)
+                session.send({"t": F_ACK, "vectors": mine})
+                continue
+            live = self._mode() == "live"
             try:
-                applied = self._apply(which, items)
+                applied = self._apply_waiting(session, which, todo, retry_parked=not live)
             except sync_apply.ApplyError as exc:
                 _log.warning("malformed batch from %s dropped: %s", session.peer_device_id, exc)
                 raise self._abort(session, "bad_batch", str(exc))
@@ -1186,8 +1236,10 @@ class SyncEngine:
                 _log.warning("batch from %s not applied (will retry next round): %s",
                              session.peer_device_id, type(exc).__name__)
                 raise self._abort(session, "apply_failed", type(exc).__name__)
+            if live:
+                result.parked_retry_due = True
             result.received += len(items)
-            result.applied += len(items) - applied.skipped
+            result.applied += len(todo) - applied.skipped
             result.emitted += applied.emitted
             result.tables |= set(applied.tables)
             if applied.clock_ahead:
@@ -1207,11 +1259,87 @@ class SyncEngine:
                 self._event("parked", count=applied.parked)
             session.send({"t": F_ACK, "vectors": self.own_vectors()})
 
-    def _apply(self, which: str, items: list):
+    @staticmethod
+    def _already_here(item: dict, mine: dict) -> bool:
+        """At or below this PC's vector for its stream: applied in an earlier batch or session,
+        so it is dropped without opening a transaction (C2). A vector only counts changes held
+        without a gap. Anything malformed goes on to sync_apply, which rejects it."""
+        seq = item.get("origin_seq")
+        origin = item.get("origin")
+        if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(origin, str):
+            return False
+        return seq <= mine.get(origin, 0)
+
+    def _apply(self, which: str, items: list, retry_parked: bool = True):
         with self._apply_locks[which]:
             if self._mode() == "live":
-                return self.db.apply_changes(which, items, admin_pubkey=self.admin_pubkey)
+                if retry_parked:
+                    return self.db.apply_changes(which, items, admin_pubkey=self.admin_pubkey)
+                return self.db.apply_changes(which, items, admin_pubkey=self.admin_pubkey, retry_parked=False)
             return self.shadow_apply(which, items)
+
+    def _wait_for_lock(self, attempt: int, what: str, peer: str) -> bool:
+        """Logs and sleeps before retry ``attempt`` (1-based) of something that hit a locked
+        database (C3). False when there are no tries left or the engine is stopping."""
+        if attempt > LOCK_RETRIES or self._stop.is_set():
+            return False
+        self._count("lock_waits")
+        _log.info("%s for %s waited for a locked database (try %d of %d)", what, peer, attempt, LOCK_RETRIES)
+        return not self._stop.wait(random.uniform(*LOCK_RETRY_DELAY_SECONDS))
+
+    def _apply_waiting(self, session: Session, which: str, items: list, retry_parked: bool = True):
+        """``_apply``, retried in the same session while the database is locked by another
+        writer (C3). The batch was rolled back each time, so retrying it is safe."""
+        attempt = 0
+        while True:
+            try:
+                return self._apply(which, items, retry_parked=retry_parked)
+            except Exception as exc:
+                attempt += 1
+                if not _is_locked(exc) or not self._wait_for_lock(attempt, "batch", session.peer_device_id):
+                    raise
+
+    def _parked_work_waiting(self) -> bool:
+        """Anything parked in either DB file, or a rawPayload.db re-pointing job left (C5).
+        Read on the kept-open connections, so a session with nothing parked costs three
+        one-row reads."""
+        import sync_apply
+        import sync_capture
+        for which in DBS:
+            with self._conn(which) as conn:
+                if conn.execute("SELECT 1 FROM _sync_parked LIMIT 1").fetchone() is not None:
+                    return True
+        with self._conn("master") as conn:
+            jobs = sync_capture._meta(conn, sync_apply.REPOINT_META_KEY)
+        return bool(jobs) and jobs.strip() != "[]"
+
+    def _retry_parked_after_session(self, result: SessionResult) -> None:
+        """Retries parked changes once after a session that applied batches with
+        ``retry_parked=False`` (C5). A failure leaves them parked for the next session."""
+        retry = getattr(self.db, "retry_parked_changes", None)
+        if retry is None:
+            return
+        try:
+            if not self._parked_work_waiting():
+                return
+            attempt = 0
+            while True:
+                try:
+                    with self._apply_locks["master"]:
+                        r = retry(admin_pubkey=self.admin_pubkey)
+                    break
+                except Exception as exc:
+                    attempt += 1
+                    if not _is_locked(exc) or not self._wait_for_lock(attempt, "parked retry", result.device_id):
+                        raise
+        except Exception as exc:
+            _log.warning("parked changes not retried after the session with %s (the next one will): %s",
+                         result.device_id, type(exc).__name__)
+            return
+        result.tables |= set(r.tables)
+        result.emitted += r.emitted
+        if r.unparked:
+            _log.info("%d parked changes applied after the session with %s", r.unparked, result.device_id)
 
     def _store_peer_vectors(self, device_id: str, vectors: dict) -> None:
         import sync_compaction
@@ -1225,20 +1353,27 @@ class SyncEngine:
             rows = [(device_id, s, v, now) for s, v in vectors.items() if stream_db(s) == which]
             if not rows:
                 continue
-            try:
-                with self._conn(which) as conn:
-                    conn.execute("BEGIN IMMEDIATE")
-                    try:
-                        conn.executemany(
-                            "INSERT INTO _sync_peer_vectors(device_id, origin, max_seq, seen_at) VALUES (?, ?, ?, ?) "
-                            "ON CONFLICT(device_id, origin) DO UPDATE SET max_seq = excluded.max_seq, "
-                            "seen_at = excluded.seen_at", rows)
-                        conn.execute("COMMIT")
-                    except BaseException:
-                        conn.execute("ROLLBACK")
-                        raise
-            except Exception:
-                _log.exception("could not store the vectors of %s", device_id)
+            attempt = 0
+            while True:
+                try:
+                    with self._conn(which) as conn:
+                        conn.execute("BEGIN IMMEDIATE")
+                        try:
+                            conn.executemany(
+                                "INSERT INTO _sync_peer_vectors(device_id, origin, max_seq, seen_at) VALUES (?, ?, ?, ?) "
+                                "ON CONFLICT(device_id, origin) DO UPDATE SET max_seq = excluded.max_seq, "
+                                "seen_at = excluded.seen_at", rows)
+                            conn.execute("COMMIT")
+                        except BaseException:
+                            conn.execute("ROLLBACK")
+                            raise
+                    break
+                except Exception as exc:
+                    attempt += 1
+                    if _is_locked(exc) and self._wait_for_lock(attempt, "storing the vectors", device_id):
+                        continue
+                    _log.exception("could not store the vectors of %s", device_id)
+                    break
 
     # ------------------------------------------------------------ peer digest exchange (P3-7a)
 

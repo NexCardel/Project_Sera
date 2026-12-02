@@ -56,7 +56,9 @@ if ($Compare.Count -gt 0) {
         @("Vector store failures", "vector_store_failures"),
         @("Unreachable-PC attempts", "unreachable"),
         @("Skipped by back-off", "skipped_by_backoff"),
-        @("Skipped as in sync", "skipped_in_sync")
+        @("Skipped as in sync", "skipped_in_sync"),
+        @("Received already here", "already_here"),
+        @("Lock waits", "lock_waits")
     )
     "{0,-30} {1,14} {2,14} {3,9}" -f "", $a.label, $b.label, "change"
     "{0,-30} {1,14} {2,14} {3,9}" -f "", "($($a.version))", "($($b.version))", ""
@@ -165,7 +167,8 @@ foreach ($name in @("sync.log.3", "sync.log.2", "sync.log.1", "sync.log")) {
 
 $s = @{ sessions_moved = 0; sent = 0; received = 0; locked_lines = 0; vector_store_failures = 0;
         unreachable = 0; failed = 0; activity_lines = 0; activity_sessions = 0; activity_seconds = 0;
-        skipped_by_backoff = 0; stall_checks = 0; skipped_in_sync = 0; in_sync_lines = 0 }
+        skipped_by_backoff = 0; stall_checks = 0; skipped_in_sync = 0; in_sync_lines = 0;
+        already_here = 0; lock_waits = 0; part_c_lines = 0 }
 $inWindow = $false
 foreach ($l in $logLines) {
     if ($l.Length -ge 19 -and $l[4] -eq '-' -and $l[10] -eq ' ') {
@@ -191,6 +194,9 @@ foreach ($l in $logLines) {
     }
     if ($l -match 'sync activity: .* (\d+) skipped as in sync') {     # Part B on
         $s.in_sync_lines++; $s.skipped_in_sync += [int]$Matches[1]
+    }
+    if ($l -match 'sync activity: .* (\d+) received already here, (\d+) lock waits') {     # Part C on
+        $s.part_c_lines++; $s.already_here += [int]$Matches[1]; $s.lock_waits += [int]$Matches[2]
     }
 }
 
@@ -229,6 +235,8 @@ $summary = [ordered]@{
     skipped_by_backoff = if ($s.activity_lines) { $s.skipped_by_backoff } else { $null }
     stall_checks = if ($s.activity_lines) { $s.stall_checks } else { $null }
     skipped_in_sync = if ($s.in_sync_lines) { $s.skipped_in_sync } else { $null }
+    already_here = if ($s.part_c_lines) { $s.already_here } else { $null }
+    lock_waits = if ($s.part_c_lines) { $s.lock_waits } else { $null }
 }
 $summary | ConvertTo-Json | Out-File -FilePath (Join-Path $runDir "summary.json") -Encoding utf8
 
@@ -248,6 +256,8 @@ sync.log in the same window
   skipped by back-off   $(if ($s.activity_lines) { $s.skipped_by_backoff } else { 'n/a' })
   stall checks          $(if ($s.activity_lines) { $s.stall_checks } else { 'n/a' })
   skipped as in sync    $(if ($s.in_sync_lines) { $s.skipped_in_sync } else { 'n/a (before Part B)' })
+  received already here $(if ($s.part_c_lines) { $s.already_here } else { 'n/a (before Part C)' })
+  lock waits            $(if ($s.part_c_lines) { $s.lock_waits } else { 'n/a (before Part C)' })
 "@
 $text | Out-File -FilePath (Join-Path $runDir "summary.txt") -Encoding utf8
 Write-Host ""

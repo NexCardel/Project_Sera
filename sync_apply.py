@@ -1004,7 +1004,9 @@ class _Applier:
         elif outcome == IGNORED:
             self.r.ignored += 1
 
-    def run(self, changes: list) -> None:
+    def run(self, changes: list, retry: bool = True) -> None:
+        """Applies ``changes``. ``retry=False`` leaves parked changes for a later
+        ``retry_parked`` (the sync engine runs it once per session, sync CPU blueprint C5)."""
         self._load_parked_keys()
         origins = set()
         for ch in sorted(changes, key=lambda c: (c["hlc"], c["origin"], c["origin_seq"])):
@@ -1031,7 +1033,8 @@ class _Applier:
                 self._park(ch, outcome[1])
             else:
                 self._count(outcome)
-        self.retry_parked()
+        if retry:
+            self.retry_parked()
         self._detect_client_merges()
         self._advance_vectors(origins)
         if self.last_hlc and self.last_hlc != (sync_capture._meta(self.conn, "last_hlc") or ""):
@@ -1163,7 +1166,8 @@ def _seal_pending_in_transaction(conn, db_name, master_path, hex_key, timeout, g
 def apply_batch(db_path: str, hex_key: str, db_name: str, changes, *,
                 master_path: Optional[str] = None, admin_pubkey: Optional[str] = None,
                 get_signer: Optional[Callable[[], object]] = None, seq_state: Optional[str] = None,
-                now_ms: Optional[int] = None, timeout: float = 5.0, emit: bool = True) -> ApplyResult:
+                now_ms: Optional[int] = None, timeout: float = 5.0, emit: bool = True,
+                retry_parked: bool = True) -> ApplyResult:
     """Applies ``changes`` (dicts as in ``_sync_changes``; ``data`` as a dict or JSON text) to one
     DB file in one transaction, then retries parked changes. See the module docstring.
 
@@ -1173,6 +1177,8 @@ def apply_batch(db_path: str, hex_key: str, db_name: str, changes, *,
     ``emit``: a merge this PC decides (duplicate internal PK, natural-key collision) is added to
     this DB's own stream, so every PC makes the same merge. False applies it here only; for a
     copy of a DB that shares its stream id (P3-7 shadow replicas) so numbers never collide.
+    ``retry_parked``: False skips retrying parked changes after this batch; the caller runs
+    ``retry_parked()`` itself later (sync CPU blueprint C5: once per session, not per batch).
     Raises ``ApplyError`` for a malformed change (nothing applied) and re-raises any database
     error after rolling the whole batch back.
     """
@@ -1199,7 +1205,7 @@ def apply_batch(db_path: str, hex_key: str, db_name: str, changes, *,
             try:
                 applier = _Applier(conn, db_name, master, admin_pubkey, now_ms, result,
                                    get_signer=get_signer, seq_state=seq_state, emit=emit)
-                applier.run(parsed)
+                applier.run(parsed, retry=retry_parked)
             finally:
                 conn.execute("UPDATE _sync_flags SET value = 0 WHERE name = 'applying'")
             conn.execute("COMMIT")
@@ -1228,6 +1234,7 @@ def apply_batch(db_path: str, hex_key: str, db_name: str, changes, *,
 
 def retry_parked(db_path: str, hex_key: str, db_name: str, **kw) -> ApplyResult:
     """Retries parked changes only (e.g. rawPayload.db after master.db received new clients)."""
+    kw.pop("retry_parked", None)
     return apply_batch(db_path, hex_key, db_name, [], **kw)
 
 

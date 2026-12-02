@@ -322,4 +322,4 @@ def test_activity_line_counts_in_sync_skips(cluster):
     eng = h.nodes[0].engine
     eng._count("in_sync", 7)
     line = eng._log_activity(force=True)
-    assert line.endswith("7 skipped as in sync")
+    assert "7 skipped as in sync" in line          # Part C appends its counters after it

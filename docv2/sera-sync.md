@@ -96,7 +96,7 @@ compared with this PC's latest), then apply changes in HLC order, each in a save
 `hello` (protocol, schema version, office tag, per-stream vectors, members rev, mode, accepts) →
 `members` if revisions differ → initiator's `changes` batches (≤ 500 changes / ~1 MB, each `ack`ed
 after it is applied) → `done` → responder's changes → `done` → `bye` with final vectors. Streams:
-`master` and `raw`. An interrupted session resumes from the vectors. Scheduler: each reachable
+`master` and `raw`. An interrupted session resumes from the vectors. The sender raises its view of the peer's vectors from every `ack`, so what the peer got from another PC meanwhile isn't sent again; the receiver drops changes at or below its own vectors without opening a transaction, retries a batch that hit a locked database up to 3 times (1–2 s apart) in the same session, and retries parked changes once after the session instead of after every batch. Scheduler: each reachable
 member every 20 ± 5 s, at most one session per peer and 3 in total. A timer round **skips** a member
 whose beacon (under 30 s old) shows this PC's own fingerprint, as long as a session with it completed
 in the last 5 minutes; otherwise it dials as before. Pokes are never skipped. A member on an older

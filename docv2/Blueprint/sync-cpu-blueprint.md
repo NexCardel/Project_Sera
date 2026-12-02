@@ -1,6 +1,6 @@
 # Sera Sync — low-CPU redesign — blueprint
 
-**Status:** Parts A, B and E built (2026-12-02, branch `sync-cpu-part-a`); C and D proposed.
+**Status:** Parts A, B, C (without C4) and E built (2026-12-02, branch `sync-cpu-part-a`); D proposed.
 Written from a design conversation with the
 user the same day, on top of the investigation report
 [docs/sync-cpu-investigation-2026-11-30.md](../../docs/sync-cpu-investigation-2026-11-30.md)
@@ -191,6 +191,29 @@ measured with C3 in place first; it may not be needed.
 **C5. Retry parked changes less often.** `retry_parked()` / `_load_parked_keys()` run after every
 batch ([sync_apply.py:1072](../../sync_apply.py)). Run them once per session that applied
 something, and only if anything is parked.
+
+**As built (2026-12-02), C1–C3 and C5; C4 not built (measure first):**
+- C1: `_send_changes` merges each ACK's vectors into its copy of the peer's vectors (only ever
+  raising them) before reading the next batch. The cursor still only moves forward, so a change the
+  peer can't take is still sent once per session, not forever.
+- C2: `_receive_changes` drops items with `origin_seq <=` this PC's vector (`own_vectors()`, the
+  A3 cache) before `_apply`. A batch that is all known gets an ACK without opening a transaction.
+  The vector only counts changes held without a gap, so nothing past a gap is dropped. Malformed
+  items are never dropped here; `sync_apply` still rejects them.
+- C3: a `database is locked` / `busy` OperationalError is retried up to `LOCK_RETRIES` (3) times,
+  1–2 s apart, for a batch (inside the peer's 120 s ACK wait) and for `_store_peer_vectors`. Any
+  other error fails the batch as before. Logged as `... waited for a locked database (try n of 3)`,
+  not as "database is locked", so the measure script's lock count still means real failures.
+- C5: in mode live the engine applies with `apply_changes(..., retry_parked=False)`: no parked
+  retry and no raw re-pointing after each batch (re-pointing still runs right after a batch that
+  queued a job). After the session — after the final bye, so the peer isn't kept waiting, and also
+  after an interrupted session — `SeraDatabase.retry_parked_changes()` runs once, only if something
+  is parked or a re-pointing job is left (checked on the kept-open connections). Shadow mode still
+  retries per batch. Direct callers of `apply_changes` keep the old default.
+- The `sync activity:` line ends with `N received already here, N lock waits`;
+  `tools/sync_cpu_measure.ps1` reports both.
+- Tests: `tests/test_sync_cpu_part_c.py`.
+- Not looked at yet: the Part B note (a PC applying a batch emits merge changes that go back).
 
 ---
 
