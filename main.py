@@ -46,7 +46,7 @@ from ui.utils.ui_scale import choose_startup_scale, next_manual_value, read_sett
 from ui.utils.ui_scale import make_app_font, platform_args, read_sharp_text
 restrict_icon_fonts()
 from core.memlog import mark as memory_mark
-from core import startup_boost
+from core import resource_governor, startup_boost
 
 def _safe_qta_icon(icon_name, color=None):
     if qta is not None:
@@ -527,6 +527,8 @@ class SeraApp:
                     # same data; a changed fingerprint goes out in an early beacon.
                     peer_fingerprint=self.discovery_service.get_beacon_fingerprint,
                     on_fingerprint_changed=self.discovery_service.send_beacon_soon,
+                    # Weaker PCs sync less often (core/resource_governor.py).
+                    interval=resource_governor.sync_interval(sync_engine.SYNC_INTERVAL_SECONDS),
                 )
                 self.discovery_service.fingerprint_fn = self.sync_engine.fingerprint
                 self._sync_engine_server = self.sync_transport.serve(
@@ -3245,7 +3247,8 @@ class SeraApp:
     def _after_startup(self):
         """Once per launch: drop the logon priority boost, and keep the autostart entry right."""
         if startup_boost.launched_at_startup():
-            QTimer.singleShot(startup_boost.BOOST_SECONDS * 1000, startup_boost.restore_priority)
+            # The boost ends at this PC's own priority (below normal on a weak PC), not plain normal.
+            QTimer.singleShot(startup_boost.BOOST_SECONDS * 1000, resource_governor.settle_priority)
 
         def _repair():
             try:
@@ -3281,6 +3284,7 @@ if __name__ == "__main__":
         if not first_instance:
             sys.exit(0)     # Sera is already open in this session; the logon launch has nothing to add
         startup_boost.raise_priority()
+    resource_governor.apply_main(boosting=startup_boost.launched_at_startup())
     _setup_sync_log(APP_DIR)
     _setup_os_assist_log(APP_DIR)
     SeraApp().run()
