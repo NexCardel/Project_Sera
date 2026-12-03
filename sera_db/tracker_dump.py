@@ -449,6 +449,7 @@ class TrackerDumpMixin:
             preserved_raw_screenshot = None
             preserved_raw_screenshot_2 = None
             media_source_ids = []
+            prior_status = None             # the status of the row this one replaces (filing_events)
 
             # Exact Dataset Matching: Unconditionally purge ALL older duplicates for this dataset_key
             # Monotonicity Guard: A submitted status must NEVER demote back to 'Not Submitted'!
@@ -477,6 +478,7 @@ class TrackerDumpMixin:
                 ).fetchone()
                 if ex_row:
                     ex_status, ex_arn, ex_json = ex_row
+                    prior_status = ex_status
                     ex_author = payload_original_author(ex_json)
                     # A complete dataset (ARN + verified) is locked: the portal read again, a dashboard tile or an
                     # unasked "correction" cannot lower it. Only a change the user confirmed gets through.
@@ -651,6 +653,13 @@ class TrackerDumpMixin:
                 (valid_id, unassigned_identity, service_id, portal, period_label, arn_number, capture_method, status, raw_payload_json, captured_by, now, final_dataset_key)
             )
             dump_id = cur.lastrowid
+
+            # Sera Insights Part A: the first time this dataset reaches a status rank. Never raises.
+            from sera_db import filing_events
+            filing_events.record_capture(
+                r_conn, dataset_key=final_dataset_key, client_id=valid_id, status=status,
+                capture_method=capture_method, arn=arn_number, portal=portal, period_label=period_label,
+                payload=raw_payload_json, captured_at=now, prior_status=prior_status)
 
             if (preserved_raw_notes is not None or preserved_raw_screenshot is not None
                     or preserved_raw_screenshot_2 is not None):

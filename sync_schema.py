@@ -193,6 +193,17 @@ sdis_config = _register(TableSpec(
           "<Sera data>/sdis_containers.json.",
 ))
 
+filing_events = _register(TableSpec(
+    "filing_events", RAW_DB, APPEND, row_key=("gid",),
+    fk={"client_id": "clients"},
+    notes="Sera Insights Part A (docv2/Blueprint/attention-recommender-blueprint.md): one row "
+          "each time a dataset first reached a status rank, written by insert_tracker_dump and "
+          "the one-time backfill (sera_db/filing_events.py). Append-only like audit_log: rows "
+          "are never updated or deleted, so client_id is the client at write time; readers "
+          "resolve the current one through tracker_dump.dataset_key. client_id is nullable: if "
+          "the referent is unknown after parking, store NULL instead of dropping the event.",
+))
+
 sdc_session_timelines = _register(TableSpec(
     "sdc_session_timelines", RAW_DB, LWW, row_key=("session_id",),
     fk={"client_id": "clients"},

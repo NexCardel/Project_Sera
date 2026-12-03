@@ -37,6 +37,10 @@ class MaintenanceMixin:
             except Exception as e:
                 print(f"[-] Startup placeholder client name upgrade skipped: {e}")
             try:
+                self.run_filing_events_backfill_once()   # Sera Insights Part A: the past timeline, once per office
+            except Exception as e:
+                print(f"[-] Startup filing_events backfill skipped: {e}")
+            try:
                 from core.sgt.repair import run_pending
                 run_pending(self)               # GST rows SGT moved to another period (plans put in sgt_repair/plans)
             except Exception as e:

@@ -166,6 +166,40 @@ After a change, every PC rewrites `sdis_fields.json` (SGT's third spec file) and
 Per-session step timelines from the retired SDC extension capture. Still replicated; no longer
 written by new code paths.
 
+### `filing_events` — when each return reached each status
+
+Sera Insights Part A (`sera_db/filing_events.py`, blueprint
+[Blueprint/attention-recommender-blueprint.md](Blueprint/attention-recommender-blueprint.md)).
+`tracker_dump` keeps only the latest capture of a dataset, so this table keeps the timeline:
+one row each time a dataset **first** reaches a rank on the status ladder. **Append-only,
+replicated** (merge mode `append`, like `audit_log`): rows are never updated or deleted.
+
+| Column | Meaning |
+|--------|---------|
+| `gid` | Sync id |
+| `dataset_key` | The return (`PORTAL:ID:FORM:PERIOD[:PREF]`) |
+| `client_id` | The client when the event was written, or NULL. Not re-linked later: `get_filing_events()` returns `current_client_id` from the dataset's tracker row |
+| `rank` | 0–5 on the status ladder (`get_status_rank`) |
+| `at` | When that rank was reached: a capture time (UTC ISO, like `created_at`), or a bare `YYYY-MM-DD` read from the portal or an ITR ack |
+| `at_source` | `capture`, `portal` (SGT's portal-read filing date), `ack` (the DDMMYY tail of an ITR ack), or `backfill_ack` / `backfill_portal` / `backfill_srpf` / `backfill_capture` |
+| `pc` | The PC that wrote it (`device_name()`) |
+| `portal`, `period_label` | The tracker row's own labels, so a reader can re-key an event if a dataset key is recomputed |
+| `recorded_at` | When the row was written |
+
+- **Written by `insert_tracker_dump`** only when the rank goes up (against both the recorded
+  events and the row being replaced), and the first time a dataset is seen at rank 0 (work
+  started). A dataset first seen verified also records its submission when the portal or the
+  ack gives the date. Never for SDIS carrier, VSDC247 flagged, SCK login or SGT shadow rows, or
+  keys with no identifier (`UNKNOWN`) or period (`CURRENT`). A failure never stops the tracker
+  row being written.
+- **No secrets**: the payload is read for its dates only and never stored.
+- **Duplicates are expected**: two PCs can each record the same rank before seeing the other's
+  row. `first_filing_events()` folds them into the earliest.
+- **Backfill**: once per office, on the admin PC during start-up maintenance
+  (`run_filing_events_backfill_once`). It writes the past from what survives (best first: ITR ack
+  date, portal date, earliest SRPF capture, the tracker row's `created_at`) and then sets the
+  `filing_events_backfill` setting (`{at, pc, events}`), so it never runs again.
+
 ## Files that are data, not databases
 
 | File | Written by | Holds |

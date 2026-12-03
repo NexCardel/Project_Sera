@@ -460,6 +460,10 @@ class SchemaMixin:
             """)
             self._ensure_column(conn, "sdis_fields", "mcl_gid", "TEXT")
 
+            # Sera Insights Part A: when each return first reached each status (append-only, synced)
+            from sera_db import filing_events
+            filing_events.create_table(conn)
+
             import sync_tables
             sync_tables.ensure_sync_infrastructure(conn, "raw", device_id=self._device_id)
             # rawPayload.db follows master.db's sync mode (P3-3 review): an auto-healed

@@ -384,6 +384,13 @@ def test_harness_nodes_produce_identical_digests_after_both_restart(tmp_path):
         n0.write(populate_admin)
         n1.write(populate_joiner)
 
+        # The filing_events backfill (Sera Insights Part A) is new data the admin PC writes once and
+        # Sera Sync then replicates - not a normalisation. This test checks normalisations only.
+        def backfill_already_done(conn):
+            conn.execute("INSERT INTO app_settings (key, value) VALUES ('filing_events_backfill', '{\"events\": 0}')")
+        n0.write(backfill_already_done)
+        n1.write(backfill_already_done)
+
         # Dataset keys for Client 1 and Client 2
         dkey1 = n0.db.compute_dataset_key(portal="Income Tax", identifier="ABCDE1234F", form_type="ITR-1", period_label="AY 2026-27")
         dkey2 = n0.db.compute_dataset_key(portal="Income Tax", identifier="BCDEF2345G", form_type="ITR-1", period_label="AY 2026-27")

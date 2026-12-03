@@ -57,6 +57,7 @@ def test_registry_covers_expected_tables():
         "tracker_dump", "sdc_session_timelines", "client_raw_containers",
         "client_raw_container_light", "client_container_notes",
         "sdis_fields", "sdis_decisions", "sdis_mcl", "sdis_config",
+        "filing_events",
     }
 
     assert {t.name for t in sync_schema.tables_for(MASTER_DB)} == expected_master
@@ -99,6 +100,7 @@ def test_modes_match_blueprint_section_5():
         "sdis_decisions": LWW,
         "sdis_mcl": LWW,
         "sdis_config": LWW,
+        "filing_events": APPEND,
     }
     for name, mode in expect.items():
         assert sync_schema.get(name).mode == mode, name
@@ -132,6 +134,7 @@ def test_fk_columns_match_blueprint_section_5():
         "client_id": "clients", "service_id": "services",
     }
     assert dict(sync_schema.get("sdc_session_timelines").fk) == {"client_id": "clients"}
+    assert dict(sync_schema.get("filing_events").fk) == {"client_id": "clients"}
     assert dict(sync_schema.get("client_raw_containers").fk) == {"client_id": "clients"}
     assert dict(sync_schema.get("client_container_notes").fk) == {"client_id": "clients"}
 
