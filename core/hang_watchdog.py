@@ -9,6 +9,9 @@ stuck loop (same stack each time) can be told from slow work (stack moves on).
 
 Added 2026-09-26 after a minimised app sat at one full core, "Not responding", with nothing in
 memory.log to say why. Costs one QTimer tick and one thread waking twice a second. Never raises.
+While the window is minimised or in the tray (set_background, from SeraApp) both run every 2 s
+instead, and a stall counts from STALL_S + 1.5 s so the slower heartbeat is not itself a stall - a
+freeze while hidden is still caught (that is how the 2026-09-26 one happened).
 """
 
 import ctypes
@@ -26,9 +29,13 @@ from pathlib import Path
 STALL_S = 4.0          # main thread silent this long = stalled
 REPEAT_S = 10.0        # while stalled, dump again this often
 MAX_DUMPS_PER_STALL = 4
+BEAT_S = 0.5           # heartbeat and check period while the window is in use
+BACKGROUND_BEAT_S = 2.0  # the same while it is minimised / in the tray
 LOG_MAX_BYTES = 1_000_000
 
 _started = False
+_period = [BEAT_S]      # current heartbeat / check period, seconds (read by the watch thread)
+_timer = None
 
 
 def _log_path() -> Path:
@@ -116,9 +123,27 @@ def dump_threads(title: str, native: bool = False) -> None:
     _dump(0.0, native=native, title=title)
 
 
+def stall_threshold(period: float) -> float:
+    """How old the heartbeat may get before it is a stall: STALL_S past what the beat period allows."""
+    return STALL_S + max(0.0, period - BEAT_S)
+
+
+def set_background(on: bool) -> None:
+    """Main thread: slow the heartbeat while the window is hidden (on=True), back to normal on False."""
+    period = BACKGROUND_BEAT_S if on else BEAT_S
+    if _period[0] == period:
+        return
+    _period[0] = period
+    try:
+        if _timer is not None:
+            _timer.setInterval(int(period * 1000))
+    except Exception:
+        pass
+
+
 def start(app) -> None:
     """Call once, on the main thread, after the QApplication exists."""
-    global _started
+    global _started, _timer
     if _started:
         return
     _started = True
@@ -127,16 +152,18 @@ def start(app) -> None:
     last_beat = [time.monotonic()]
     timer = QTimer(app)
     timer.timeout.connect(lambda: last_beat.__setitem__(0, time.monotonic()))
-    timer.start(500)
+    timer.start(int(_period[0] * 1000))
     app._hang_watchdog_timer = timer      # keep it alive
+    _timer = timer
 
     def watch():
         dumped_for_beat, dumps, last_dump = None, 0, 0.0
         while True:
-            time.sleep(0.5)
+            period = _period[0]
+            time.sleep(period)
             beat = last_beat[0]
             stalled = time.monotonic() - beat
-            if stalled < STALL_S:
+            if stalled < stall_threshold(period):
                 if dumped_for_beat is not None and beat != dumped_for_beat:
                     # The stall that was dumped has ended: log how long it really lasted.
                     try:

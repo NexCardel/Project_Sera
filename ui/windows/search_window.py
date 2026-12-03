@@ -145,9 +145,10 @@ class SearchWindow(WidthAware, QWidget):
             # the margins took width from the grid: fit its columns to what is left now
             self._fit_grid()
 
-    def set_panel_open(self, on):
+    def set_panel_open(self, on, width=None):
         """The client panel slides over the right of the page: the grid fits what is left of it."""
         self._panel_open = bool(on)
+        self._panel_w = int(width) if width else KIT["w_panel"]
         self._fit_grid()
 
     # widest a text column grows to fit its content; longer values elide (hover shows them)
@@ -175,7 +176,7 @@ class SearchWindow(WidthAware, QWidget):
         if t is None or not t.columnCount():
             return
         if getattr(self, "_panel_open", False):
-            t.fit_columns(available=max(0, t.viewport().width() - KIT["w_panel"]))
+            t.fit_columns(available=max(0, t.viewport().width() - getattr(self, "_panel_w", KIT["w_panel"])))
         else:
             t.fit_columns()
 
@@ -741,10 +742,27 @@ class SearchWindow(WidthAware, QWidget):
     # (another PC's sync is not seen otherwise).
     STRIPS_FOR_S = 60.0
 
-    def _filing_strips(self, clients):
+    def _strip_cache_key(self):
         gen = getattr(self.db, "content_generation", None) or getattr(self.db, "data_generation", None)
         raw = getattr(self.db, "raw_generation", None)
-        key = (gen() if callable(gen) else None, raw() if callable(raw) else None)
+        return (gen() if callable(gen) else None, raw() if callable(raw) else None)
+
+    def cached_filing_strips(self):
+        """The strips the grid last built, while still current (same data, not expired); else None.
+        Never builds: the client panel asks this first and builds off the UI thread when it is None."""
+        cached = getattr(self, "_strip_cache", None)
+        if (cached and cached[0] == self._strip_cache_key()
+                and time.monotonic() - cached[1] < self.STRIPS_FOR_S):
+            return cached[2]
+        return None
+
+    def filing_strips_for(self, client):
+        """One client's strip chips, building (and caching) everyone's when the cache is stale.
+        Heavy: the client panel calls it off the UI thread."""
+        return self._filing_strips([client]).get(client.get("id"), [])
+
+    def _filing_strips(self, clients):
+        key = self._strip_cache_key()
         cached = getattr(self, "_strip_cache", None)
         if cached and cached[0] == key and time.monotonic() - cached[1] < self.STRIPS_FOR_S:
             strips = cached[2]
@@ -1300,6 +1318,7 @@ class SearchWindow(WidthAware, QWidget):
             getattr(self, "btn_edit_client", None),
             getattr(self, "btn_delete_client", None),
             getattr(self, "btn_manage_services", None),
+            getattr(self, "btn_archive_client", None),
         ]
         for btn in admin_buttons:
             if btn is not None:

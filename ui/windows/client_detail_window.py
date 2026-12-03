@@ -93,13 +93,25 @@ class ClientDetailWindow(QWidget):
     manage_services_requested = Signal(int)
     archive_requested = Signal(int)
     delete_requested = Signal(int)
+    _strips_ready = Signal(int, object)     # (ticket, chips): the background filing-status build is done
     MANUAL_POPUP_DELAY_MS = 3000
+    PANEL_WIDTH = 880                       # the slide panel's width for this profile (others keep 540)
+    FILING_COLUMN_W = 270                   # the Filing status column down the right of the panel
 
     def __init__(self, db, actor: str = "Staff"):
         super().__init__()
         self.db = db
         self.actor = actor
         self.client = None
+        # the All Clients grid: cached_filing_strips() / filing_strips_for(client); None builds directly
+        self.strips_provider = None
+        self._strip_ticket = 0
+        self._strip_job = None
+        self._strip_busy = False
+        self._strip_lock = threading.Lock()
+        self._filing_card = None
+        self._filing_rows = None
+        self._strips_ready.connect(self._on_strips_ready)
         self._bridge = _AutofillBridge()
         self._bridge.failed.connect(self._on_autofill_failed)
         self._service_shortcuts = []
@@ -188,13 +200,37 @@ class ClientDetailWindow(QWidget):
         self.scroll_layout.setContentsMargins(0, 0, 0, 0)
         self.scroll_layout.setSpacing(K["gap_main"])
         scroll.setWidget(self.scroll_widget)
-        outer.addWidget(scroll, stretch=1)
+
+        # the body: the cards on the left, the Filing status column down the right
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(K["gap_main"])
+        body.addWidget(scroll, stretch=1)
+
+        self.filing_column = QScrollArea()
+        self.filing_column.setWidgetResizable(True)
+        self.filing_column.setFrameShape(QFrame.NoFrame)
+        self.filing_column.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.filing_column.setFixedWidth(self.FILING_COLUMN_W)
+        col_widget = QWidget()
+        self.filing_col_layout = QVBoxLayout(col_widget)
+        self.filing_col_layout.setContentsMargins(0, 0, 0, 0)
+        self.filing_col_layout.setSpacing(0)
+        self.filing_column.setWidget(col_widget)
+        self.filing_column.hide()
+        body.addWidget(self.filing_column)
+        outer.addLayout(body, stretch=1)
 
     def set_admin_mode(self, active):
-        """Archive and delete are admin actions: they appear in the ⋯ menu only in admin mode."""
+        """Edit, Services, Archive and Delete are admin actions: they open or change the PIN-protected
+        Manage Clients data, so they show only in admin mode. With all of them hidden the ⋯ menu is
+        empty, so the ⋯ button goes too."""
         self._admin = bool(active)
+        self.edit_btn.setVisible(self._admin)
+        self.act_services.setVisible(self._admin)
         self.act_archive.setVisible(self._admin)
         self.act_delete.setVisible(self._admin)
+        self.more_btn.setVisible(self._admin)
 
     def _current_client_id(self):
         return self.client.get("id") if self.client else None
@@ -286,6 +322,9 @@ class ClientDetailWindow(QWidget):
 
     def _load_client_internal(self, client_id: int):
         self._clear_layout(self.scroll_layout)
+        self._clear_layout(self.filing_col_layout)
+        self.filing_column.hide()
+        self._filing_card = self._filing_rows = None
 
         for shortcut in self._service_shortcuts:
             shortcut.setParent(None)
@@ -328,6 +367,7 @@ class ClientDetailWindow(QWidget):
         security_cols = [c for c in mcl_cols if c["field_type"] == "password"]
 
         self._add_services_card(self.db.get_client_services(client_id))
+        self._add_filing_card(self.client)
         if identity_cols:
             self._add_identity_card(identity_cols, timeout_sec)
         if security_cols:
@@ -422,6 +462,161 @@ class ClientDetailWindow(QWidget):
             card.add_row(row)
 
         self.scroll_layout.addWidget(card)
+
+    # ---- Filing status: the All Clients strip, one period per row, top to bottom
+
+    def _add_filing_card(self, client):
+        """The card goes in at once; its rows come from the grid's cached strips, or from a build off
+        the UI thread (it reads every tracker capture) that fills the card when it is done."""
+        self._strip_ticket += 1
+        ticket = self._strip_ticket
+        card = Card("Filing status")
+        holder = QWidget()
+        holder.setStyleSheet("QWidget { background: transparent; }")
+        rows = QVBoxLayout(holder)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(0)
+        card.add_row(holder)
+        self._filing_card, self._filing_rows = card, rows
+        self.filing_col_layout.addWidget(card)
+        self.filing_col_layout.addStretch(1)
+        self.filing_column.show()
+
+        cid = client.get("id")
+        cached = None
+        provider = self.strips_provider
+        if provider is not None:
+            try:
+                cached = provider.cached_filing_strips()
+            except Exception:
+                cached = None
+        if cached is not None and cid in cached:
+            self._fill_filing(cached[cid])
+            return
+        loading = ListRow(first=True)
+        loading.layout().addWidget(Caption("Loading filing status…"))
+        rows.addWidget(loading)
+        self._queue_strip_build(ticket, dict(client))
+
+    def _queue_strip_build(self, ticket, client):
+        """One worker at a time; a newer client replaces a request still waiting (rapid clicking
+        through clients builds for the last one only)."""
+        with self._strip_lock:
+            self._strip_job = (ticket, client)
+            if self._strip_busy:
+                return
+            self._strip_busy = True
+        threading.Thread(target=self._strip_worker, name="client-filing-status", daemon=True).start()
+
+    def _strip_worker(self):
+        while True:
+            with self._strip_lock:
+                job, self._strip_job = self._strip_job, None
+                if job is None:
+                    self._strip_busy = False
+                    return
+            ticket, client = job
+            try:
+                provider = self.strips_provider
+                if provider is not None:
+                    chips = provider.filing_strips_for(client)
+                else:
+                    from core.drs.strip import build_filing_strips
+                    chips = build_filing_strips(self.db, [client]).get(client.get("id"), [])
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("client filing status failed")
+                chips = []
+            try:
+                self._strips_ready.emit(ticket, chips)
+            except RuntimeError:            # the panel was destroyed meanwhile
+                with self._strip_lock:
+                    self._strip_busy = False
+                return
+
+    def _on_strips_ready(self, ticket, chips):
+        if ticket != self._strip_ticket:
+            return                          # another client (or a reload) since
+        try:
+            self._fill_filing(chips)
+        except RuntimeError:
+            pass                            # the card was cleared meanwhile
+
+    @staticmethod
+    def _filing_order(chips):
+        """By period, latest to oldest, across every form; forms sharing a period keep the strip's
+        form order (GSTR-1 before GSTR-3B). A yearly form sorts by its period's last month (ITR
+        AY 26-27 is FY 25-26, ending Mar 26)."""
+        forms = []
+        for c in chips:
+            if c.form not in forms:
+                forms.append(c.form)
+        return sorted(chips, key=lambda c: (-(c.end.toordinal() if c.end else 0), forms.index(c.form)))
+
+    def _fill_filing(self, chips):
+        card, rows = self._filing_card, self._filing_rows
+        if card is None or rows is None:
+            return
+        self._clear_layout(rows)
+        if not chips:
+            card.hide()                     # nothing tracked for this client: no column
+            self.filing_column.hide()
+            return
+        card.show()
+        self.filing_column.show()
+        ordered = self._filing_order(chips)
+        for i, c in enumerate(ordered):
+            # stacked for the narrow column: the chip, its status under it, then the details
+            row = ListRow(first=(i == 0))
+            lay = row.layout()
+            text = QVBoxLayout()
+            text.setContentsMargins(0, 0, 0, 0)
+            text.setSpacing(2)
+            text.addWidget(self._filing_pill(c), 0, Qt.AlignLeft)
+            fill, _ink = c.colours
+            status = RowTitle(c.level + (f" · worst of {c.registrations} GSTINs"
+                                         if c.registrations > 1 else ""))
+            status.setWordWrap(True)
+            # one step up from a RowTitle (13 px), normal weight, for easy reading
+            status.setStyleSheet(f"QLabel {{ background: transparent; color: {fill or T['muted']};"
+                                 f" font-size: {T['f_l']}px; font-weight: 400; }}")
+            text.addWidget(status)
+            for line in c.detail.split("\n")[1:]:
+                if c.registrations <= 1:
+                    # single registration: the line repeats the level the title already shows
+                    line = line[len(c.level):].lstrip(" ·") if line.startswith(c.level) else line
+                if line:
+                    cap = Caption(line)
+                    cap.setWordWrap(True)
+                    cap.setStyleSheet(f"QLabel {{ color: {T['muted']}; background: transparent;"
+                                      f" font-size: {T['f_m']}px; font-weight: 400; }}")
+                    cap.setTextInteractionFlags(Qt.TextSelectableByMouse)    # ARNs get copied
+                    text.addWidget(cap)
+            lay.addLayout(text, stretch=1)
+            row.setToolTip(c.detail)
+            rows.addWidget(row)
+
+    @staticmethod
+    def _filing_pill(chip):
+        """The chip as the grid draws it: the status fill and ink, or a hollow muted one when the
+        period is not captured."""
+        fill, ink = chip.colours
+        text = chip.text + (f" ×{chip.registrations}" if chip.registrations > 1 else "")
+        pill = QLabel(text)
+        pill.setObjectName("FilingPill")
+        pill.setAlignment(Qt.AlignCenter)
+        # one step up from the grid's chip (11 px, 20 px tall), normal weight, for easy reading
+        h = K["h_gpill"] + 4
+        pill.setFixedHeight(h)
+        if fill:
+            look = f"background: {fill}; color: {ink}; border: none;"
+        else:
+            look = f"background: transparent; color: {T['muted']}; border: 1px solid {T['muted']};"
+        pill.setStyleSheet(
+            f"QLabel {{ {look} border-radius: {h // 2}px; padding: 0 9px;"
+            f" font-size: {T['f_s']}px; font-weight: 400; }}")
+        pill.setToolTip(chip.detail)
+        return pill
 
     def _value_label(self, shown, raw_val, label_name, is_secret, allow_qc, timeout_sec):
         """The value of one field: click-to-copy when quick copy is on, plain text otherwise."""

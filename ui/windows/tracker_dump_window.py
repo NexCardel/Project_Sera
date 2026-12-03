@@ -2281,6 +2281,36 @@ class TrackerDumpWindow(QWidget):
         if hasattr(self, "_resolve_timer"):
             self._resolve_timer.stop()
 
+    def has_open_windows(self) -> bool:
+        """A dialog or menu this page opened is still on screen (Sera Distill is non-modal, so the
+        user can leave the page with it open). The page must not be released while one is."""
+        for child in self.findChildren(QWidget):
+            try:
+                if child.isWindow() and child.isVisible():
+                    return True
+            except RuntimeError:
+                continue
+        return False
+
+    def release(self) -> None:
+        """Before the app frees this page (main.py, on leaving it): stop the timers and hand a
+        re-resolve pass still running to _LIVE_RESOLVE_THREADS, so deleting the page does not
+        destroy a running QThread. The pass finishes on its own; its result is not needed."""
+        for name in ("_resolve_timer", "_col_resize_timer", "_search_timer"):
+            timer = getattr(self, name, None)
+            if timer is not None:
+                timer.stop()
+        thread = self._resolve_thread
+        self._resolve_thread = None
+        if thread is not None and thread.isRunning():
+            try:
+                thread.done.disconnect(self._on_periodic_resolve_done)
+            except (RuntimeError, TypeError):
+                pass
+            thread.setParent(None)        # _LIVE_RESOLVE_THREADS keeps it alive until it ends
+        self._dumps_cache = []
+        self._filtered_cache = []
+
     def _start_periodic_resolve(self):
         """Timer tick: one re-resolve pass in the background, unless the previous pass is still running."""
         if self._resolve_thread is not None and self._resolve_thread.isRunning():

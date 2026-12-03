@@ -104,3 +104,70 @@ def test_memory_log(tmp_path, monkeypatch):
     assert re.search(r"ws +\d+\.\d MB +\([+-]\d+\.\d\)  priv +\d+\.\d MB", lines[1])
     ws, priv, peak = memlog.snapshot()
     assert ws > 5 and priv > 5 and peak >= ws
+
+
+# ---- window hidden: the heap is frozen so the garbage collector does not page it back in (2026-12-03)
+
+def test_freeze_and_unfreeze_heap():
+    import gc
+    from core import memlog
+    try:
+        memlog.freeze_heap()
+        assert memlog.heap_frozen() and gc.get_freeze_count() > 0
+        memlog.freeze_heap()                       # a later trim while still hidden: fine
+        assert memlog.heap_frozen()
+    finally:
+        memlog.unfreeze_heap()
+    assert not memlog.heap_frozen() and gc.get_freeze_count() == 0
+    memlog.unfreeze_heap()                         # not frozen: nothing to do
+
+
+_FROZEN_PROBE = r"""
+import gc, sys
+sys.path.insert(0, sys.argv[1])
+from core import memlog
+memlog.mark = lambda *a, **k: None
+data = [{"k": i, "v": [i, str(i)]} for i in range(400_000)]   # stands for the app's Python heap
+if sys.argv[2] == "freeze":
+    memlog.freeze_heap()
+else:
+    gc.collect()
+memlog.trim_working_set("probe")
+for _ in range(20):                                # the capture / sync work that runs while hidden
+    junk = [[j] for j in range(50_000)]
+    del junk
+gc.collect()
+print(memlog.snapshot()[0])
+"""
+
+
+def test_a_frozen_heap_stays_out_of_memory_after_a_trim():
+    """The cause found 2026-12-03: unfrozen, ordinary allocations set off full collections that page
+    the whole trimmed heap back in; frozen, it stays out."""
+    def ws_after(mode):
+        out = subprocess.run([sys.executable, "-c", _FROZEN_PROBE, str(ROOT), mode],
+                             capture_output=True, text=True, timeout=120, cwd=str(ROOT))
+        assert out.returncode == 0, out.stderr
+        return float(out.stdout.strip().splitlines()[-1])
+    plain, frozen = ws_after("plain"), ws_after("freeze")
+    assert plain > 80, plain                       # the regrowth this fixes
+    assert frozen < 40, frozen
+    assert frozen < plain / 3
+
+
+def test_periodic_sample_takes_a_ceiling_callable_and_runs_before_trim(tmp_path, monkeypatch):
+    from core import memlog
+    monkeypatch.setattr(memlog, "_log_path", lambda: tmp_path / "memory.log")
+    calls = []
+    monkeypatch.setattr(memlog, "trim_working_set", lambda reason: calls.append(("trim", reason)))
+    monkeypatch.setattr(memlog, "snapshot", lambda: (55.0, 130.0, 190.0))
+    memlog.sample_and_maybe_trim("sample", ceiling_mb=lambda: memlog.TRIM_CEILING_MB,
+                                 before_trim=lambda: calls.append(("freeze",)))
+    assert calls == []
+    memlog.sample_and_maybe_trim("sample", ceiling_mb=lambda: memlog.HIDDEN_TRIM_CEILING_MB,
+                                 before_trim=lambda: calls.append(("freeze",)))
+    assert [c[0] for c in calls] == ["freeze", "trim"]
+    assert "above 40 MB" in calls[1][1]
+    calls.clear()
+    memlog.sample_and_maybe_trim("sample", may_trim=lambda: False, ceiling_mb=memlog.HIDDEN_TRIM_CEILING_MB)
+    assert calls == []                             # window in use: never

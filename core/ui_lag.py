@@ -25,7 +25,11 @@ tools/ui_lag_report.py ranks the causes over days of logs.
 
 Privacy: code locations (file:line function), thread names, times and counts only - never page text,
 client data, window titles or values. A gap over SLEEP_GAP_SEC (the PC slept) is not lag and is skipped.
-SERA_UI_LAG=off switches it off. Costs one timer tick per 50 ms and a thread waking every 25 ms.
+SERA_UI_LAG=off switches it off. Costs one timer tick per 50 ms and a thread waking every 25 ms -
+but only while the window is in use: SeraApp pauses the meter while the window is minimised or in the
+tray (nobody can feel lag then; the 60 wake-ups a second were half of Sera's idle CPU, 2026-12-03).
+While paused the timer is stopped and the sampler thread blocks on an event; the minute in progress is
+written when the pause starts, and a fresh minute starts at resume.
 """
 
 import ctypes
@@ -213,6 +217,8 @@ class UiLagMeter:
         self._main_ident = main_ident or threading.main_thread().ident
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._running = threading.Event()            # cleared while paused (window hidden)
+        self._running.set()
         self._last_beat = clock()
         self._samples: List[Tuple[str, List[str], Tuple[Tuple[str, str], ...]]] = []   # since the last tick
         self._lates: List[float] = []                # this minute's tick lateness, ms
@@ -243,9 +249,39 @@ class UiLagMeter:
 
     def stop(self) -> None:
         self._stop.set()
+        self._running.set()                          # a paused sampler wakes up and exits
         try:
             if self._timer is not None:
                 self._timer.stop()
+        except Exception:
+            pass
+
+    @property
+    def paused(self) -> bool:
+        return not self._running.is_set()
+
+    def pause(self) -> None:
+        """Window hidden: no timer ticks, and the sampler thread sleeps until resume()."""
+        if self._stop.is_set() or not self._running.is_set():
+            return
+        self._running.clear()
+        try:
+            if self._timer is not None:
+                self._timer.stop()
+        except Exception:
+            pass
+
+    def resume(self) -> None:
+        """Window back: the heartbeat restarts from now, so the paused time never counts as lag."""
+        if self._stop.is_set() or self._running.is_set():
+            return
+        with self._lock:
+            self._samples = []
+            self._last_beat = self._clock()
+        self._running.set()
+        try:
+            if self._timer is not None:
+                self._timer.start(TICK_MS)
         except Exception:
             pass
 
@@ -292,6 +328,9 @@ class UiLagMeter:
     def _sample_loop(self) -> None:
         next_front = 0.0
         while not self._stop.wait(SAMPLE_MS / 1000.0):
+            if not self._running.is_set():
+                self._wait_while_paused()
+                continue
             try:
                 now = self._clock()
                 if now >= next_front:
@@ -305,6 +344,25 @@ class UiLagMeter:
                     self._flush_minute(now)
             except Exception:
                 pass
+
+    def _wait_while_paused(self) -> None:
+        """Sampler thread: write the minute in progress, block until resume() (or stop()), then start a
+        fresh minute - its CPU and page-fault baselines from now, not from before the pause."""
+        try:
+            self._flush_minute(self._clock())
+        except Exception:
+            pass
+        self._running.wait()
+        try:
+            with self._lock:
+                self._samples = []
+                self._lates = []
+                self._hitches = []
+                self._front_seen = False
+                self._minute_start = self._clock()
+            self._cpu0, self._faults0 = _process_cpu_seconds(), _page_faults()
+        except Exception:
+            pass
 
     def _sample(self) -> None:
         frames = sys._current_frames()
@@ -381,6 +439,24 @@ def _append(line: str) -> None:
             p.replace(p.with_name(p.name + ".1"))
         with open(p, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
+    except Exception:
+        pass
+
+
+def pause() -> None:
+    """Window minimised / in the tray (SeraApp). Never raises."""
+    try:
+        if _meter is not None:
+            _meter.pause()
+    except Exception:
+        pass
+
+
+def resume() -> None:
+    """Window back in use (SeraApp). Never raises."""
+    try:
+        if _meter is not None:
+            _meter.resume()
     except Exception:
         pass
 

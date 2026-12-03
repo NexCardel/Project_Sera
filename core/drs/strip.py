@@ -67,6 +67,7 @@ class StripChip:
     registrations: int = 1  # GSTINs folded into this chip
     detail: str = ""        # tooltip body
     optional: bool = False  # the uncaptured current period: drawn only when there is room
+    end: date | None = None  # the period's last month (1st of it), for sorting by period
 
     @property
     def text(self) -> str:
@@ -283,7 +284,7 @@ def build_filing_strips(db, clients: list[dict]) -> dict[int, list[StripChip]]:
                 name = names.get(f, f)
                 chips.append(StripChip(
                     form=name, period=label, level=worst, slot=slot, registrations=len(regs),
-                    detail=f"{name} · {label}\n" + "\n".join(lines), optional=optional))
+                    detail=f"{name} · {label}\n" + "\n".join(lines), optional=optional, end=end))
         chips.sort(key=lambda c: (c.slot, order.get(canon(c.form), 99)))
         out[cid] = chips
     return out

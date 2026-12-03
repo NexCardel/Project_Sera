@@ -52,7 +52,7 @@ class Policy:
 
 POLICIES: Dict[str, Policy] = {
     "low": Policy("low", BELOW_NORMAL, BELOW_NORMAL, IDLE, 50, 1024, 2.0),
-    "mid": Policy("mid", NORMAL, BELOW_NORMAL, IDLE, 70, 1536, 1.5),
+    "mid": Policy("mid", NORMAL, BELOW_NORMAL, IDLE, 50, 1536, 1.5),
     "high": Policy("high", NORMAL, BELOW_NORMAL, BELOW_NORMAL, None, 2048, 1.0),
 }
 
