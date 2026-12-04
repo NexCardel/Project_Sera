@@ -336,7 +336,7 @@ def _build_sgt_record_from_session_slot(s: Any, slot: Any, source: str) -> SgtRe
 
 
 _SGT_ROW_COLUMNS = ("id, dataset_key, unassigned_identity, arn_number, capture_method, "
-                    "raw_payload_json, created_at, client_id")
+                    "sera_payload(raw_payload_json) AS raw_payload_json, created_at, client_id")
 
 
 def _record_from_db_row(row: Any, source: str = "tracker_dump") -> SgtRecord:
@@ -395,6 +395,11 @@ def _with_raw_connection(db: Any, fn: Callable[[Any], Any]) -> Any:
                 return fn(conn)
         return fn(cm)
     elif hasattr(db, "cursor") or hasattr(db, "execute"):
+        try:
+            from sera_db import payload_codec
+            payload_codec.register(db)        # sera_payload() (Lean Sync P2) on a bare connection
+        except Exception:
+            pass
         return fn(db)
     return None
 

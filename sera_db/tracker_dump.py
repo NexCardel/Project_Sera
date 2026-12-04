@@ -103,7 +103,7 @@ class TrackerDumpMixin:
         updated = 0
         with self._connect_raw() as r_conn:
             rows = r_conn.execute(
-                "SELECT id, raw_payload_json FROM tracker_dump "
+                "SELECT id, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump "
                 "WHERE capture_method LIKE 'SGT%' AND UPPER(TRIM(arn_number)) = ?",
                 (clean_arn,),
             ).fetchall()
@@ -137,7 +137,7 @@ class TrackerDumpMixin:
             return 0
         with self._connect_raw() as r_conn:
             row = r_conn.execute(
-                "SELECT arn_number, raw_payload_json, capture_method FROM tracker_dump WHERE id = ?",
+                "SELECT arn_number, sera_payload(raw_payload_json) AS raw_payload_json, capture_method FROM tracker_dump WHERE id = ?",
                 (row_id,),
             ).fetchone()
             if not row:
@@ -235,7 +235,7 @@ class TrackerDumpMixin:
         """
         from core.vsdc.vsdc_assembler import get_status_rank
         rows = conn.execute(
-            "SELECT id, portal, period_label, arn_number, status, raw_payload_json, created_at, dataset_key, unassigned_identity "
+            "SELECT id, portal, period_label, arn_number, status, sera_payload(raw_payload_json) AS raw_payload_json, created_at, dataset_key, unassigned_identity "
             "FROM tracker_dump WHERE capture_method = 'SGT_shadow' ORDER BY created_at, id").fetchall()
         converted = 0
         for r_id, r_port, r_period, r_arn, r_status, r_json, r_created, r_key, r_unassigned in rows:
@@ -476,7 +476,7 @@ class TrackerDumpMixin:
                 except Exception:
                     pass
                 ex_row = r_conn.execute(
-                    f"SELECT status, arn_number, raw_payload_json FROM tracker_dump WHERE dataset_key = ? ORDER BY created_at DESC, {order_sec}, id DESC LIMIT 1",
+                    f"SELECT status, arn_number, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE dataset_key = ? ORDER BY created_at DESC, {order_sec}, id DESC LIMIT 1",
                     (final_dataset_key,)
                 ).fetchone()
                 if ex_row:
@@ -609,7 +609,7 @@ class TrackerDumpMixin:
                     id_clauses.append("unassigned_identity = ?")
                     id_vals.append(unassigned_identity)
                 if id_clauses:
-                    url_sql = (f"SELECT id, raw_payload_json FROM tracker_dump WHERE ({' OR '.join(id_clauses)}) "
+                    url_sql = (f"SELECT id, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE ({' OR '.join(id_clauses)}) "
                                f"AND {same_engine} ORDER BY created_at DESC, {order_sec}, id DESC")
                     cur = r_conn.execute(url_sql, id_vals)
                     for r_id, r_json in cur.fetchall():
@@ -723,10 +723,10 @@ class TrackerDumpMixin:
             # become the "original author" of a return that PC never filed.
             author_by_key = {}
             for d_key, r_status, r_arn, r_json in r_conn.execute(
-                f"SELECT dataset_key, status, arn_number, raw_payload_json FROM tracker_dump "
+                f"SELECT dataset_key, status, arn_number, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump "
                 f"WHERE dataset_key IS NOT NULL AND dataset_key != '' "
                 f"AND dataset_key NOT LIKE '%:UNKNOWN:FORM:CURRENT' "
-                f"AND raw_payload_json LIKE '%original_author%' "
+                f"AND sera_payload(raw_payload_json) LIKE '%original_author%' "
                 f"ORDER BY created_at ASC, {order_sec}"
             ):
                 author = payload_original_author(r_json)
@@ -734,9 +734,9 @@ class TrackerDumpMixin:
                     author_by_key[d_key] = author
             author_by_arn = {}
             for portal, arn, r_status, r_json in r_conn.execute(
-                f"SELECT portal, arn_number, status, raw_payload_json FROM tracker_dump "
+                f"SELECT portal, arn_number, status, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump "
                 f"WHERE arn_number IS NOT NULL AND arn_number != '' AND arn_number != 'N/A' "
-                f"AND raw_payload_json LIKE '%original_author%' "
+                f"AND sera_payload(raw_payload_json) LIKE '%original_author%' "
                 f"ORDER BY created_at ASC, {order_sec}"
             ):
                 author = payload_original_author(r_json)
@@ -827,7 +827,7 @@ class TrackerDumpMixin:
             # Re-stamp the surviving rows with the dataset's first live author.
             for d_key, author in author_by_key.items():
                 survivor = r_conn.execute(
-                    f"SELECT id, raw_payload_json FROM tracker_dump WHERE dataset_key = ? "
+                    f"SELECT id, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE dataset_key = ? "
                     f"ORDER BY created_at DESC, {order_sec}, id DESC LIMIT 1",
                     (d_key,)
                 ).fetchone()
@@ -839,7 +839,7 @@ class TrackerDumpMixin:
                             (new_json, survivor[0]))
             for (portal, arn), author in author_by_arn.items():
                 survivor = r_conn.execute(
-                    f"SELECT id, raw_payload_json FROM tracker_dump "
+                    f"SELECT id, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump "
                     f"WHERE portal = ? AND arn_number = ? "
                     f"ORDER BY created_at DESC, {order_sec}, id DESC LIMIT 1",
                     (portal, arn)
@@ -878,7 +878,7 @@ class TrackerDumpMixin:
                 if dataset_key and not dataset_key.endswith(":UNKNOWN:FORM:CURRENT"):
                     td_cols = {r[1] for r in r_conn.execute("PRAGMA table_info(tracker_dump)").fetchall()}
                     order_sec = "gid DESC" if "gid" in td_cols else "id DESC"
-                    cur = r_conn.execute(f"SELECT id, created_at, status, arn_number, raw_payload_json FROM tracker_dump WHERE dataset_key = ? ORDER BY created_at DESC, {order_sec}, id DESC", (dataset_key,))
+                    cur = r_conn.execute(f"SELECT id, created_at, status, arn_number, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE dataset_key = ? ORDER BY created_at DESC, {order_sec}, id DESC", (dataset_key,))
                     existing = cur.fetchall()
                     if existing:
                         # A complete dataset here is not replaced by a lower view of it from another PC, however
@@ -1066,7 +1066,7 @@ class TrackerDumpMixin:
                      AND (
                        UPPER(TRIM(unassigned_identity)) = ?
                        OR UPPER(TRIM(arn_number)) LIKE ?
-                       OR UPPER(raw_payload_json) LIKE ?
+                       OR UPPER(sera_payload(raw_payload_json)) LIKE ?
                      )""",
                 (client_id, clean, f"%{clean}%", f"%{clean}%")
             )
@@ -1090,7 +1090,7 @@ class TrackerDumpMixin:
     _NOTES_WHERE = ("((notes IS NOT NULL AND notes != '') OR (screenshot_path IS NOT NULL AND screenshot_path != '') "
                     "OR (screenshot_path_2 IS NOT NULL AND screenshot_path_2 != ''))")
     _DUMP_COLS = ("id, client_id, unassigned_identity, portal, period_label, arn_number, capture_method, status, "
-                  "raw_payload_json, captured_by, created_at")
+                  "sera_payload(raw_payload_json) AS raw_payload_json, captured_by, created_at")
 
     def _identity_map_now(self) -> tuple:
         """(unarchived client ids -> token, identity -> client id) from master.db, as the rebuild uses them."""
@@ -1420,8 +1420,8 @@ class TrackerDumpMixin:
     def _payload_field_sql(*paths: str) -> str:
         """SQL that reads the first non-empty of some JSON paths out of raw_payload_json (NULL when the
         payload is not JSON at all, so one bad row cannot fail the whole list query)."""
-        parts = [f"NULLIF(json_extract(raw_payload_json, '{p}'), '')" for p in paths]
-        return f"CASE WHEN json_valid(raw_payload_json) THEN COALESCE({', '.join(parts)}) END"
+        parts = [f"NULLIF(json_extract(sera_payload(raw_payload_json), '{p}'), '')" for p in paths]
+        return f"CASE WHEN json_valid(sera_payload(raw_payload_json)) THEN COALESCE({', '.join(parts)}) END"
 
     def get_tracker_dumps(self, client_id: int = None, limit: int = 200, search_query: str = None,
                           slim: bool = False, dump_id: int = None) -> list[dict]:
@@ -1442,7 +1442,7 @@ class TrackerDumpMixin:
                          + " AS payload_name"
                          + ", " + self._payload_field_sql("$.raw_payload.recovered_by.tool", "$.recovered_by.tool") + " AS recovered_tool"
                          + ", " + self._payload_field_sql("$.original_author", "$.raw_payload.original_author") + " AS payload_original_author")
-            payload_col = "''" if slim else "raw_payload_json"
+            payload_col = "''" if slim else "sera_payload(raw_payload_json) AS raw_payload_json"
             sql = ("SELECT id, client_id, unassigned_identity, service_id, portal, "
                    "period_label, arn_number, capture_method, status, "
                    f"{payload_col}, captured_by, created_at, dataset_key, notes{extra} "
@@ -1582,7 +1582,7 @@ class TrackerDumpMixin:
         """The unredacted `sck_login` block (user_id, identity, name_found, password) of an
         SCK_Login row, for creating the client from it. {} for any other row."""
         with self._connect_raw() as conn:
-            row = conn.execute("SELECT capture_method, raw_payload_json FROM tracker_dump WHERE id = ?",
+            row = conn.execute("SELECT capture_method, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE id = ?",
                                (dump_id,)).fetchone()
         if not row or row[0] != SCK_LOGIN:
             return {}
@@ -1596,7 +1596,7 @@ class TrackerDumpMixin:
     def strip_sck_password(self, dump_id: int) -> bool:
         """Remove `sck_login.password` from the row once the client was saved with it."""
         with self._connect_raw() as conn:
-            row = conn.execute("SELECT raw_payload_json FROM tracker_dump WHERE id = ? AND capture_method = ?",
+            row = conn.execute("SELECT sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE id = ? AND capture_method = ?",
                                (dump_id, SCK_LOGIN)).fetchone()
             if not row:
                 return False
@@ -1617,7 +1617,7 @@ class TrackerDumpMixin:
     # ── SGT evidence (core/sgt/evidence.py) ──────────────────────────────────
     def is_tracker_dump_marked_wrong(self, dump_id: int) -> bool:
         with self._connect_raw() as conn:
-            row = conn.execute("SELECT raw_payload_json FROM tracker_dump WHERE id = ?", (dump_id,)).fetchone()
+            row = conn.execute("SELECT sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE id = ?", (dump_id,)).fetchone()
         from core.sgt import evidence
         return bool(row) and evidence.is_marked_wrong(row[0] or "")
 
@@ -1627,7 +1627,7 @@ class TrackerDumpMixin:
         from core.sgt import evidence
         from core.vsdc.vsdc_alerts import device_name
         with self._connect_raw() as conn:
-            row = conn.execute("SELECT raw_payload_json FROM tracker_dump WHERE id = ?", (dump_id,)).fetchone()
+            row = conn.execute("SELECT sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE id = ?", (dump_id,)).fetchone()
             if not row:
                 return False
             new_json = evidence.set_wrong_mark(row[0], wrong, device_name(),
@@ -1681,7 +1681,7 @@ class TrackerDumpMixin:
             # (or its payload JSON) every second. Only a changed notes value touches
             # raw_payload_json; screenshot paths alone are two cheap columns.
             row = conn.execute(
-                "SELECT notes, screenshot_path, raw_payload_json FROM tracker_dump WHERE id = ?",
+                "SELECT notes, screenshot_path, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE id = ?",
                 (dump_id,)
             ).fetchone()
             old_notes = (row[0] if row else "") or ""

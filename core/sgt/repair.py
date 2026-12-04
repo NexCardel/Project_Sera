@@ -184,6 +184,8 @@ def apply_to_connection(conn: Any, plan: Dict[str, Any], apply: bool = False,
                         backup_to: Optional[Path] = None) -> List[Dict[str, Any]]:
     """Dry run unless apply. One report line per plan item. With apply, the rows about to change are
     saved to `backup_to` BEFORE anything is written."""
+    from sera_db import payload_codec
+    payload_codec.register(conn)              # sera_payload() (Lean Sync P2), any connection
     report: List[Dict[str, Any]] = []
     todo: List[Dict[str, Any]] = []
     for it in plan.get("items", []):
@@ -194,7 +196,7 @@ def apply_to_connection(conn: Any, plan: Dict[str, Any], apply: bool = False,
             report.append({**line, "result": "skipped: plan item incomplete"})
             continue
         rows = conn.execute(
-            f"SELECT id, dataset_key, status, arn_number, capture_method, raw_payload_json, period_label "
+            f"SELECT id, dataset_key, status, arn_number, capture_method, sera_payload(raw_payload_json) AS raw_payload_json, period_label "
             f"FROM tracker_dump WHERE dataset_key IN ({','.join('?' * len(fk))}) AND capture_method LIKE 'SGT%'",
             fk).fetchall()
         true_exists = conn.execute(f"SELECT 1 FROM tracker_dump WHERE dataset_key IN ({','.join('?' * len(rk))})",

@@ -9,6 +9,7 @@ Version 2.0: Removes hardcoded GST/ITR columns in favor of an EAV
 schema driven by an admin-configurable Master Column List (MCL).
 """
 
+from sera_db import payload_codec
 import sqlcipher3.dbapi2 as sqlite3
 import os
 import time
@@ -231,6 +232,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
             conn.execute("PRAGMA synchronous = NORMAL;")
             conn.execute("PRAGMA cache_size = -4000;")        # 4MB RAM page cache
             conn.execute("PRAGMA temp_store = MEMORY;")
+            payload_codec.register(conn)                      # sera_payload() (Lean Sync P2)
             yield conn
             conn.commit()
             if conn.total_changes:

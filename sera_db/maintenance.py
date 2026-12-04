@@ -275,7 +275,7 @@ class MaintenanceMixin:
                     # 3. Try tracker_dump raw_payload_json
                     if not real_name:
                         cur = r_conn.execute(
-                            """SELECT raw_payload_json FROM tracker_dump
+                            """SELECT sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump
                                WHERE (unassigned_identity = ? OR client_id = ?)
                                ORDER BY created_at DESC, gid DESC LIMIT 5""",
                             (cpan, cid)

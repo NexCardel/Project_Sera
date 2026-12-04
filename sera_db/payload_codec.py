@@ -67,6 +67,26 @@ def decode(value: Payload) -> Optional[str]:
     raise TypeError(f"unsupported payload type: {type(value).__name__}")
 
 
+def _sql_decode(value):
+    try:
+        return decode(value)
+    except (ValueError, TypeError):
+        return None                         # a damaged value reads as no payload, never half a page
+
+
+SQL_FUNCTION = "sera_payload"
+
+
+def register(conn) -> None:
+    """Lean Sync P2: ``sera_payload(raw_payload_json)`` in SQL gives the payload text whichever
+    format the row holds. Every SQL read of the column goes through it (enforced by a test), so
+    LIKE / json_extract keep working on packed rows. Registered on every rawPayload.db connection."""
+    try:
+        conn.create_function(SQL_FUNCTION, 1, _sql_decode, deterministic=True)
+    except TypeError:                       # a driver without the deterministic flag
+        conn.create_function(SQL_FUNCTION, 1, _sql_decode)
+
+
 def packed_size(value: Payload) -> int:
     """Stored size in bytes (UTF-8 length for text)."""
     if value is None:
