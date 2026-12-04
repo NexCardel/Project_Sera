@@ -413,6 +413,26 @@ Expected (estimates, to be replaced by readings):
 
 ---
 
+## 9a. Progress (as built)
+
+Built by a Sonnet agent on branch `sync-lean`, 2026-12-04 (Tier 1 parts only; each has its own tests):
+
+| Part | State | Notes |
+|---|---|---|
+| Baseline (§8) | Quiet baseline taken on the dev PC (`lean-baseline-quiet`: CPU avg 2.4%, 2.1 MB/min disk reads, 10 min). Disturbed by test runs; **busy baseline and the office-PC reading still to do by hand.** | `tools/sync_cpu_measure.bat` |
+| Q5 | Built | `journal_size_limit = 8 MB` on the master, raw and sealer connections |
+| Q2 | Built | Address-book IPs cached in `DiscoveryService`, reloaded only when the address book changed (generation counter in `sync_discovery.py`) |
+| Q4 | Built | `MAX_BATCH_BYTES` 256 KB; each refill reads its share of the budget (`MIN_REFILL_BYTES` 16 KB) |
+| H1 | Built | `sync_hub_score.py`; beacon fields `hs` and `tier`; wired in `main.py`. No election yet (H2, Opus) |
+| P1 | Built | `sera_db/payload_codec.py`. Nothing writes the packed form yet (P4) |
+| P0 | Tool built, **not run** | `tools/payload_compression_probe.py` needs the real database; run it on the Admin PC with Sera closed |
+| P8 | Built | `tools/payload_inspect.py` |
+
+Not started (other tiers): L1, Q3, G0/G, H2/H3, P4-P7, K, S (Tier 3, Opus); L2 (waits for L1); Q1 and P2
+(Tier 2, Sonnet builds and Opus reviews; both wait for their dependencies).
+
+---
+
 ## 10. Order of work
 
 1. Baseline measurement (§8).
