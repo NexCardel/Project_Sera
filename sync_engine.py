@@ -10,7 +10,7 @@ A session runs over a mutual-TLS ``sync_transport.Session`` (P2-3). Frames (``"t
   bye     {reason, ...}              reason: done | schema | proto | office | identity | busy |
                                              bad_batch | apply_failed | protocol
   members {records: [...]}           signed member / office_admin records (P2-2)
-  changes {stream: "master"|"raw", items: [...]}   at most 500 changes / about 1 MB
+  changes {stream: "master"|"raw", items: [...]}   at most 500 changes / about 256 KB
   ack     {vectors}                  after each applied batch
   done    {}                         end of one side's changes
   need_snapshot {streams: [...]}     peer is below our compaction floor (P4-4)
@@ -112,7 +112,8 @@ POKE_PORT = 49156                 # the beacon port (P2-5); DiscoveryService pas
 POKE_MAGIC = "sera-sync-v3"
 MAX_POKE_BYTES = 512
 MAX_BATCH_CHANGES = 500
-MAX_BATCH_BYTES = 1024 * 1024
+MAX_BATCH_BYTES = 256 * 1024      # Lean Sync Q4: row data per frame, and in memory across all streams
+MIN_REFILL_BYTES = 16 * 1024      # least a stream reads ahead per refill (a row bigger than this still goes)
 MAX_RECEIVED_BATCH = 1000         # accepted from a peer (a sender sends at most 500)
 MAX_TOTAL_SESSIONS = 3
 MAX_VECTOR_ENTRIES = 10000
@@ -259,11 +260,13 @@ class _SendCursor:
     def to_refill(self) -> list:
         return [o for o in self.read_to if not self.buf[o] and o not in self.ended]
 
-    def fill(self, origin: str, rows: list, limit: int) -> None:
+    def fill(self, origin: str, rows: list, limit: int, complete: Optional[bool] = None) -> None:
+        """``complete``: the read reached the end of the stream (default: fewer rows than ``limit``).
+        A read stopped early by the byte budget (Q4) is not complete."""
         self.buf[origin] = deque(rows)
         if rows:
             self.read_to[origin] = rows[-1]["origin_seq"]
-        if len(rows) < limit:
+        if len(rows) < limit if complete is None else complete:
             self.ended.add(origin)
 
     def peek(self) -> Optional[dict]:
@@ -1270,11 +1273,22 @@ class SyncEngine:
         with self._conn(which) as conn:
             while len(items) < MAX_BATCH_CHANGES:
                 for origin in cursor.to_refill():
-                    rows = conn.execute(
+                    # Q4: one byte budget shared by all streams, so reading ahead holds about one
+                    # frame of rows in memory however many streams there are.
+                    share = max(MIN_REFILL_BYTES, MAX_BATCH_BYTES // max(1, len(cursor.streams())))
+                    cur = conn.execute(
                         "SELECT origin, origin_seq, hlc, tbl, row_key, op, data, sig FROM _sync_changes "
                         "WHERE origin = ? AND origin_seq > ? ORDER BY origin_seq LIMIT ?",
-                        (origin, cursor.read_to[origin], MAX_BATCH_CHANGES)).fetchall()
-                    cursor.fill(origin, [dict(zip(_CHANGE_COLS, r)) for r in rows], MAX_BATCH_CHANGES)
+                        (origin, cursor.read_to[origin], MAX_BATCH_CHANGES))
+                    rows, read, complete = [], 0, True
+                    for r in cur:
+                        rows.append(dict(zip(_CHANGE_COLS, r)))
+                        read += len(r[6] or "") + len(r[7] or "") + 120
+                        if read >= share:
+                            complete = False
+                            break
+                    cur.close()
+                    cursor.fill(origin, rows, MAX_BATCH_CHANGES, complete and len(rows) < MAX_BATCH_CHANGES)
                 item = cursor.peek()
                 if item is None:
                     break
