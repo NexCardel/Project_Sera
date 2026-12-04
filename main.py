@@ -259,6 +259,8 @@ class SeraApp:
         self.sync_bridge.engine_alert_signal.connect(
             lambda text, level: getattr(self, "shell", None) and self.shell.show_alert(text, level=level, duration=0))
         self._synced_tables_lock = threading.Lock()
+        self._tracker_patch_lock = threading.Lock()
+        self._tracker_patch = None          # Lean Sync L2: see _note_tracker_patch
         self._synced_tables_pending = set()
         self._synced_tables_last_emit = 0.0
         self._synced_tables_flush_timer = None
@@ -2672,16 +2674,50 @@ class SeraApp:
             self._deferred_refreshes = {}
         self._deferred_refreshes[key] = fn
 
+    # Lean Sync L2 off switch: False = the tracker window reloads everything after a sync.
+    LEAN_PATCH_WINDOWS = True
+
+    def _note_tracker_patch(self, result) -> None:
+        """Collects what the incremental rebuilds changed (background thread) until the tracker
+        window takes it. ``result`` None (a full rebuild) means "reload everything"."""
+        with self._tracker_patch_lock:
+            pending = self._tracker_patch
+            if result is None or pending == "full":
+                self._tracker_patch = "full"
+            elif pending is None:
+                self._tracker_patch = {"keys": set(result.get("keys") or ()),
+                                       "ids": set(result.get("changed_ids") or ())}
+            else:
+                pending["keys"] |= set(result.get("keys") or ())
+                pending["ids"] |= set(result.get("changed_ids") or ())
+
+    def _take_tracker_patch(self):
+        """What changed since the last take: a {"keys", "ids"} dict, or None = reload everything."""
+        with self._tracker_patch_lock:
+            patch, self._tracker_patch = self._tracker_patch, None
+        return patch if isinstance(patch, dict) else None
+
+    def _refresh_tracker_after_sync(self) -> None:
+        win = getattr(self, "tracker_dump_win", None)
+        if win is None:
+            return
+        patch = self._take_tracker_patch()
+        if self.LEAN_PATCH_WINDOWS and patch is not None and win.isVisible() and hasattr(win, "patch_rows"):
+            win.patch_rows(keys=patch["keys"], row_ids=patch["ids"])
+        else:
+            win.load_data()
+
     def _refresh_synced_screens(self, targets) -> None:
         """Refreshes the named screens after synced data arrived, via _refresh_when_seen."""
         refreshers = {
             "dashboard_win": "refresh", "search_win": "refresh", "admin_win": "refresh",
-            "tracker_dump_win": "load_data",
         }
         for name, method in refreshers.items():
             win = getattr(self, name, None)
             if name in targets and win:
                 self._refresh_when_seen(name, getattr(win, method))
+        if "tracker_dump_win" in targets and getattr(self, "tracker_dump_win", None):
+            self._refresh_when_seen("tracker_dump_win", self._refresh_tracker_after_sync)
         detail = getattr(self, "detail_win", None)
         if "detail_win" in targets and detail is not None:
             def _reload_detail(d=detail):
@@ -3251,9 +3287,11 @@ class SeraApp:
                     except Exception:
                         pass
                     from core.ltt import monthly as _ltt_monthly
-                    _ltt_monthly.refresh_after_sync(
-                        db, on_done=lambda: self.sync_bridge.engine_synced_signal.emit(
-                            ["tracker_dump", "client_raw_containers"]))
+                    def _rebuilt(result):
+                        self._note_tracker_patch(result)
+                        self.sync_bridge.engine_synced_signal.emit(["tracker_dump", "client_raw_containers"])
+
+                    _ltt_monthly.refresh_after_sync(db, on_done=_rebuilt)
                 except Exception as e:
                     print(f"[ltt] could not schedule the refresh after sync: {e}")
         elif kind == "clock_ahead":
