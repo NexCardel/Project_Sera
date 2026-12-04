@@ -136,6 +136,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
             conn.execute(f"PRAGMA key = \"x'{self.hex_key}'\";")
             conn.execute("PRAGMA foreign_keys = ON;")
             conn.execute("PRAGMA journal_mode = WAL;")
+            conn.execute("PRAGMA journal_size_limit = 8388608;")   # cap the write log at 8 MB (Lean Sync Q5)
             conn.execute("PRAGMA synchronous = NORMAL;")
             conn.execute("PRAGMA cache_size = -8000;")        # 8MB RAM page cache
             conn.execute("PRAGMA temp_store = MEMORY;")        # In-memory temporary tables & sorts
@@ -226,6 +227,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
             conn.execute(f"PRAGMA key = \"x'{self.hex_key}'\";")
             conn.execute("PRAGMA foreign_keys = ON;")
             conn.execute("PRAGMA journal_mode = WAL;")
+            conn.execute("PRAGMA journal_size_limit = 8388608;")   # cap the write log at 8 MB (Lean Sync Q5)
             conn.execute("PRAGMA synchronous = NORMAL;")
             conn.execute("PRAGMA cache_size = -4000;")        # 4MB RAM page cache
             conn.execute("PRAGMA temp_store = MEMORY;")

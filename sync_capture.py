@@ -329,6 +329,7 @@ def _open(path: str, hex_key: str, timeout: float):
     conn = sqlite3.connect(path, timeout=timeout, isolation_level=None)
     conn.execute(f"PRAGMA key = \"x'{hex_key}'\";")
     conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA journal_size_limit = 8388608;")   # cap the write log at 8 MB (Lean Sync Q5)
     conn.execute("PRAGMA synchronous = NORMAL;")
     return conn
 
