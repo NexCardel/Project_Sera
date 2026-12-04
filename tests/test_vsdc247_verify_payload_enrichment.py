@@ -52,6 +52,8 @@ class FakeDb(TrackerDumpMixin):
 
     @contextlib.contextmanager
     def _connect_raw(self):
+        from sera_db import payload_codec
+        payload_codec.register(self.conn)    # what SeraDatabase._connect_raw does (Lean Sync P2)
         yield self.conn
 
     @contextlib.contextmanager
