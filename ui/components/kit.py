@@ -32,6 +32,11 @@ LabelledAction(text, parent=None, *, variant="secondary", icon=None, sm=False, t
                                  old tooltip back. set_icon_only(on)  hides the text (COMPACT bars),
                                  the text moves to the tooltip. set_swatch(colour)  Fill / Text colour
                                  square after the icon; None removes it. set_variant(variant).
+SyncPill(text="", parent=None, *, tooltip="")
+    The sidebar's Auto-sync pill: a small soft / primary LabelledAction with ten state-tied motion
+    effects. set_state(state, text=None), state idle / syncing / sent / received. Follows
+    motion_enabled() (the per-PC "Sync pill animations" switch, read_motion_pref / write_motion_pref,
+    and Windows "Show animations"; kit.MOTION overrides for tests).
 IconButton(icon, tooltip, parent=None, *, variant="plain", sm=False)
     Square icon button; variant plain, bordered, primary. tooltip is required (ValueError).
     set_disabled_reason(reason) as above.
@@ -933,6 +938,7 @@ def dot_icon(tone="ok", size=14):
         raise ValueError(f"unknown dot_icon tone: {tone}")
     colour, halo = _DOT_TONES[tone]
     from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication
     app = QApplication.instance()
     ratio = app.devicePixelRatio() if app is not None else 1.0
     pm = QPixmap(int(size * ratio), int(size * ratio))
@@ -949,6 +955,627 @@ def dot_icon(tone="ok", size=14):
     p.drawEllipse(QRectF(c - StatusDot._DOT / 2.0, c - StatusDot._DOT / 2.0, StatusDot._DOT, StatusDot._DOT))
     p.end()
     return QIcon(pm)
+
+
+# ---------------------------------------------------------------- SyncPill (motion)
+
+MOTION = None            # None: follow Windows' "Show animations in Windows"; tests force True / False
+_SPI_GETCLIENTAREAANIMATION = 0x1042
+
+
+KEY_SYNC_PILL_MOTION = "sync_pill_motion"   # QSettings (this PC only), Settings > General > Display
+_motion_pref = None                         # cached: motion_enabled() runs every frame
+
+
+def read_motion_pref():
+    """The "Sync pill animations" switch on this PC (QSettings, never app_settings). Default on."""
+    global _motion_pref
+    if _motion_pref is None:
+        try:
+            from ui.utils import ui_scale
+            raw = ui_scale._settings().value(KEY_SYNC_PILL_MOTION, True)
+            if isinstance(raw, str):
+                raw = raw.strip().lower() not in ("false", "0", "no", "off")
+            _motion_pref = bool(raw)
+        except Exception:
+            _motion_pref = True
+    return _motion_pref
+
+
+def write_motion_pref(on):
+    """Saves the switch and repaints every live SyncPill: off settles it on the still look at once,
+    on restarts the clock where something should move (paintEvent re-arms it)."""
+    global _motion_pref
+    _motion_pref = bool(on)
+    from ui.utils import ui_scale
+    s = ui_scale._settings()
+    s.setValue(KEY_SYNC_PILL_MOTION, _motion_pref)
+    s.sync()
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance()
+    for w in (app.allWidgets() if app is not None else ()):
+        if isinstance(w, SyncPill):
+            w._motion_changed()
+
+
+def motion_enabled():
+    """Off when the user turned "Sync pill animations" off, or under Windows' "Show animations in
+    Windows" off ("Adjust for best performance", the usual setting on weak PCs). Off: SyncPill jumps
+    straight to each end state, nothing ticks. kit.MOTION (tests, gallery) overrides both."""
+    if MOTION is not None:
+        return bool(MOTION)
+    if not read_motion_pref():
+        return False
+    import sys
+    if sys.platform != "win32":
+        return True
+    try:
+        import ctypes
+        from ctypes import wintypes
+        on = wintypes.BOOL(True)
+        if ctypes.windll.user32.SystemParametersInfoW(_SPI_GETCLIENTAREAANIMATION, 0, ctypes.byref(on), 0):
+            return bool(on.value)
+    except Exception:
+        pass
+    return True
+
+
+def _idle_ping_allowed():
+    """The idle heartbeat is the one repeating effect: skipped on the governor's low tier."""
+    try:
+        from core import resource_governor
+        return resource_governor.policy().tier != "low"
+    except Exception:
+        return True
+
+
+def _mix(a, b, t):
+    """Colour a..b at t (0..1), alpha included."""
+    a, b = QColor(a), QColor(b)
+    t = max(0.0, min(1.0, t))
+    return QColor.fromRgbF(a.redF() + (b.redF() - a.redF()) * t, a.greenF() + (b.greenF() - a.greenF()) * t,
+                           a.blueF() + (b.blueF() - a.blueF()) * t, a.alphaF() + (b.alphaF() - a.alphaF()) * t)
+
+
+def _c01(t):
+    return 0.0 if t < 0.0 else 1.0 if t > 1.0 else t
+
+
+def _out3(t):
+    return 1.0 - (1.0 - t) ** 3
+
+
+def _in3(t):
+    return t * t * t
+
+
+def _inout3(t):
+    return 4.0 * t * t * t if t < 0.5 else 1.0 - (-2.0 * t + 2.0) ** 3 / 2.0
+
+
+def _back(t, s=2.2):
+    t -= 1.0
+    return 1.0 + (s + 1.0) * t * t * t + s * t * t
+
+
+def _hump(t, a, b):
+    """0 outside a..b, one smooth sine hump inside."""
+    return math.sin(math.pi * (t - a) / (b - a)) if a <= t <= b else 0.0
+
+
+class _Spring:
+    """A damped spring (semi-implicit Euler, 4 substeps) that SyncPill steps once per frame."""
+    __slots__ = ("x", "v", "target", "k", "c")
+
+    def __init__(self, x, k, c):
+        self.x = self.target = float(x)
+        self.v = 0.0
+        self.k, self.c = k, c
+
+    def step(self, dt):
+        h = dt / 4.0
+        for _ in range(4):
+            self.v += (-self.k * (self.x - self.target) - self.c * self.v) * h
+            self.x += self.v * h
+
+    def resting(self):
+        return abs(self.x - self.target) < 1e-3 and abs(self.v) < 1e-2
+
+    def snap(self):
+        self.x, self.v = self.target, 0.0
+
+
+class SyncPill(LabelledAction):
+    """The sidebar's Auto-sync pill: a soft / primary LabelledAction that draws itself with motion.
+
+    set_state(state, text) with state idle / syncing / sent / received. Ten effects, each tied to a
+    state, on one frame clock (_frame) that runs only while something moves and stops at rest:
+      1 liquid fill spreads from the dot (drains back to idle)   6 idle heartbeat: lub-dub + 2 rings
+      2 cursor-following spotlight and border glow               7 syncing: comet orbit, eased laps
+      3 press squish on a spring, wobbles back                   8 syncing: shimmer + edge packets
+      4 click wave, trailing ring and a spark burst              9 sent: checkmark draws, pop, confetti
+      5 per-letter text swap with bounce; the dot springs over  10 received: packets fly into the dot,
+                                                                   thump, light runs round the border
+    Frames: 60 fps while anything but the heartbeat moves, 30 fps for the heartbeat alone (1.3 s
+    every PING_EVERY_MS). motion_enabled() False: end states at once, no clock, no heartbeat. The
+    heartbeat timer runs only while the pill is on screen (armed by paintEvent, lapses when hidden
+    or minimised) and is off on the low tier."""
+
+    STATES = ("idle", "syncing", "sent", "received")
+    PING_EVERY_MS = 8000
+    _PAD, _GAP, _DOT = 10, 7, 8
+    _FAST_MS, _CALM_MS = 16, 33
+
+    def __init__(self, text="", parent=None, *, tooltip=""):
+        import random
+        from PySide6.QtCore import QElapsedTimer
+        super().__init__(text, parent, variant="soft", sm=True, tooltip=tooltip)
+        self.state = "idle"
+        self._tone = 0.0                       # where the fill is heading: 0 soft, 1 primary
+        self._fx = {}                          # name -> [start ms, duration ms, data]
+        self._clock = QElapsedTimer()
+        self._clock.start()
+        self._last = 0
+        self._rng = random.Random(7)
+        self._press = _Spring(1.0, 520.0, 15.0)     # content scale; underdamped, so it wobbles
+        self._bump = _Spring(1.0, 380.0, 11.0)      # dot / check scale
+        self._spin = _Spring(0.0, 160.0, 26.0)      # comet presence
+        self._hover = _Spring(0.0, 220.0, 30.0)
+        self._dotx = _Spring(0.0, 260.0, 24.0)
+        self._springs = (self._press, self._bump, self._spin, self._hover, self._dotx)
+        self._dotx_ready = False
+        self._mouse = QPointF(-100.0, 14.0)
+        self._mouse_to = QPointF(-100.0, 14.0)
+        self._old_text = ""
+        self.setMouseTracking(True)
+        self._frame = QTimer(self)
+        self._frame.timeout.connect(self._tick)
+        self._ping_timer = QTimer(self)
+        self._ping_timer.setSingleShot(True)
+        self._ping_timer.timeout.connect(self._ping)
+        self._width_seen = -1
+
+    # ---- the clock
+
+    def _now(self):
+        return self._clock.elapsed()
+
+    def _start(self, name, ms, delay=0, **data):
+        if not motion_enabled():
+            return
+        self._fx[name] = [self._now() + delay, ms, data]
+        self._kick()
+
+    def _t(self, name):
+        """ms since effect `name` started (negative while delayed), or None."""
+        fx = self._fx.get(name)
+        return None if fx is None else self._now() - fx[0]
+
+    def _p(self, name):
+        fx = self._fx.get(name)
+        return None if fx is None else _c01((self._now() - fx[0]) / fx[1])
+
+    def _aim(self, spring, target):
+        spring.target = float(target)
+        if motion_enabled() and self.isVisible():
+            self._kick()
+        else:
+            spring.snap()
+            self.update()
+
+    def _kick(self):
+        if not self._frame.isActive() and self.isVisible() and motion_enabled():
+            self._last = self._now()
+            self._frame.start(self._FAST_MS)
+
+    def _tick(self):
+        if not motion_enabled() or not self.isVisible():
+            self._fx.clear()
+            for s in self._springs:
+                s.snap()
+            self._frame.stop()
+            self.update()
+            return
+        now = self._now()
+        dt = min((now - self._last) / 1000.0, 0.05)
+        self._last = now
+        for s in self._springs:
+            s.step(dt)
+        k = 1.0 - math.exp(-dt * 18.0)
+        self._mouse += (self._mouse_to - self._mouse) * k
+        inbound = self._fx.get("inbound")
+        if inbound is not None and not inbound[2].get("thumped") and now - inbound[0] > 560:
+            inbound[2]["thumped"] = True
+            self._bump.v += 7.0                                                  # 10: arrival thump
+        for name in [n for n, (t0, ms, _) in self._fx.items() if now > t0 + ms]:
+            del self._fx[name]
+        self.update()
+        springs_rest = all(s.resting() for s in self._springs)
+        mouse_rest = abs(self._mouse.x() - self._mouse_to.x()) + abs(self._mouse.y() - self._mouse_to.y()) < 0.5
+        if not self._fx and springs_rest and mouse_rest and self.state != "syncing":
+            for s in self._springs:
+                s.snap()
+            self._frame.stop()
+            return
+        calm = set(self._fx) <= {"beat"} and springs_rest and self.state != "syncing"
+        interval = self._CALM_MS if calm else self._FAST_MS
+        if self._frame.interval() != interval:
+            self._frame.setInterval(interval)
+
+    # ---- public API
+
+    def set_variant(self, variant):
+        if variant not in ("soft", "primary"):
+            raise ValueError(f"SyncPill variant must be soft or primary, not {variant}")
+        super().set_variant(variant)
+        tone = 1.0 if variant == "primary" else 0.0
+        if tone != self._tone:
+            self._tone = tone
+            self._start("fill", 560 if tone else 640, to=tone)                  # 1 liquid fill
+            self.update()
+
+    def setText(self, text):
+        old = self.text()
+        super().setText(text)
+        if text != old and self.isVisible():
+            self._old_text = old
+            self._start("text", 360 + 16 * len(text))                           # 5 per-letter swap
+            self.update()
+
+    def set_state(self, state, text=None):
+        if state not in self.STATES:
+            raise ValueError(f"unknown SyncPill state: {state}")
+        self.state = state
+        self.set_variant("soft" if state == "idle" else "primary")
+        if text is not None:
+            self.setText(text)
+        self._aim(self._spin, 1.0 if state == "syncing" else 0.0)              # 7, 8
+        rng = self._rng
+        if state == "sent":                                                     # 9
+            self._start("check", 420, delay=80)
+            self._bump.x, self._bump.v = 0.45, 0.0
+            self._aim(self._bump, 1.0)
+            self._start("confetti", 950, bits=[
+                (math.radians(rng.choice((rng.uniform(-40, 25), rng.uniform(155, 220)))),
+                 rng.uniform(45.0, 120.0), rng.choice((T["mint"], K["white"], T["em2"])), rng.uniform(1.3, 2.2))
+                for _ in range(12)])
+        else:
+            self._fx.pop("check", None)
+            self._fx.pop("confetti", None)
+        if state == "received":                                                 # 10
+            self._start("inbound", 1500, bits=[
+                (rng.uniform(5.0, self.height() - 5.0), i * 45 + rng.uniform(0, 25), rng.uniform(-14.0, 14.0))
+                for i in range(6)])
+        if state == "idle":
+            self._fx.pop("inbound", None)
+            self._schedule_ping(900)
+        else:
+            self._ping_timer.stop()
+            self._fx.pop("beat", None)
+        if not motion_enabled():
+            self._tick()               # settles everything and stops the clock
+        elif state == "syncing":
+            self._kick()
+
+    def _motion_changed(self):
+        """The motion switch flipped: settle (off) or pick the clock back up (on), then repaint."""
+        if not motion_enabled():
+            self._tick()                   # clears effects, snaps springs, stops the clock
+            self._ping_timer.stop()
+        else:
+            self._mouse = QPointF(self._mouse_to)
+            if self.state == "syncing":
+                self._kick()
+        self.update()
+
+    def _check_level(self):
+        if self.state != "sent":
+            return 0.0
+        t = self._t("check")
+        if t is None:
+            return 1.0                 # drawn already, or motion off
+        return _out3(_c01(t / 420.0)) if t >= 0 else 0.0
+
+    # ---- idle heartbeat (6)
+
+    def _in_view(self):
+        win = self.window()
+        return self.isVisible() and win is not None and not win.isMinimized()
+
+    def _schedule_ping(self, ms=None):
+        # The heartbeat timer runs only for a pill on screen: paintEvent arms it (Qt paints only what
+        # is shown) and _ping lets it lapse once the pill is hidden or the window minimised. A timer
+        # left running on pills nobody shows (a closed window waiting for the garbage collector) once
+        # fired while that window was being collected and corrupted the heap (2026-12-04). No
+        # showEvent / hideEvent / window event filter either: Qt calls those during teardown.
+        if self.state == "idle" and motion_enabled() and _idle_ping_allowed() and self._in_view():
+            self._ping_timer.start(self.PING_EVERY_MS if ms is None else ms)
+        else:
+            self._ping_timer.stop()
+
+    def _ping(self):
+        if self.state != "idle" or not self._in_view():
+            return                     # lapses; the next paint (shown / restored) re-arms it
+        self._start("beat", 1300)
+        self._schedule_ping()
+
+    # ---- pointer (2, 3, 4)
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        pos = event.position()
+        self._mouse = QPointF(pos)
+        self._mouse_to = QPointF(pos)
+        self._aim(self._hover, 1.0)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._aim(self._hover, 0.0)
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        self._mouse_to = QPointF(event.position())
+        if self._hover.x > 0.01 or self._hover.target > 0:
+            self._kick()
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        if event.button() == Qt.LeftButton:
+            at = QPointF(event.position())
+            rng = self._rng
+            self._start("ripple", 700, at=at, bits=[
+                (2 * math.pi * i / 8 + rng.uniform(-0.3, 0.3), rng.uniform(16.0, 34.0), rng.uniform(1.2, 2.0))
+                for i in range(8)])
+            self._aim(self._press, 0.93)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self._aim(self._press, 1.0)
+
+    # ---- painting
+
+    def _layout(self, text, fm):
+        """x of the dot's centre and of the text for `text`, the pair centred in the pill."""
+        avail = self.width() - 2 * self._PAD - K["d_icon_s"] - self._GAP
+        text = fm.elidedText(text, Qt.ElideRight, max(0, avail))
+        width = K["d_icon_s"] + self._GAP + fm.horizontalAdvance(text)
+        left = max(self._PAD, (self.width() - width) / 2.0)
+        return left + K["d_icon_s"] / 2.0, left + K["d_icon_s"] + self._GAP, text
+
+    def paintEvent(self, event):
+        from PySide6.QtGui import QConicalGradient, QLinearGradient, QRadialGradient
+        now = self._now()
+        if not self._ping_timer.isActive() and self.state == "idle":
+            self._schedule_ping(900)
+        w, h = self.width(), self.height()
+        cy = h / 2.0
+        fm = QFontMetricsF(self.font())
+        dot_new, tx_new, text_new = self._layout(self.text(), fm)
+        if w != self._width_seen:
+            self._width_seen = w
+            self._dotx_ready = False
+        if not self._dotx_ready or not motion_enabled():
+            self._dotx.target = dot_new
+            self._dotx.snap()
+            self._dotx_ready = True
+        elif abs(self._dotx.target - dot_new) > 0.01:
+            self._dotx.target = dot_new
+            self._kick()
+        dot = QPointF(self._dotx.x, cy)
+        still = not motion_enabled()   # motion off: the plain pill, nothing tied to time or the cursor
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        press = 1.0 if still else self._press.x
+        shrink = 1.0 - (1.0 - min(press, 1.0)) * 0.5
+        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        r = QRectF(r.center().x() - r.width() * shrink / 2, r.center().y() - r.height() * shrink / 2,
+                   r.width() * shrink, r.height() * shrink)
+        radius = T["r_m"]
+        shape = QPainterPath()
+        shape.addRoundedRect(r, radius, radius)
+        hov = (1.0 if self.underMouse() else 0.0) if still else _c01(self._hover.x)
+        soft, prim = _ACTION_TONES["soft"], _ACTION_TONES["primary"]
+
+        # 1 liquid fill: soft everywhere, primary inside a circle that grows from (or drains into) the dot
+        far = max(math.hypot(dot.x() - x, cy - y) for x in (0, w) for y in (0, h)) + 4.0
+        fill_p = None if still else self._p("fill")
+        if fill_p is not None:
+            to = self._fx["fill"][2]["to"]
+            reach = far * (_out3(fill_p) if to else 1.0 - _inout3(fill_p))
+        else:
+            reach = far * self._tone
+        tone = reach / far
+        p.fillPath(shape, _mix(soft[0], soft[3], hov))
+        p.save()
+        p.setClipPath(shape)
+        if reach > 0.1:
+            p.setPen(Qt.NoPen)
+            p.setBrush(_mix(prim[0], prim[3], hov))
+            p.drawEllipse(dot, reach, reach)
+            if fill_p is not None and fill_p < 1.0:
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(_qcolor(T["mint"], 0.55 * (1.0 - fill_p)), 2.5))
+                p.drawEllipse(dot, reach, reach)
+        if hov > 0.01 and not still:                                            # 2 spotlight
+            g = QRadialGradient(self._mouse, 70.0)
+            g.setColorAt(0.0, _qcolor(K["white"], 0.10 * hov))
+            g.setColorAt(1.0, _qcolor(K["white"], 0.0))
+            p.fillRect(self.rect(), QBrush(g))
+        rip_t = None if still else self._t("ripple")
+        if rip_t is not None and rip_t >= 0:                                    # 4 wave, ring, sparks
+            fx = self._fx["ripple"][2]
+            at, q = fx["at"], _c01(rip_t / 700.0)
+            reach_r = max(math.hypot(at.x() - x, at.y() - y) for x in (0, w) for y in (0, h))
+            p.setPen(Qt.NoPen)
+            p.setBrush(_qcolor(K["white"], 0.20 * (1.0 - q) ** 1.5))
+            wave = reach_r * _out3(_c01(q * 1.25))
+            p.drawEllipse(at, wave, wave)
+            q2 = _c01((rip_t - 90) / 610.0)
+            if q2 > 0:
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(_qcolor(T["mint"], 0.6 * (1.0 - q2)), 1.4))
+                ring = reach_r * 1.1 * _out3(q2)
+                p.drawEllipse(at, ring, ring)
+            p.setPen(Qt.NoPen)
+            for ang, dist, size in fx["bits"]:
+                d = dist * _out3(q)
+                p.setBrush(_qcolor(T["mint"], 0.9 * (1.0 - q)))
+                p.drawEllipse(QPointF(at.x() + math.cos(ang) * d, at.y() + math.sin(ang) * d),
+                              size * (1.0 - q), size * (1.0 - q))
+        spin = 0.0 if still else _c01(self._spin.x)
+        if spin > 0.01:                                                         # 8 shimmer + packets
+            band = w * 0.45
+            x = -band + (w + 2 * band) * ((now / 1150.0) % 1.0)
+            g = QLinearGradient(x - band / 2, 0, x + band / 2, 0)
+            g.setColorAt(0.0, _qcolor(K["white"], 0.0))
+            g.setColorAt(0.5, _qcolor(K["white"], 0.16 * spin))
+            g.setColorAt(1.0, _qcolor(K["white"], 0.0))
+            p.fillRect(self.rect(), QBrush(g))
+            for i in range(6):
+                u = (now / 1400.0 + i / 6.0) % 1.0
+                px = -8.0 + (w + 16.0) * u
+                py = 4.0 if i % 2 == 0 else h - 4.0
+                p.setPen(QPen(_qcolor(K["white"], 0.45 * spin * math.sin(math.pi * u)), 1.6,
+                              Qt.SolidLine, Qt.RoundCap))
+                p.drawLine(QPointF(px - 6.0, py), QPointF(px, py))
+        p.restore()
+
+        # border: tone colour, cursor glow (2), arrival flash and the light running round it (10)
+        base = _mix(soft[1], prim[1], tone)
+        if hov > 0.01 and not still:
+            g = QRadialGradient(self._mouse, 90.0)
+            g.setColorAt(0.0, _mix(base, T["mint"], 0.85 * hov))
+            g.setColorAt(1.0, base)
+            p.setPen(QPen(QBrush(g), 1.0))
+        else:
+            p.setPen(QPen(base, 1.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(shape)
+        in_t = None if still else self._t("inbound")
+        if in_t is not None and in_t > 450:
+            q = _c01((in_t - 450) / 1000.0)
+            g = QConicalGradient(r.center(), 90.0 - 360.0 * _inout3(q))
+            glow = 0.95 * math.sin(math.pi * q)
+            g.setColorAt(0.0, _qcolor(T["mint"], glow))
+            g.setColorAt(0.18, _qcolor(T["mint"], 0.0))
+            g.setColorAt(1.0, _qcolor(T["mint"], 0.0))
+            p.setPen(QPen(QBrush(g), 2.0))
+            p.drawPath(shape)
+            p.setPen(QPen(_qcolor(T["mint"], 0.35 * math.sin(math.pi * q)), 1.0))
+            p.drawPath(shape)
+        if self.hasFocus():
+            p.setPen(QPen(QColor(T["mint"]), 2.0))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), radius, radius)
+
+        # content, scaled about the centre by the press spring (3)
+        tx = _mix(soft[2], prim[2], tone)
+        c = QPointF(w / 2.0, cy)
+        p.translate(c)
+        p.scale(press, press)
+        p.translate(-c)
+        self._paint_mark(p, dot, tone, now, still)
+        self._paint_text(p, fm, tx, tx_new, text_new, cy, still)
+        p.end()
+
+    def _paint_text(self, p, fm, tx, x_new, text_new, cy, still=False):
+        base = cy + (fm.ascent() - fm.descent()) / 2.0
+        p.setFont(self.font())
+        t = None if still else self._t("text")
+        if t is None or not self._old_text:
+            p.setPen(tx)
+            p.drawText(QPointF(x_new, base), text_new)
+            return
+        _d, x_old, text_old = self._layout(self._old_text, fm)
+        for i, ch in enumerate(text_old):                                       # 5 old letters drop away
+            q = _c01((t - 10 * i) / 200.0)
+            if q >= 1.0:
+                continue
+            p.setPen(_qcolor(tx.name(), tx.alphaF() * (1.0 - q)))
+            p.drawText(QPointF(x_old + fm.horizontalAdvance(text_old[:i]), base - 8.0 * _in3(q)), ch)
+        for i, ch in enumerate(text_new):                                       # new ones rise in, bounce
+            q = _c01((t - 70 - 16 * i) / 300.0)
+            if q <= 0.0:
+                continue
+            p.setPen(_qcolor(tx.name(), tx.alphaF() * _c01(q * 1.8)))
+            p.drawText(QPointF(x_new + fm.horizontalAdvance(text_new[:i]), base + 9.0 * (1.0 - _back(q))), ch)
+
+    def _paint_mark(self, p, c, tone, now, still=False):
+        dot_col = _mix(T["em2"], K["white"], tone)
+        check = (1.0 if self.state == "sent" else 0.0) if still else self._check_level()
+        spin = 0.0 if still else _c01(self._spin.x)
+        bump = 1.0 if still else self._bump.x
+        beat_p = None if still else self._p("beat")
+        if beat_p is not None and self._t("beat") >= 0:                         # 6 heartbeat
+            bump *= 1.0 + 0.38 * _hump(beat_p, 0.0, 0.14) + 0.26 * _hump(beat_p, 0.2, 0.36)
+            for start in (0.0, 0.2):
+                u = _c01((beat_p - start) / 0.75)
+                if 0.0 < u < 1.0:
+                    rr = self._DOT / 2.0 + 10.0 * _out3(u)
+                    p.setPen(QPen(_qcolor(dot_col.name(), 0.75 * (1.0 - u) ** 1.5), 1.4))
+                    p.setBrush(Qt.NoBrush)
+                    p.drawEllipse(c, rr, rr)
+        in_t = None if still else self._t("inbound")
+        if in_t is not None and in_t >= 0:                                      # 10 packets fly into the dot
+            p.setPen(Qt.NoPen)
+            sx = self.width() - 10.0
+            for y0, delay, bend in self._fx["inbound"][2]["bits"]:
+                for lag, alpha in ((0.0, 0.95), (0.07, 0.45), (0.14, 0.2)):
+                    q = _c01((in_t - delay) / 520.0 - lag)
+                    if not 0.0 < q < 1.0:
+                        continue
+                    e = _in3(q)
+                    mx, my = (sx + c.x()) / 2.0, (y0 + c.y()) / 2.0 + bend
+                    x = (1 - e) ** 2 * sx + 2 * (1 - e) * e * mx + e * e * c.x()
+                    y = (1 - e) ** 2 * y0 + 2 * (1 - e) * e * my + e * e * c.y()
+                    p.setBrush(_qcolor(T["mint"], alpha * math.sin(math.pi * q)))
+                    p.drawEllipse(QPointF(x, y), 1.7, 1.7)
+            u = _c01((in_t - 300) / 450.0)
+            if 0.0 < u < 1.0:
+                ir = 12.0 - 8.0 * _inout3(u)
+                p.setPen(QPen(_qcolor(T["mint"], 0.8 * math.sin(math.pi * u)), 1.6))
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(c, ir, ir)
+        p.setPen(Qt.NoPen)
+        dot_r = (self._DOT / 2.0) * (1.0 - 0.45 * spin) * (1.0 - check) * max(bump, 0.0)
+        if dot_r > 0.05:
+            p.setBrush(_qcolor(dot_col.name(), _DOT_TONES["ok"][1] * (1.0 - check)))
+            hr = dot_r + 3.0 * (1.0 - spin)
+            p.drawEllipse(c, hr, hr)
+            p.setBrush(dot_col)
+            p.drawEllipse(c, dot_r, dot_r)
+        if spin > 0.01:                                                         # 7 comet, eased laps
+            rev = now / 950.0
+            head = (math.floor(rev) + _inout3(rev % 1.0)) * 2 * math.pi
+            for j in range(9):
+                a = head - j * 0.28
+                fade = (1.0 - j / 9.0) ** 1.5
+                p.setBrush(_qcolor(dot_col.name(), spin * fade))
+                p.drawEllipse(QPointF(c.x() + 6.2 * math.cos(a), c.y() - 6.2 * math.sin(a)),
+                              1.7 * (1.0 - j / 12.0), 1.7 * (1.0 - j / 12.0))
+        if check > 0.0:                                                         # 9 checkmark + pop
+            k = 1.0 if still else max(self._bump.x, 0.0)
+            pts = [QPointF(c.x() + x * k, c.y() + y * k) for x, y in ((-4.0, 0.2), (-1.2, 3.0), (4.2, -3.2))]
+            l1 = math.hypot(pts[1].x() - pts[0].x(), pts[1].y() - pts[0].y())
+            l2 = math.hypot(pts[2].x() - pts[1].x(), pts[2].y() - pts[1].y())
+            drawn = check * (l1 + l2)
+            line = [pts[0]]
+            if drawn <= l1:
+                line.append(pts[0] + (pts[1] - pts[0]) * (drawn / l1))
+            else:
+                line += [pts[1], pts[1] + (pts[2] - pts[1]) * ((drawn - l1) / l2)]
+            p.setPen(QPen(QColor(K["white"]), 1.9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPolyline(QPolygonF(line))
+            p.setPen(Qt.NoPen)
+        conf_t = None if still else self._t("confetti")
+        if conf_t is not None and conf_t >= 0:                                  # 9 confetti
+            s = conf_t / 1000.0
+            q = _c01(conf_t / 950.0)
+            for ang, speed, colour, size in self._fx["confetti"][2]["bits"]:
+                x = c.x() + math.cos(ang) * speed * s
+                y = c.y() + math.sin(ang) * speed * s * 0.55 + 0.5 * 60.0 * s * s
+                p.setBrush(_qcolor(colour, (1.0 - q) ** 1.2))
+                p.drawEllipse(QPointF(x, y), size * (1.0 - 0.5 * q), size * (1.0 - 0.5 * q))
 
 
 # ---------------------------------------------------------------- Pill and Tag

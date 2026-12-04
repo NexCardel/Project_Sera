@@ -110,6 +110,20 @@ table.dt { width:100%; border-collapse:collapse; font-size:12.5px; }
 .tab { padding:8px 14px; border-bottom:2px solid transparent; cursor:pointer; color:var(--muted); font-weight:500; white-space:nowrap; }
 .tab:hover { color:var(--ink); } .tab.on { color:var(--accent-ink); border-bottom-color:var(--accent); }
 .tab .pill { margin-left:5px; }
+/* a page of a link, in its own window: #/page/LINK/PAGE */
+body.solo header.top, body.solo nav.side { display:none; }
+.solobar { display:flex; align-items:center; gap:10px; padding:0 12px; height:44px; flex:0 0 44px; background:var(--panel); border-bottom:1px solid var(--line); min-width:0; }
+.solobar .back { white-space:nowrap; color:var(--muted); font-weight:500; } .solobar .back:hover { color:var(--accent); }
+.solobar .ttl { font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.solobar .sep { width:1px; height:20px; background:var(--line); flex:0 0 1px; }
+.pcards { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:14px; }
+.pcard { border:1px solid var(--line); border-radius:10px; background:var(--panel); padding:14px 16px; cursor:pointer; display:flex; flex-direction:column; gap:8px; }
+.pcard:hover { border-color:var(--accent); box-shadow:0 2px 10px rgba(37,99,235,.12); text-decoration:none; }
+.pcard .pt { font-size:15px; font-weight:600; color:var(--ink); display:flex; align-items:center; gap:8px; }
+.pcard .pm { font-size:12px; color:var(--muted); display:flex; gap:12px; flex-wrap:wrap; } .pcard .pm b { color:var(--ink); font-weight:600; }
+.pcard .pa { display:flex; gap:6px; margin-top:4px; }
+.datatag { font-size:11px; color:#175cd3; background:#eff8ff; border:1px solid #b2ddff; border-radius:10px; padding:1px 8px; cursor:help; white-space:nowrap; }
+.pgrip { width:5px; flex:0 0 5px; margin-left:-5px; cursor:col-resize; z-index:2; } .pgrip:hover, .pgrip.on { background:var(--accent-weak); }
 .tbody { flex:1; min-height:0; display:flex; flex-direction:column; }
 .tbody.scroll { overflow:auto; padding:16px 20px 40px; display:block; }
 .iconbtn { border:0; background:none; cursor:pointer; color:var(--faint); padding:2px 4px; border-radius:4px; } .iconbtn:hover { color:var(--ink); background:var(--hover); }
@@ -123,7 +137,7 @@ table.dt { width:100%; border-collapse:collapse; font-size:12.5px; }
 .vtab.on { background:var(--ink); color:#fff; border-color:var(--ink); }
 .legend { display:flex; gap:10px; font-size:11.5px; color:var(--muted); margin-left:auto; flex-wrap:wrap; }
 .legend i { display:inline-block; width:12px; height:10px; vertical-align:-1px; margin-right:4px; border-radius:2px; }
-#pagebox { flex:1; overflow:auto; padding:16px; }
+#pagebox { flex:1; overflow:auto; padding:8px; }
 #canvas { position:relative; background:#fff; box-shadow:0 1px 6px rgba(0,0,0,.16); margin:0 auto; }
 #canvas .n { position:absolute; overflow:hidden; white-space:nowrap; cursor:pointer; line-height:1.15; color:#222; }
 #canvas .c { border:1px solid transparent; }
@@ -139,7 +153,7 @@ table.dt { width:100%; border-collapse:collapse; font-size:12.5px; }
 #canvas .lostpick { outline:2px dashed var(--bad); }
 #canvas .sel { outline:3px solid var(--sel) !important; z-index:5000 !important; background:rgba(245,159,0,.12); }
 #canvas .card-tag { position:absolute; font-size:9px; color:#2b8a3e; background:#ebfbee; border:1px solid #b2f2bb; padding:0 3px; border-radius:3px; pointer-events:none; z-index:4000; }
-aside.pp { width:410px; flex:0 0 410px; border-left:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; min-height:0; }
+aside.pp { width:var(--ppw,360px); flex:0 0 var(--ppw,360px); border-left:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; min-height:0; }
 .sec { padding:10px 14px; border-bottom:1px solid var(--line); }
 .sec h3 { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:0 0 6px; font-weight:600; display:flex; align-items:center; gap:6px; }
 .pscroll { overflow:auto; flex:1 1 auto; min-height:0; }
@@ -212,6 +226,7 @@ const B = /*BOOT*/null;
 const S = { sum: null, r: { v: 'home' }, data: null, cur: 0, sel: null, filter: 'all', q: '', repick: null,
             mask: localStorage.getItem('sdis-catalog-mask') === '1' || !!B.mask, closed: JSON.parse(localStorage.getItem('sdis-catalog-closed') || '{}'),
             job: null, chainBuild: false, tryRes: {}, zoom: 'fit', sorts: {}, pendingFront: null };
+if (localStorage.getItem('sdis-catalog-ppw')) document.documentElement.style.setProperty('--ppw', localStorage.getItem('sdis-catalog-ppw') + 'px');
 
 // ------------------------------------------------------------ helpers
 const $ = id => document.getElementById(id);
@@ -292,8 +307,9 @@ function modal(title, body, buttons) {
 // ------------------------------------------------------------ data
 async function loadSummary() { S.sum = await api('/api/summary'); renderChrome(); }
 async function loadLink(id) {
+  const keep = S.data && S.data.link.id === id ? S.cur : 0;
   S.data = await api('/api/link/' + id + '?mask=' + (S.mask ? 1 : 0));
-  S.cur = 0; S.sel = null; S.repick = null; indexLink();
+  S.cur = S.data.page && keep < S.data.page.variants.length ? keep : 0; S.sel = null; S.repick = null; indexLink();
 }
 function indexLink() {
   S.byId = {}; S.depth = {};
@@ -378,6 +394,7 @@ function go(hash) { if (location.hash === hash) route(); else location.hash = ha
 function parse() {
   const p = location.hash.replace(/^#\/?/, '').split('/');
   if (p[0] === 'link' && p[1]) return { v: 'link', id: +p[1], tab: p[2] || 'page' };
+  if (p[0] === 'page' && p[1]) return { v: 'link', id: +p[1], tab: 'page', solo: true, var: p[2] != null && p[2] !== '' ? +p[2] : null };
   if (p[0] === 'portal' && p[1]) return { v: 'portal', id: +p[1], tab: p[2] || 'links' };
   if (p[0] === 'fields') return { v: 'fields' };
   return { v: 'home' };
@@ -388,13 +405,14 @@ async function route() {
     $('main').innerHTML = ''; $('main').append(h('div', { class: 'empty' }, h('div', { class: 'spin', style: { margin: '0 auto 10px' } }), 'Loading the link...'));
     try { await loadLink(r.id); } catch (e) { $('main').innerHTML = ''; $('main').append(h('div', { class: 'empty' }, h('h2', { text: 'Cannot open this link' }), h('p', { text: e.message }))); return; }
   }
+  if (r.solo && r.var != null && S.data && S.data.page && r.var >= 0 && r.var < S.data.page.variants.length && r.var !== S.cur) { S.cur = r.var; S.sel = null; }
   if (r.v === 'fields' || r.v === 'portal') { try { S.allFields = (await api('/api/fields' + (r.v === 'portal' ? '?portal=' + r.id : ''))).fields; } catch (e) { S.allFields = []; } }
   render();
   if (prev.v !== r.v || prev.id !== r.id) $('main').scrollTop = 0;
 }
 function render() {
   renderChrome();
-  const m = $('main'); m.innerHTML = ''; m.style.overflow = '';
+  const m = $('main'); m.innerHTML = ''; m.style.overflow = ''; document.body.classList.toggle('solo', !!S.r.solo); if (!S.r.solo) document.title = 'SDIS Catalog';
   if (!S.sum) return;
   if (S.r.v === 'link') return renderLink(m);
   if (S.r.v === 'portal') return renderPortal(m);
@@ -479,7 +497,7 @@ function fieldsCard(fields, withPortal) {
     { k: 'mcl', t: 'MCL' }, { k: 'tracker', t: 'Tracker', cell: f => h('span', { class: 'mono', text: f.tracker || '' }) },
     { k: 'status', t: 'Status', cell: f => h('span', { title: f.why || '' }, chip(f.status)) },
   ].filter(Boolean);
-  box.append(table('fields' + (withPortal ? 'all' : 'p'), cols, fields, f => { S.pendingFront = f.front; go('#/link/' + f.link_id); }, { k: 'name', d: 1 }));
+  box.append(table('fields' + (withPortal ? 'all' : 'p'), cols, fields, f => { S.pendingFront = f.front; go('#/page/' + f.link_id); }, { k: 'name', d: 1 }));
   return box;
 }
 function renderFields(m) {
@@ -493,6 +511,7 @@ function renderFields(m) {
 // ------------------------------------------------------------ link view
 function renderLink(m) {
   const D = S.data, L = D.link, tab = S.r.tab;
+  if (S.r.solo) return renderSolo(m);
   const head = h('div', { class: 'lhead' }); m.append(head);
   head.append(h('div', { class: 'crumbs' }, h('a', { href: '#/', text: 'Overview' }), ' › ', h('a', { href: '#/portal/' + L.portal_id, text: L.portal })));
   const title = h('h1', { text: linkLabel(L) });
@@ -517,7 +536,7 @@ function renderLink(m) {
   head.append(h('div', { class: 'tabs' }, tabs.map(([k, t, c]) => h('div', { class: 'tab' + (tab === k ? ' on' : ''), onclick: () => go('#/link/' + L.id + (k === 'page' ? '' : '/' + k)) }, t, c != null ? h('span', { class: 'pill', text: c }) : null))));
   const body = h('div', { class: 'tbody' + (tab === 'page' ? '' : ' scroll') }); m.append(body);
   m.style.overflow = tab === 'page' ? 'hidden' : 'auto';
-  if (tab === 'page') return renderWorkspace(body);
+  if (tab === 'page') return renderPageCards(body);
   if (tab === 'fields') return renderLinkFields(body);
   if (tab === 'captures') return renderCaptures(body);
   if (tab === 'test') return renderTest(body);
@@ -569,6 +588,42 @@ const V = () => S.data.page.variants[S.cur];
 const node = id => S.byId[V().id][id];
 const fieldOf = n => S.data.fields.find(f => f.front === n.f);
 const inCard = n => /\{#\d+\}/.test(n.path);            // inside a numbered record set / table row
+function pageHref(id, i) { return '#/page/' + id + '/' + i; }
+function renderPageCards(body) {
+  const D = S.data, P = D.page, L = D.link;
+  body.classList.add('scroll'); $('main').style.overflow = 'auto';
+  if (!P) return renderWorkspace(body);
+  const fr = new Set(D.fields.map(f => f.front));
+  body.append(h('div', { class: 'muted', style: { marginBottom: '12px' }, text: 'Each page opens on its own, with the whole window for picking. Ctrl+click or the ↗ button opens it in a new browser tab.' }));
+  body.append(h('div', { class: 'pcards' }, P.variants.map((v, i) => {
+    const nf = v.nodes.filter(n => fr.has(n.f)).length;
+    const card = h('a', { class: 'pcard', href: pageHref(L.id, i) },
+      h('div', { class: 'pt' }, i === 0 ? 'Main page' : 'Page ' + (i + 1), nf ? h('span', { class: 'nf pill', style: { color: 'var(--ok)', background: 'var(--ok-weak)' }, text: plural(nf, 'field') }) : null),
+      h('div', { class: 'pm' }, h('span', null, h('b', { text: n0(v.of) }), v.of === 1 ? ' capture' : ' captures'), h('span', null, h('b', { text: n0(v.nodes.length) }), ' nodes')),
+      v.base && !S.mask ? h('div', { class: 'small faint', text: 'Base: ' + v.base }) : null,
+      h('div', { class: 'pa' }, h('span', { class: 'btn primary sm', text: 'Open' }),
+        h('a', { class: 'btn sm', href: pageHref(L.id, i), target: '_blank', title: 'Open in a new browser tab', text: '↗ New tab', onclick: e => e.stopPropagation() })));
+    return card;
+  })));
+}
+function renderSolo(m) {
+  const D = S.data, L = D.link, P = D.page;
+  if (P && S.cur >= P.variants.length) S.cur = 0;
+  if (P) history.replaceState(null, '', pageHref(L.id, S.cur));
+  document.title = (P ? (S.cur === 0 ? 'Main page' : 'Page ' + (S.cur + 1)) + ' · ' : '') + linkLabel(L) + ' · SDIS Catalog';
+  const busy = !!(S.job && S.job.running), nf = D.fields.length, lost = D.fields.filter(f => f.status === 'lost').length;
+  m.append(h('div', { class: 'solobar' },
+    h('a', { class: 'back', href: '#/link/' + L.id, title: 'Back to this link in the catalog' }, '← Catalog'),
+    h('span', { class: 'sep' }),
+    h('span', { class: 'ttl', title: L.page, text: linkLabel(L) }), chip(L.status),
+    h('span', { class: 'grow' }),
+    h('a', { class: 'small', href: '#/link/' + L.id + '/fields', text: plural(nf, 'field') + (lost ? ' (' + lost + ' lost)' : '') }),
+    h('button', { class: 'btn sm' + (S.mask ? ' on' : ''), text: S.mask ? 'Values masked' : 'Mask values', title: 'Hide client values - for screen sharing', onclick: toggleMask }),
+    h('button', { class: 'btn sm' + (L.status !== 'built' ? ' primary' : ''), text: L.status === 'built' ? 'Rebuild' : 'Build now', disabled: busy || !L.n_captures, onclick: buildThis })));
+  const body = h('div', { class: 'tbody' }); m.append(body);
+  m.style.overflow = 'hidden';
+  renderWorkspace(body);
+}
 function renderWorkspace(body) {
   const D = S.data, P = D.page, L = D.link;
   if (!P) {
@@ -582,15 +637,16 @@ function renderWorkspace(body) {
   const bar = h('div', { class: 'cvbar' });
   bar.append(h('div', { class: 'vtabs' }, P.variants.map((v, i) => h('span', { class: 'vtab' + (i === S.cur ? ' on' : ''), title: plural(v.of, 'capture') + ', base ' + v.base, onclick: () => { S.cur = i; S.sel = null; renderLink(clearMain()); } }, i === 0 ? 'Main page' : 'Page ' + (i + 1)))));
   bar.append(h('span', { class: 'btn sm' + (S.zoom === 'fit' ? ' on' : ''), text: 'Fit', onclick: () => { S.zoom = 'fit'; draw(); syncZoom(); } }), h('span', { class: 'btn sm' + (S.zoom === 1 ? ' on' : ''), text: '100%', onclick: () => { S.zoom = 1; draw(); syncZoom(); } }));
+  if (!P.purged && !P.masked) bar.append(h('span', { class: 'datatag', title: 'Real texts from this PC’s captures (client data). Use "Mask values" (top bar) before sharing your screen.', text: 'client data' }));
   bar.append(h('div', { class: 'legend' }, h('span', null, h('i', { style: { outline: '2px solid var(--pick)', background: 'rgba(47,158,68,.22)' } }), 'field'),
     h('span', null, h('i', { style: { outline: '1px dashed var(--opt)' } }), 'not every client'), h('span', null, h('i', { style: { background: 'rgba(232,89,12,.2)' } }), 'some clients only'),
     h('span', null, h('kbd', { text: 'Alt' }), '+click: container')));
   cv.append(bar);
   if (P.purged) cv.append(h('div', { class: 'banner warn', style: { margin: '8px 12px 0' }, text: 'The client data of this catalog was purged: only labels are shown, and the link cannot be rebuilt here.' }));
-  else if (!P.masked) cv.append(h('div', { class: 'banner info', style: { margin: '8px 12px 0' }, text: 'Real texts from this PC\'s captures (client data). Use "Mask values" (top bar) before sharing your screen.' }));
   if (L.status === 'stale') cv.append(h('div', { class: 'banner warn', style: { margin: '8px 12px 0' } }, h('span', { class: 'grow', text: 'New captures arrived since this page was built.' }), h('button', { class: 'btn sm', text: 'Rebuild', onclick: buildThis })));
   if (S.repick) cv.append(h('div', { class: 'banner bad', style: { margin: '8px 12px 0' } }, h('span', { class: 'grow', text: 'Picking a new node for field "' + S.repick.name + '": click its value on the page.' }), h('button', { class: 'btn sm', text: 'Cancel', onclick: () => { S.repick = null; renderLink(clearMain()); } })));
   const pb = h('div', { id: 'pagebox' }, h('div', { id: 'canvas' })); cv.append(pb);
+  const grip = h('div', { class: 'pgrip', title: 'Drag to resize the panel' }); ws.append(grip); gripDrag(grip);
   const pp = h('aside', { class: 'pp' }); ws.append(pp);
   const top = h('div', { class: 'pscroll' }, h('div', { class: 'sec', id: 'nodeinfo' }, h('h3', { text: 'Node' }), h('div', { class: 'hint', text: 'Click any element on the page, or a line in the tree below. Alt+click picks the container under it; Up arrow goes to the parent.' })),
     h('div', { class: 'sec', id: 'form', hidden: true }), h('div', { class: 'sec' }, h('h3', null, 'Fields on this page ', h('span', { class: 'pill', id: 'nfields' })), h('div', { class: 'flist', id: 'flist' })));
@@ -600,6 +656,15 @@ function renderWorkspace(body) {
     const want = S.pendingFront || (S.sel && S.sel.f); S.pendingFront = null;
     if (want) { const i = P.variants.findIndex(v => v.nodes.some(n => n.f === want)); if (i >= 0 && i !== S.cur) { S.cur = i; renderLink(clearMain()); S.pendingFront = want; return; } const n = V().nodes.find(n => n.f === want); if (n) select(n, true); }
   });
+}
+function gripDrag(g) {
+  g.onmousedown = e => {
+    e.preventDefault(); g.classList.add('on'); document.body.style.userSelect = 'none'; const x0 = e.clientX, w0 = g.nextSibling ? g.nextSibling.offsetWidth : 360;
+    let w = w0;
+    const mv = ev => { w = Math.max(260, Math.min(Math.round(window.innerWidth * 0.6), w0 - (ev.clientX - x0))); document.documentElement.style.setProperty('--ppw', w + 'px'); };
+    const up = () => { g.classList.remove('on'); document.body.style.userSelect = ''; document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); localStorage.setItem('sdis-catalog-ppw', w); draw(); };
+    document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
+  };
 }
 function clearMain() { const m = $('main'); m.innerHTML = ''; return m; }
 function syncZoom() { document.querySelectorAll('.cvbar .btn.sm').forEach(b => b.classList.toggle('on', (b.textContent === 'Fit') === (S.zoom === 'fit'))); }
@@ -752,7 +817,7 @@ function afterFieldChange(n) {
   loadSummary();
 }
 const pageNames = rep => Object.keys(rep || {}).map(v => +v + 1).sort((a, b) => a - b).join(', ');
-function startRepick(f) { S.repick = f; S.sel = null; if (S.r.tab !== 'page') go('#/link/' + S.data.link.id); else renderLink(clearMain()); }
+function startRepick(f) { S.repick = f; S.sel = null; if (!S.r.solo) go('#/page/' + S.data.link.id); else renderLink(clearMain()); }
 
 // ------------------------------------------------------------ link tabs: fields, captures, test, history
 function renderLinkFields(body) {
@@ -868,6 +933,10 @@ function settingsDialog() {
 $('btnAdd').onclick = addDialog;
 $('btnSet').onclick = settingsDialog;
 $('btnMask').onclick = toggleMask;
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || S.r.solo || S.r.v !== 'link' || !S.data || (S.job && S.job.running)) return;
+  try { const cur = S.cur; await loadLink(S.r.id); if (S.data.page && cur < S.data.page.variants.length) S.cur = cur; await loadSummary(); render(); } catch (e) { /* keep what is shown */ }
+});
 $('btnBuild').onclick = () => startBuild();
 $('brand').onclick = () => go('#/');
 $('q').oninput = e => { S.q = e.target.value; renderChrome(); if (S.r.v !== 'link') render(); };
@@ -877,7 +946,7 @@ document.addEventListener('keydown', e => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
   if (e.key === 'Escape') { if ($('modal').classList.contains('on')) { $('modal').classList.remove('on'); $('modal').innerHTML = ''; } else if (typing) document.activeElement.blur(); return; }
   if (typing) return;
-  if (e.key === '/') { e.preventDefault(); $('q').focus(); }
+  if (e.key === '/' && !S.r.solo) { e.preventDefault(); $('q').focus(); }
   if (S.r.v === 'link' && S.r.tab === 'page' && S.sel && e.key === 'ArrowUp' && S.sel.p) { e.preventDefault(); select(node(S.sel.p), true); }
 });
 (async function start() {
