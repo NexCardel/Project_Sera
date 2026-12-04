@@ -356,6 +356,7 @@ class SyncEngine:
         self._fingerprint: Optional[str] = None
         self._fp_master = None                      # (connection, stamp, members_rev, schema) memo
         self._fp_soon = False                       # Lean Sync Q3: refresh_fingerprint_soon() asked
+        self.hub_policy = None                      # Lean Sync H3: sync_hub.HubPolicy, None = mesh
         self._last_full: dict[str, float] = {}      # device_id -> last completed session (monotonic)
         self.interval = interval
         self.jitter = jitter
@@ -731,6 +732,20 @@ class SyncEngine:
         with self._conn("master") as conn:
             return sync_discovery.get_connect_order(conn, device_id, beacon_addr=beacon)
 
+    def round_targets(self, members: list) -> list:
+        """Lean Sync H3: the members a timer round dials and a poke reaches (all of them in
+        mesh, or on the hub; the hub (+ old builds, + another hub) on a spoke)."""
+        policy = self.hub_policy
+        if policy is None:
+            return list(members)
+        try:
+            with self._lock:
+                states = {d: dict(self._peer(d)) for d in members}
+            return policy.targets(members, lambda d: states.get(d, {}))
+        except Exception:
+            _log.exception("hub policy failed; syncing with every member")
+            return list(members)
+
     def reachable_members(self) -> list:
         """Active members other than this PC that have at least one address to try."""
         out = []
@@ -1056,6 +1071,12 @@ class SyncEngine:
         if result.received:
             # Checked once per scheduler round, not after every session that received data (A5).
             self._stalls_due = True
+        if result.ok and result.received and self.hub_policy is not None:
+            try:
+                if self.hub_policy.is_hub():
+                    self._wake_poke_sender()         # H3: the hub forwards a spoke's changes at once
+            except Exception:
+                pass
         if result.emitted:
             # A merge decision made while applying a REMOTE batch (natural-key merge, P3-4) needs
             # forwarding, so wake the poke sender -- but this is not this PC's own edit, so it
@@ -1737,9 +1758,8 @@ class SyncEngine:
             if self._poke_dests and time.monotonic() - self._poke_dests_at < 30.0:
                 return list(self._poke_dests)
         dests = []
-        for dev in sorted(self.transport.members.device_ids):
-            if dev == self.device_id:
-                continue
+        others = [d for d in sorted(self.transport.members.device_ids) if d != self.device_id]
+        for dev in self.round_targets(others):
             try:
                 order = self.connect_order(dev)
             except Exception:
@@ -1886,7 +1906,7 @@ class SyncEngine:
             if round_due:
                 next_round = time.monotonic() + self._next_round_delay()
                 try:
-                    members = self.reachable_members()
+                    members = self.round_targets(self.reachable_members())
                 except Exception:
                     _log.exception("could not list members to sync with")
                     members = []

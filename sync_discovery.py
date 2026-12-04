@@ -166,6 +166,7 @@ def make_beacon_payload(
     fingerprint: str | None = None,
     hub_score: int | None = None,
     tier: str | None = None,
+    hub: str | None = None,
 ) -> dict:
     """Builds a Sera Sync v3 beacon payload. ``fingerprint`` (optional field ``vh``, sync CPU
     blueprint B1): a short hash of this PC's sync data; older builds ignore it.
@@ -190,6 +191,8 @@ def make_beacon_payload(
         payload["hs"] = hub_score
     if tier in _VALID_TIERS:
         payload["tier"] = tier
+    if isinstance(hub, str) and _HEX32.match(hub):
+        payload["hub"] = hub                    # Lean Sync H2: the hub this PC follows
     if pair:
         if office_name is not None:
             payload["office_name"] = str(office_name)[:MAX_STRING_LEN]
@@ -268,6 +271,9 @@ def parse_beacon(data: bytes, sender_ip: str | None = None) -> dict | None:
     tier = payload.get("tier")
     if tier in _VALID_TIERS:
         res["tier"] = tier
+    hub = payload.get("hub")
+    if isinstance(hub, str) and _HEX32.match(hub):
+        res["hub"] = hub
 
     if pair:
         office_name = payload.get("office_name")
@@ -905,6 +911,7 @@ class DiscoveryService:
         # Lean Sync H1: this PC's hub score (sync_hub_score.HubScorer.score) and performance tier.
         self.hub_score_fn = hub_score_fn
         self.tier_fn = tier_fn
+        self.hub_fn: Callable[[], str | None] | None = None      # Lean Sync H2: the hub followed
         self._beacon_soon = threading.Event()
 
         self.on_peer_discovered = on_peer_discovered
@@ -967,6 +974,14 @@ class DiscoveryService:
             return None
         try:
             return self.fingerprint_fn()
+        except Exception:
+            return None
+
+    def _own_hub(self):
+        if self.hub_fn is None:
+            return None
+        try:
+            return self.hub_fn()
         except Exception:
             return None
 
@@ -1081,6 +1096,7 @@ class DiscoveryService:
                     "vh": beacon.get("vh"),
                     "hs": beacon.get("hs"),
                     "tier": beacon.get("tier"),
+                    "hub": beacon.get("hub"),
                     "seen_at": now_mono,
                 }
 
@@ -1132,6 +1148,7 @@ class DiscoveryService:
             fingerprint=self._own_fingerprint(),
             hub_score=hub_score,
             tier=tier,
+            hub=self._own_hub(),
         )
         packet = encode_beacon(payload)
         if sock:
@@ -1246,6 +1263,7 @@ class DiscoveryService:
             fingerprint=self._own_fingerprint(),
             hub_score=hub_score,
             tier=tier,
+            hub=self._own_hub(),
         )
         packet = encode_beacon(payload)
 

@@ -552,6 +552,16 @@ class SeraApp:
                     )
                     _disc.hub_score_fn = self.hub_scorer.score
                     _disc.tier_fn = self.hub_scorer.tier
+                    # Lean Sync H2/H3: hub election from the beacons; the office setting
+                    # sync_topology (mesh | hub, default mesh) decides whether it routes traffic.
+                    import sync_hub
+                    self._sync_topology = self._read_sync_topology()
+                    _elector = sync_hub.HubElector(
+                        self.sync_engine.device_id, self.hub_scorer.score, _disc.get_all_beacon_sightings)
+                    self.sync_engine.hub_policy = sync_hub.HubPolicy(
+                        self.sync_engine.device_id, _elector, lambda: self._sync_topology,
+                        _disc.get_all_beacon_sightings)
+                    _disc.hub_fn = lambda: (_elector.hub() if self._sync_topology == sync_hub.HUB else None)
                 except Exception as exc:
                     print(f"[Sera Sync] hub score unavailable: {exc}")
                 self._sync_engine_server = self.sync_transport.serve(
@@ -3241,6 +3251,15 @@ class SeraApp:
 
     LEAN_RETIRE_PEER_SERVICE = True
 
+    def _read_sync_topology(self) -> str:
+        """Office setting sync_topology (Lean Sync H3): "hub" or "mesh" (default)."""
+        import sync_hub
+        try:
+            value = (self.db.get_setting(sync_hub.TOPOLOGY_SETTING, sync_hub.DEFAULT_TOPOLOGY) or "").strip().lower()
+        except Exception:
+            value = ""
+        return sync_hub.HUB if value == sync_hub.HUB else sync_hub.MESH
+
     def _start_legacy_peer_service(self, hex_key) -> None:
         from sync_peer import SyncPeerService
         self.sync_service = SyncPeerService(
@@ -3301,8 +3320,10 @@ class SeraApp:
             if db is not None and db.get_sync_mode() != "live":
                 return
             self._queue_synced_tables(info.get("tables") or ())
-            if "app_settings" in (info.get("tables") or ()) and hasattr(self.sync_service, "reload_manual_peers"):
-                self.sync_service.reload_manual_peers()   # Q1: another PC edited the manual peer list
+            if "app_settings" in (info.get("tables") or ()):
+                if hasattr(self.sync_service, "reload_manual_peers"):
+                    self.sync_service.reload_manual_peers()   # Q1: another PC edited the manual peer list
+                self._sync_topology = self._read_sync_topology()   # H3: mesh | hub, office-wide
             if "sdis_fields" in (info.get("tables") or ()):
                 self._write_sdis_fields()   # SDIS Part Q: another PC registered/renamed/retired a field
             if "sdis_config" in (info.get("tables") or ()):
