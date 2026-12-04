@@ -102,7 +102,7 @@ def test_falls_back_to_a_full_reload(why):
 
 def _app():
     app = types.SimpleNamespace(_tracker_patch_lock=threading.Lock(), _tracker_patch=None)
-    for name in ("_note_tracker_patch", "_take_tracker_patch"):
+    for name in ("_patch_lock", "_note_tracker_patch", "_take_tracker_patch"):
         setattr(app, name, types.MethodType(getattr(main.SeraApp, name), app))
     return app
 
