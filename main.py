@@ -530,6 +530,25 @@ class SeraApp:
                     interval=resource_governor.sync_interval(sync_engine.SYNC_INTERVAL_SECONDS),
                 )
                 self.discovery_service.fingerprint_fn = self.sync_engine.fingerprint
+                # Lean Sync H1: this PC's hub score and tier travel in its beacon (nothing elects a
+                # hub yet; that is H2). The score comes from hardware, screen-time history and load.
+                try:
+                    import sync_hub_score
+                    from core import screentime as _screentime
+
+                    def _own_screentime_rows(_db=self.db, _app_dir=self.app_dir):
+                        pc = _screentime.pc_name(_app_dir)
+                        return [r for r in _screentime.read_office(_db, limit=2000) if r["pc"] == pc]
+
+                    _disc = self.discovery_service
+                    self.hub_scorer = sync_hub_score.HubScorer(
+                        sessions_fn=_own_screentime_rows,
+                        only_pc_online_fn=lambda: not _disc.get_all_beacon_sightings(30.0),
+                    )
+                    _disc.hub_score_fn = self.hub_scorer.score
+                    _disc.tier_fn = self.hub_scorer.tier
+                except Exception as exc:
+                    print(f"[Sera Sync] hub score unavailable: {exc}")
                 self._sync_engine_server = self.sync_transport.serve(
                     lambda session: sync_office.dispatch_session(session, self.app_dir, self.sync_engine),
                     host="0.0.0.0",

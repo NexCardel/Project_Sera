@@ -53,6 +53,7 @@ OFFICE_TAG_LEN = 16
 BEACON_INTERVAL_SECONDS = 10.0
 BEACON_SOON_MIN_GAP_SECONDS = 1.0   # an early beacon (fingerprint changed, B5) at most this often
 _FINGERPRINT_RE = re.compile(r"^[0-9a-f]{16,64}$")
+_VALID_TIERS = ("low", "mid", "high")
 ADDRESS_BOOK_TABLE = "_local_addresses"
 GOSSIP_MAX_AGE_DAYS = 7
 GOSSIP_MAX_ENTRIES = 500
@@ -163,9 +164,13 @@ def make_beacon_payload(
     beacon_port: int = BEACON_PORT,
     host_name: str | None = None,
     fingerprint: str | None = None,
+    hub_score: int | None = None,
+    tier: str | None = None,
 ) -> dict:
     """Builds a Sera Sync v3 beacon payload. ``fingerprint`` (optional field ``vh``, sync CPU
-    blueprint B1): a short hash of this PC's sync data; older builds ignore it."""
+    blueprint B1): a short hash of this PC's sync data; older builds ignore it.
+    ``hub_score`` / ``tier`` (optional fields ``hs`` 0-100 and ``tier`` low|mid|high, Lean Sync H1):
+    this PC's hub score and performance tier; older builds ignore them."""
     payload = {
         "magic": BEACON_V3_MAGIC,
         "office": str(office_tag),
@@ -181,6 +186,10 @@ def make_beacon_payload(
         payload["host"] = str(host_name)[:MAX_STRING_LEN]
     if isinstance(fingerprint, str) and _FINGERPRINT_RE.match(fingerprint):
         payload["vh"] = fingerprint
+    if isinstance(hub_score, int) and not isinstance(hub_score, bool) and 0 <= hub_score <= 100:
+        payload["hs"] = hub_score
+    if tier in _VALID_TIERS:
+        payload["tier"] = tier
     if pair:
         if office_name is not None:
             payload["office_name"] = str(office_name)[:MAX_STRING_LEN]
@@ -252,6 +261,13 @@ def parse_beacon(data: bytes, sender_ip: str | None = None) -> dict | None:
     vh = payload.get("vh")
     if isinstance(vh, str) and _FINGERPRINT_RE.match(vh):
         res["vh"] = vh
+
+    hs = payload.get("hs")
+    if isinstance(hs, int) and not isinstance(hs, bool) and 0 <= hs <= 100:
+        res["hs"] = hs
+    tier = payload.get("tier")
+    if tier in _VALID_TIERS:
+        res["tier"] = tier
 
     if pair:
         office_name = payload.get("office_name")
@@ -862,6 +878,8 @@ class DiscoveryService:
         listen: bool = True,
         on_poke: Callable[[bytes, str], Any] | None = None,
         fingerprint_fn: Callable[[], str | None] | None = None,
+        hub_score_fn: Callable[[], int | None] | None = None,
+        tier_fn: Callable[[], str | None] | None = None,
     ):
         self.db_conn = db_conn
         self.open_db = open_db
@@ -884,6 +902,9 @@ class DiscoveryService:
         self.on_poke = on_poke
         # Sync CPU blueprint B1: fingerprint_fn() -> this PC's "vh" (SyncEngine.fingerprint).
         self.fingerprint_fn = fingerprint_fn
+        # Lean Sync H1: this PC's hub score (sync_hub_score.HubScorer.score) and performance tier.
+        self.hub_score_fn = hub_score_fn
+        self.tier_fn = tier_fn
         self._beacon_soon = threading.Event()
 
         self.on_peer_discovered = on_peer_discovered
@@ -948,6 +969,21 @@ class DiscoveryService:
             return self.fingerprint_fn()
         except Exception:
             return None
+
+    def _own_hub_fields(self) -> tuple:
+        """(hub score, tier) for this PC's beacon; None for a part that is unavailable."""
+        score = tier = None
+        if self.hub_score_fn is not None:
+            try:
+                score = self.hub_score_fn()
+            except Exception:
+                score = None
+        if self.tier_fn is not None:
+            try:
+                tier = self.tier_fn()
+            except Exception:
+                tier = None
+        return score, tier
 
     def add_manual_destination(self, ip: str, port: int):
         """Adds a manual (ip, port) destination for unicast beacons."""
@@ -1043,6 +1079,8 @@ class DiscoveryService:
                     "name": beacon["name"],
                     "host": beacon.get("host"),
                     "vh": beacon.get("vh"),
+                    "hs": beacon.get("hs"),
+                    "tier": beacon.get("tier"),
                     "seen_at": now_mono,
                 }
 
@@ -1080,6 +1118,7 @@ class DiscoveryService:
         if not self.office_tag and not self._pairing_open:
             return
         tag = self.office_tag or ("0" * OFFICE_TAG_LEN)
+        hub_score, tier = self._own_hub_fields()
         payload = make_beacon_payload(
             tag,
             self.device_id,
@@ -1091,6 +1130,8 @@ class DiscoveryService:
             beacon_port=self.beacon_port,
             host_name=self.host_name,
             fingerprint=self._own_fingerprint(),
+            hub_score=hub_score,
+            tier=tier,
         )
         packet = encode_beacon(payload)
         if sock:
@@ -1191,6 +1232,7 @@ class DiscoveryService:
             return
 
         tag = self.office_tag or ("0" * OFFICE_TAG_LEN)
+        hub_score, tier = self._own_hub_fields()
         payload = make_beacon_payload(
             tag,
             self.device_id,
@@ -1202,6 +1244,8 @@ class DiscoveryService:
             beacon_port=self.beacon_port,
             host_name=self.host_name,
             fingerprint=self._own_fingerprint(),
+            hub_score=hub_score,
+            tier=tier,
         )
         packet = encode_beacon(payload)
 
