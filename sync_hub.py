@@ -143,12 +143,20 @@ class HubPolicy:
         self.topology_fn = topology_fn
         self.sightings_fn = sightings_fn
         self.now_fn = now_fn
+        self._topology: Optional[str] = None
+
+    def reload(self) -> str:
+        """Re-read the topology setting (it is read once and cached: rounds run every 20 s and
+        must not open the database for it). Call after the setting changes."""
+        try:
+            value = self.topology_fn()
+        except Exception:
+            value = MESH
+        self._topology = HUB if value == HUB else MESH
+        return self._topology
 
     def mode(self) -> str:
-        try:
-            return HUB if self.topology_fn() == HUB else MESH
-        except Exception:
-            return MESH
+        return self._topology if self._topology is not None else self.reload()
 
     def hub(self) -> Optional[str]:
         return self.elector.hub() if self.mode() == HUB else None

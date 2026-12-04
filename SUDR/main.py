@@ -1109,9 +1109,10 @@ class SeraApp:
             if hasattr(self, "shell") and self.shell:
                 self.shell.show_alert(f"🔄 Database & Tracker auto-synced live from {sender_username} ({sender_host})", level="success", duration=4500)
 
-            # Re-sync allied reports & workbooks in background thread
+            # Re-sync allied reports & workbooks in background thread. Lean Sync Q1: no second full
+            # container rebuild here (the sync that delivered the data already rebuilt them).
             threading.Thread(
-                target=lambda: (self.db.sync_fst_reports(), self.db.sync_dom_parser(), self.db.re_resolve_all_tracker_dumps()),
+                target=lambda: (self.db.sync_fst_reports(), self.db.sync_dom_parser()),
                 name="sync-live-allied-reports",
                 daemon=True
             ).start()

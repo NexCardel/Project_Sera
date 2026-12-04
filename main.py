@@ -555,13 +555,15 @@ class SeraApp:
                     # Lean Sync H2/H3: hub election from the beacons; the office setting
                     # sync_topology (mesh | hub, default mesh) decides whether it routes traffic.
                     import sync_hub
-                    self._sync_topology = self._read_sync_topology()
+                    # The policy caches the setting; reload() re-reads it (settings synced in, or
+                    # the Sera Sync panel's switch).
                     _elector = sync_hub.HubElector(
                         self.sync_engine.device_id, self.hub_scorer.score, _disc.get_all_beacon_sightings)
-                    self.sync_engine.hub_policy = sync_hub.HubPolicy(
-                        self.sync_engine.device_id, _elector, lambda: self._sync_topology,
+                    _policy = sync_hub.HubPolicy(
+                        self.sync_engine.device_id, _elector, self._read_sync_topology,
                         _disc.get_all_beacon_sightings)
-                    _disc.hub_fn = lambda: (_elector.hub() if self._sync_topology == sync_hub.HUB else None)
+                    self.sync_engine.hub_policy = _policy
+                    _disc.hub_fn = _policy.hub
                 except Exception as exc:
                     print(f"[Sera Sync] hub score unavailable: {exc}")
                 self._sync_engine_server = self.sync_transport.serve(
@@ -3323,7 +3325,9 @@ class SeraApp:
             if "app_settings" in (info.get("tables") or ()):
                 if hasattr(self.sync_service, "reload_manual_peers"):
                     self.sync_service.reload_manual_peers()   # Q1: another PC edited the manual peer list
-                self._sync_topology = self._read_sync_topology()   # H3: mesh | hub, office-wide
+                policy = getattr(getattr(self, "sync_engine", None), "hub_policy", None)
+                if policy is not None:
+                    policy.reload()   # H3: mesh | hub, office-wide
             if "sdis_fields" in (info.get("tables") or ()):
                 self._write_sdis_fields()   # SDIS Part Q: another PC registered/renamed/retired a field
             if "sdis_config" in (info.get("tables") or ()):
