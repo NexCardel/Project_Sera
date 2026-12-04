@@ -131,6 +131,11 @@ UNREACHABLE_BACKOFF_MAX_SECONDS = 600.0  # an unreachable PC is dialled 40 s, 80
 ACTIVITY_LOG_SECONDS = 300.0             # one "sync activity" line in sync.log this often (Part E)
 # Sync only when something changed (sync CPU blueprint Part B).
 FINGERPRINT_REFRESH_SECONDS = 5.0        # the scheduler re-reads this PC's fingerprint this often (B1)
+# Lean Sync Q3: the fingerprint is recomputed when something changed it (a local seal, a session
+# that moved data) and otherwise only this often, as a safety check. LEAN_EVENT_FINGERPRINT = False
+# restores the 5 s refresh.
+LEAN_EVENT_FINGERPRINT = True
+FINGERPRINT_SAFETY_SECONDS = 60.0
 FINGERPRINT_BEACON_MAX_AGE_SECONDS = 30.0  # a peer's fingerprint counts only from a beacon this fresh (B2)
 SAFETY_NET_SECONDS = 300.0               # a full session with every PC at least this often, matching or not (B4)
 LOCK_RETRIES = 3                         # a batch that hit a locked database is retried this often (C3)
@@ -350,6 +355,7 @@ class SyncEngine:
         self._on_fingerprint_changed = on_fingerprint_changed
         self._fingerprint: Optional[str] = None
         self._fp_master = None                      # (connection, stamp, members_rev, schema) memo
+        self._fp_soon = False                       # Lean Sync Q3: refresh_fingerprint_soon() asked
         self._last_full: dict[str, float] = {}      # device_id -> last completed session (monotonic)
         self.interval = interval
         self.jitter = jitter
@@ -1045,6 +1051,8 @@ class SyncEngine:
         elif result.error not in ("busy", "backoff", "not_a_member", "no_address"):
             _log.info("sync with %s did not complete: %s", result.device_id, result.error)
             self._event("sync_failed", device_id=result.device_id, reason=result.error)
+        if result.ok and (result.received or result.sent or result.applied or result.members_changed):
+            self.refresh_fingerprint_soon()          # Lean Sync Q3: this PC's data changed
         if result.received:
             # Checked once per scheduler round, not after every session that received data (A5).
             self._stalls_due = True
@@ -1691,7 +1699,21 @@ class SyncEngine:
         sender too (``_finish``), but through ``_wake_poke_sender`` directly, since that isn't
         this PC's own edit (review finding #3, P3-7a)."""
         self._last_local_change_at = time.time()
+        self.refresh_fingerprint_soon()
         self._wake_poke_sender()
+
+    def refresh_fingerprint_soon(self) -> None:
+        """Lean Sync Q3: the scheduler recomputes the fingerprint at its next wake-up (now)."""
+        self._fp_soon = True
+        try:
+            with self._cond:
+                self._cond.notify_all()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _fp_interval() -> float:
+        return FINGERPRINT_SAFETY_SECONDS if LEAN_EVENT_FINGERPRINT else FINGERPRINT_REFRESH_SECONDS
 
     def _wake_poke_sender(self) -> None:
         if self._running:
@@ -1835,11 +1857,13 @@ class SyncEngine:
     def _schedule_rounds(self) -> None:
         next_round = time.monotonic() + self._next_round_delay()
         self.refresh_fingerprint()
-        next_fp = time.monotonic() + FINGERPRINT_REFRESH_SECONDS
+        next_fp = time.monotonic() + self._fp_interval()
         while True:
             with self._cond:
                 while not self._stop.is_set():
                     now = time.monotonic()
+                    if getattr(self, "_fp_soon", False):
+                        next_fp = now
                     due = min([next_round, next_fp] + list(self._poke_due.values()))
                     if due <= now:
                         break
@@ -1856,8 +1880,9 @@ class SyncEngine:
             if poked or round_due or time.monotonic() >= next_fp:
                 # Kept-open connections and the A3 memo make this a few PRAGMA reads when
                 # nothing changed. Fresh right before the round, so a skip compares today's data.
+                self._fp_soon = False
                 self.refresh_fingerprint()
-                next_fp = time.monotonic() + FINGERPRINT_REFRESH_SECONDS
+                next_fp = time.monotonic() + self._fp_interval()
             if round_due:
                 next_round = time.monotonic() + self._next_round_delay()
                 try:

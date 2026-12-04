@@ -287,6 +287,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         except Exception as e:
             # Never break the caller's committed write; the timer seal retries.
             print(f"[database] Sync seal after commit deferred: {e}")
+            self.wake_seal_watch()
         finally:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             cb = getattr(self, "_seal_timing_callback", None)
@@ -443,13 +444,26 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         return result
 
     def start_seal_timer(self, interval: float = None) -> None:
-        """Seals every 5 s (writes by DOM_Parser/SDC_Parser and other processes). Idempotent."""
+        """Seals writes by DOM_Parser/SDC_Parser and other processes. Idempotent. Lean Sync Q3:
+        a data_version watcher on kept-open connections (seals only when another connection left
+        pending changes); with sync_capture.LEAN_EVENT_SEAL off, a plain seal every 5 s."""
         if self._seal_timer is not None:
             return
         import sync_capture
-        self._seal_timer = sync_capture.SealTimer(
-            self.seal_pending, interval or sync_capture.SEAL_TIMER_SECONDS)
+        if sync_capture.LEAN_EVENT_SEAL:
+            self._seal_timer = sync_capture.DataVersionWatcher(
+                {"master": self.db_path, "raw": self.raw_db_path}, self.hex_key,
+                lambda which: self.seal_pending(which), interval or sync_capture.WATCH_SECONDS)
+        else:
+            self._seal_timer = sync_capture.SealTimer(
+                self.seal_pending, interval or sync_capture.SEAL_TIMER_SECONDS)
         self._seal_timer.start()
+
+    def wake_seal_watch(self) -> None:
+        """Asks the seal watcher to look now (e.g. another process said it wrote)."""
+        timer = self._seal_timer
+        if timer is not None and hasattr(timer, "wake"):
+            timer.wake()
 
     def stop_seal_timer(self) -> None:
         timer, self._seal_timer = self._seal_timer, None
