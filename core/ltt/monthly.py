@@ -598,6 +598,41 @@ def schedule_export(db, delay: float = 10.0, retry_after: float | None = None, _
 
 _sync_timer = None
 
+# Lean Sync L1 off switch: False = rebuild every container after each sync, as before.
+LEAN_INCREMENTAL_REBUILD = True
+
+
+def _takes_arg(fn) -> bool:
+    import inspect
+    try:
+        return len(inspect.signature(fn).parameters) >= 1
+    except (TypeError, ValueError):
+        return False
+
+
+def rebuild_containers(db) -> dict | None:
+    """Brings the tracker containers up to date with tracker_dump. Rebuilds only what changed
+    (Lean Sync L1) and falls back to the full rebuild when that cannot be done exactly. Returns the
+    incremental result ({"rows", "containers", "keys", "changed_ids", ...}) or None after a full
+    rebuild (callers then treat everything as changed). Never raises."""
+    import time as _time
+    t0 = _time.monotonic()
+    if LEAN_INCREMENTAL_REBUILD and hasattr(db, "re_resolve_tracker_dumps"):
+        try:
+            result = db.re_resolve_tracker_dumps()
+            if result is not None:
+                print(f"[ltt] rebuilt {result['rows']} rows in {result['containers']} containers "
+                      f"({(_time.monotonic() - t0) * 1000:.0f} ms)")
+                return result
+        except Exception as e:
+            print(f"[ltt] incremental rebuild failed, running the full one: {e}")
+    try:
+        db.re_resolve_all_tracker_dumps()
+        print(f"[ltt] rebuilt all containers ({(_time.monotonic() - t0) * 1000:.0f} ms)")
+    except Exception as e:
+        print(f"[ltt] container rebuild after sync skipped: {e}")
+    return None
+
 
 def refresh_after_sync(db, delay: float = 5.0, on_done=None):
     """Another PC's tracker rows (a new filing, a changed status or ARN) have just arrived through
@@ -609,19 +644,17 @@ def refresh_after_sync(db, delay: float = 5.0, on_done=None):
     global _sync_timer
 
     def run():
-        try:
-            db.re_resolve_all_tracker_dumps()
-        except Exception as e:
-            print(f"[ltt] container rebuild after sync skipped: {e}")
-        try:
-            export_month(db)
-            if _busy.is_set():
-                schedule_export(db, RETRY_AFTER, None, 1)
-        except Exception as e:
-            print(f"[ltt] monthly sheet refresh after sync skipped: {e}")
+        result = rebuild_containers(db)
+        if result is None or result.get("rows"):
+            try:
+                export_month(db)
+                if _busy.is_set():
+                    schedule_export(db, RETRY_AFTER, None, 1)
+            except Exception as e:
+                print(f"[ltt] monthly sheet refresh after sync skipped: {e}")
         if on_done is not None:
             try:
-                on_done()
+                on_done(result) if _takes_arg(on_done) else on_done()
             except Exception:
                 pass
 

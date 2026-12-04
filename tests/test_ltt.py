@@ -521,10 +521,10 @@ def test_a_filing_from_another_pc_reaches_the_csv_and_the_windows_are_told_after
     assert "Submitted & Verified" in text and "AA190926191296I" in text and "Draft" not in text
 
 
-def test_a_burst_of_sync_batches_makes_one_refresh(tmp_path):
+def test_a_burst_of_sync_batches_makes_one_refresh(tmp_path, monkeypatch):
     db = _real_db(tmp_path)
     runs = []
-    db.re_resolve_all_tracker_dumps = lambda: runs.append(1)
+    monkeypatch.setattr(monthly, "rebuild_containers", lambda _db: runs.append(1))
     timers = [monthly.refresh_after_sync(db, delay=0.3) for _ in range(5)]
     _wait(timers[-1])
     import time

@@ -247,6 +247,16 @@ client_raw_container_light = _register(TableSpec(
           "never needs to replicate; the hand-typed notes sync through client_container_notes.",
 ))
 
+for _facts_table, _facts_key in (("tracker_dump_facts", ("id",)), ("tracker_dump_fact_cands", ("id", "cand")),
+                                 ("tracker_identity_map", ("identity", "client_id"))):
+    _register(TableSpec(
+        _facts_table, RAW_DB, LOCAL, row_key=_facts_key,
+        notes="Lean Sync L1 (docv2/Blueprint/sync-lean-blueprint.md): per-row facts for the "
+              "incremental tracker container rebuild (sera_db/tracker_facts.py). Derived on each PC "
+              "from its own tracker_dump and kept fresh by local triggers; never replicated.",
+    ))
+
+
 client_container_notes = _register(TableSpec(
     "client_container_notes", RAW_DB, LWW, row_key=("identity_key",),
     fk={"client_id": "clients"},

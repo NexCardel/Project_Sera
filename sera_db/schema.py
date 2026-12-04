@@ -463,6 +463,10 @@ class SchemaMixin:
             """)
             self._ensure_column(conn, "sdis_fields", "mcl_gid", "TEXT")
 
+            # Lean Sync L1: per-row facts for the incremental container rebuild, kept fresh by triggers.
+            from sera_db import tracker_facts
+            tracker_facts.ensure_tables(conn)
+
             import sync_tables
             sync_tables.ensure_sync_infrastructure(conn, "raw", device_id=self._device_id)
             # rawPayload.db follows master.db's sync mode (P3-3 review): an auto-healed
