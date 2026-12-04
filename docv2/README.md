@@ -56,6 +56,8 @@ there; once a feature is built, the chapter it belongs to describes it as it is.
 | File | Feature | Status |
 |------|---------|--------|
 | [Blueprint/attention-recommender-blueprint.md](Blueprint/attention-recommender-blueprint.md) | Sera Insights: the "needs attention" card under autofill cards, and the learning analytics behind it | Proposed 2026-11-28 |
+| [Blueprint/sync-cpu-blueprint.md](Blueprint/sync-cpu-blueprint.md) | Sera Sync low-CPU redesign: sync only when something changed, send each change once, no change-log scans | A–E built 2026-12-02 (C4 not needed yet) |
+| [Blueprint/sync-low-resource-architecture.md](Blueprint/sync-low-resource-architecture.md) | Sera Sync low-resource architecture report: single DB gatekeeper, dynamic star hub, compressed/split `rawPayload.db`, event-driven sync; review notes and extra recommendations (§6–7) | Proposed 2026-12-04 |
 
 ## Reading order
 

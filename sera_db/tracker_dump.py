@@ -966,17 +966,8 @@ class TrackerDumpMixin:
                     pass
 
         if inserted_any:
-            # Clear metrics cache so local node immediately registers the new tracker count
-            if hasattr(self, "_sync_metrics_cache"):
-                try:
-                    del self._sync_metrics_cache
-                except AttributeError:
-                    pass
-            if hasattr(self, "_sync_metrics_cache_ts"):
-                try:
-                    del self._sync_metrics_cache_ts
-                except AttributeError:
-                    pass
+            # (The get_sync_metrics() cache is no longer cleared here: the counts are
+            # display-only and refresh on their own, sync CPU blueprint A1.)
 
             # Trigger resolution in case new unassigned dumps matched an existing client
             try:

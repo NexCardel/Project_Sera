@@ -145,17 +145,18 @@ class SearchWindow(WidthAware, QWidget):
             # the margins took width from the grid: fit its columns to what is left now
             self._fit_grid()
 
-    def set_panel_open(self, on):
+    def set_panel_open(self, on, width=None):
         """The client panel slides over the right of the page: the grid fits what is left of it."""
         self._panel_open = bool(on)
+        self._panel_w = int(width) if width else KIT["w_panel"]
         self._fit_grid()
 
     # widest a text column grows to fit its content; longer values elide (hover shows them)
     CONTENT_CAP = 380
 
     def _size_to_content(self, mcl_cols, remeasure=True):
-        """Every column but Filing status takes the width its content needs (header included, capped
-        at CONTENT_CAP, never under its minimum); Filing status, the one flexible column, gets the rest.
+        """Every column but the last (Filing status / Services) takes the width its content needs (header
+        included, capped at CONTENT_CAP, never under its minimum); the last, the one flexible column, gets the rest.
         When the grid is too narrow for all of that, the fitted columns shrink toward their minimums.
         A search keeps the widths measured on the full list, so columns do not jump while typing."""
         t = self.results_table
@@ -175,7 +176,7 @@ class SearchWindow(WidthAware, QWidget):
         if t is None or not t.columnCount():
             return
         if getattr(self, "_panel_open", False):
-            t.fit_columns(available=max(0, t.viewport().width() - KIT["w_panel"]))
+            t.fit_columns(available=max(0, t.viewport().width() - getattr(self, "_panel_w", KIT["w_panel"])))
         else:
             t.fit_columns()
 
@@ -193,7 +194,7 @@ class SearchWindow(WidthAware, QWidget):
 
         self.btn_columns = LabelledAction(
             "Columns", variant="secondary", icon="mdi.view-column-outline", chevron=True,
-            tooltip="Which columns show here (same switches as Settings → Main screen)")
+            tooltip="Which columns show on the admin screen, and Filing status (admin only)")
         self.btn_columns.clicked.connect(self._show_columns_menu)
         self.page_header.add_action(self.btn_columns)
 
@@ -573,8 +574,9 @@ class SearchWindow(WidthAware, QWidget):
             services = self.db.get_services()
             self._cached_services = services
         
+        show_filing = self._filing_status_on()
         headers = [col["label"] for col in mcl_cols]
-        headers.append("Filing status")
+        headers.append("Filing status" if show_filing else "Services")
 
         self.results_table.setUpdatesEnabled(False)
         self.results_table.setSortingEnabled(False)
@@ -597,7 +599,7 @@ class SearchWindow(WidthAware, QWidget):
             service_dots = {s["id"]: _SERVICE_DOTS[i % len(_SERVICE_DOTS)] for i, s in enumerate(services)}
 
             client_ids = [c["id"] for c in clients]
-            strips = self._filing_strips(clients)
+            strips = self._filing_strips(clients) if show_filing else {}   # off: the strips are not even built
             fmt_map = self.db.get_cell_formatting_for_clients(client_ids)
             recent_acts = self.db.get_recent_client_activities(max_age_seconds=1800)
             
@@ -670,7 +672,8 @@ class SearchWindow(WidthAware, QWidget):
 
                     self.results_table.setItem(r, c_idx, item)
                     
-                # Filing status column (one-row DRS); a client with nothing tracked keeps its service dots.
+                # Last column: "Filing status" (one-row DRS) when the switch is on, else "Services" (dots).
+                # A client with nothing tracked keeps its service dots either way.
                 # The cell keeps the old "services" key so existing cell formats still apply.
                 client_svc_ids = client.get("service_ids", [])
                 svc_names = [services_map[s_id] for s_id in client_svc_ids if s_id in services_map]
@@ -739,10 +742,27 @@ class SearchWindow(WidthAware, QWidget):
     # (another PC's sync is not seen otherwise).
     STRIPS_FOR_S = 60.0
 
-    def _filing_strips(self, clients):
+    def _strip_cache_key(self):
         gen = getattr(self.db, "content_generation", None) or getattr(self.db, "data_generation", None)
         raw = getattr(self.db, "raw_generation", None)
-        key = (gen() if callable(gen) else None, raw() if callable(raw) else None)
+        return (gen() if callable(gen) else None, raw() if callable(raw) else None)
+
+    def cached_filing_strips(self):
+        """The strips the grid last built, while still current (same data, not expired); else None.
+        Never builds: the client panel asks this first and builds off the UI thread when it is None."""
+        cached = getattr(self, "_strip_cache", None)
+        if (cached and cached[0] == self._strip_cache_key()
+                and time.monotonic() - cached[1] < self.STRIPS_FOR_S):
+            return cached[2]
+        return None
+
+    def filing_strips_for(self, client):
+        """One client's strip chips, building (and caching) everyone's when the cache is stale.
+        Heavy: the client panel calls it off the UI thread."""
+        return self._filing_strips([client]).get(client.get("id"), [])
+
+    def _filing_strips(self, clients):
+        key = self._strip_cache_key()
         cached = getattr(self, "_strip_cache", None)
         if cached and cached[0] == key and time.monotonic() - cached[1] < self.STRIPS_FOR_S:
             strips = cached[2]
@@ -787,6 +807,15 @@ class SearchWindow(WidthAware, QWidget):
     def _flag_field(self):
         return "admin_show_in_search" if getattr(self, "is_admin_mode", False) else "show_in_search"
 
+    # app_settings key behind the Columns-menu switch; absent / "0" = off (the last column is Services)
+    FILING_STATUS_KEY = "show_filing_status"
+
+    def _filing_status_on(self) -> bool:
+        try:
+            return str(self.db.get_setting(self.FILING_STATUS_KEY, "0")).strip() == "1"
+        except Exception:
+            return False
+
     def _write_column_flags(self, state):
         ids = [cid for cid, on in state.items() if on]
         if getattr(self, "is_admin_mode", False):
@@ -795,6 +824,8 @@ class SearchWindow(WidthAware, QWidget):
             self.db.bulk_update_mcl_visibility(ids)
 
     def _show_columns_menu(self):
+        if not getattr(self, "is_admin_mode", False):
+            return          # admin only: the button is hidden in staff mode, and this is the second lock
         field = self._flag_field()
         cols = self.db.get_mcl_columns()
         state = {c["id"]: bool(c.get(field, 1)) for c in cols}
@@ -826,6 +857,21 @@ class SearchWindow(WidthAware, QWidget):
             row = SettingRow(col["label"], control=sw, width="auto")
             row.set_first(i == 0)
             rows_lay.addWidget(row)
+
+        # the built-in last column: Filing status (on) or Services (off, the default)
+        def filing_toggled(on):
+            if on == self._filing_status_on():
+                return
+            self.db.set_setting(self.FILING_STATUS_KEY, "1" if on else "0")
+            self._on_search_changed()
+            self.columns_changed.emit()
+
+        filing_sw = Switch(checked=self._filing_status_on(),
+                           tooltip="On: the last column shows Filing status. Off: it shows Services.")
+        filing_sw.toggled.connect(filing_toggled)
+        filing_row = SettingRow("Filing status", control=filing_sw, width="auto")
+        filing_row.set_first(not cols)
+        rows_lay.addWidget(filing_row)
         lock_last()
         scroll = QScrollArea(card)
         scroll.setFrameShape(QFrame.NoFrame)
@@ -837,8 +883,8 @@ class SearchWindow(WidthAware, QWidget):
         scroll.setMinimumWidth(260)
         scroll.setFixedHeight(min(rows.sizeHint().height() + 2, max(160, int(self.height() * 0.6))))
         card.add_widget(scroll)
-        note = QLabel("Admin mode: writes the admin-view flag of each column." if self.is_admin_mode
-                      else "Writes the same per-column flag as Settings → Main screen.", card)
+        note = QLabel("Writes the admin-view flag of each column (the staff screen is set in "
+                      "Settings → Main screen).", card)
         note.setWordWrap(True)
         note.setProperty("class", "HintText")
         card.add_widget(note)
@@ -1272,10 +1318,15 @@ class SearchWindow(WidthAware, QWidget):
             getattr(self, "btn_edit_client", None),
             getattr(self, "btn_delete_client", None),
             getattr(self, "btn_manage_services", None),
+            getattr(self, "btn_archive_client", None),
         ]
         for btn in admin_buttons:
             if btn is not None:
                 btn.setVisible(active)
+        # Column visibility is an admin decision (the staff screen must never be able to unhide, say,
+        # the password columns): the Columns menu is admin-only, like Settings -> Main screen.
+        if getattr(self, "btn_columns", None) is not None:
+            self.btn_columns.setVisible(active)
         if hasattr(self, "results_table") and not getattr(self, "_building", False):
             self._reload_filters()
             self._on_search_changed()
@@ -1300,7 +1351,7 @@ class SearchWindow(WidthAware, QWidget):
     def _grid_state(self):
         gen = getattr(self.db, "data_generation", None)
         return (gen() if callable(gen) else None, self.service_filter.currentData(),
-                bool(getattr(self, "is_admin_mode", False)))
+                bool(getattr(self, "is_admin_mode", False)), self._filing_status_on())
 
     def _grid_is_current(self) -> bool:
         drawn = getattr(self, "_drawn_grid", None)

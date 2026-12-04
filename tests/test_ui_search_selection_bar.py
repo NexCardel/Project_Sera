@@ -99,8 +99,8 @@ def test_staff_view_hides_the_admin_actions_in_the_bar(world):
     db, ids, win = world
     win.set_admin_mode(False)
     _select(win, 0, 0, 0, 0)
-    assert win.btn_open_client.isVisibleTo(win) and win.btn_archive_client.isVisibleTo(win)
-    for b in (win.btn_edit_client, win.btn_manage_services, win.btn_delete_client):
+    assert win.btn_open_client.isVisibleTo(win)
+    for b in (win.btn_edit_client, win.btn_manage_services, win.btn_archive_client, win.btn_delete_client):
         assert not b.isVisibleTo(win)
 
 

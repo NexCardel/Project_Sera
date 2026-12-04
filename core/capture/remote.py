@@ -36,6 +36,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
+from core import resource_governor
 from core.capture import protocol
 from core.capture.reader import (REASON_SCOPE, RESULT_MAX_AGE_SEC, ReadContext, ReadResult)
 
@@ -77,6 +78,7 @@ class WorkerProcess:
             command or worker_command(), cwd=str(REPO), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, bufsize=0, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         self.pid = self.proc.pid
+        resource_governor.adopt(self.proc, "worker")
         threading.Thread(target=self._write_loop, name="ucw-send", daemon=True).start()
         threading.Thread(target=self._read_loop, name="ucw-recv", daemon=True).start()
 
@@ -134,6 +136,7 @@ class WorkerProcess:
             pass
 
     def _read_loop(self) -> None:
+        resource_governor.raise_current_thread()    # beats must arrive on time on a busy PC
         stream = self.proc.stdout
         while True:
             try:
@@ -552,6 +555,7 @@ class RemoteReader:
         self._send_watch()
 
     def _supervise_loop(self) -> None:
+        resource_governor.raise_current_thread()
         while not self._stop.wait(SUPERVISE_SEC):
             try:
                 self.supervise_once()

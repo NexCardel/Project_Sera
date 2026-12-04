@@ -47,7 +47,7 @@ LIGHT_STYLESHEET = Template("""
 QMainWindow, QWidget {
     background-color: $bg;
     color: $text;
-    font-family: 'Calibri', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
     font-size: ${f_m}px;
 }
 

@@ -410,3 +410,137 @@ def test_skipped_minute_tick_catches_up_on_restore_unless_a_full_refresh_is_pend
     app.admin_win.refresh.assert_called_once()
     assert app.search_win._activity_stale is False
     assert app.admin_win._activity_stale is False
+
+
+# ---------------------------------------------------------------- UI work paused while hidden
+
+def _bg_app(monkeypatch, clock):
+    """A stub app whose UI timers are mocks, with the meters (ui_lag, hang watchdog) recorded."""
+    import time as _time
+    monkeypatch.setattr(_time, "monotonic", lambda: clock[0])
+    app = _stub_app_with_windows()
+    meters = []
+    app._set_meters_background = meters.append
+    for win, name in (("search_win", "_activity_refresh_timer"), ("admin_win", "_activity_timer"),
+                      ("tracker_dump_win", "_resolve_timer")):
+        timer = MagicMock()
+        timer.isActive.return_value = True
+        timer.remainingTime.return_value = 30_000
+        setattr(getattr(app, win), name, timer)
+        getattr(app, win)._activity_stale = False
+    return app, meters
+
+
+def test_hiding_stops_ui_timers_and_pauses_the_meters(monkeypatch):
+    clock = [1000.0]
+    app, meters = _bg_app(monkeypatch, clock)
+    app.shell.isVisible.return_value = False             # hidden to the tray
+    app._enter_background()
+    app._enter_background()                              # once only
+    assert meters == [True]
+    app.search_win._activity_refresh_timer.stop.assert_called_once()
+    app.admin_win._activity_timer.stop.assert_called_once()
+    app.tracker_dump_win._resolve_timer.stop.assert_called_once()
+
+
+def test_a_short_hide_restarts_timers_without_a_catch_up(monkeypatch):
+    clock = [1000.0]
+    app, meters = _bg_app(monkeypatch, clock)
+    app.shell.isMinimized.return_value = True
+    app._enter_background()
+    clock[0] += 5.0                                      # back before any tick was due (30 s left)
+    app.shell.isMinimized.return_value = False
+    app._leave_background()
+    assert meters == [True, False]
+    app.search_win._activity_refresh_timer.start.assert_called_once()
+    app.admin_win._activity_timer.start.assert_called_once()
+    app.tracker_dump_win._resolve_timer.start.assert_called_once()
+    assert app.search_win._activity_stale is False
+    assert app.admin_win._activity_stale is False
+
+
+def test_a_long_hide_catches_up_once_on_restore(monkeypatch):
+    clock = [1000.0]
+    app, meters = _bg_app(monkeypatch, clock)
+    scheduled = []
+    import main as main_module
+    monkeypatch.setattr(main_module.QTimer, "singleShot", lambda ms, fn: scheduled.append(fn))
+    app.shell.isVisible.return_value = False
+    app._enter_background()
+    clock[0] += 3600.0                                   # an hour in the tray: ~60 ticks missed
+    app.shell.isVisible.return_value = True
+    app._leave_background()
+    assert app.search_win._activity_stale is True
+    assert app.admin_win._activity_stale is True
+    assert scheduled == [app.tracker_dump_win._start_periodic_resolve]   # one resolve pass
+
+    app._run_deferred_refreshes()                         # the restore's catch-up
+    app.search_win._on_activity_tick.assert_called_once()
+    assert app.search_win._activity_stale is False
+
+
+def test_leaving_background_waits_until_the_window_is_really_back(monkeypatch):
+    clock = [1000.0]
+    app, meters = _bg_app(monkeypatch, clock)
+    app.shell.isVisible.return_value = False
+    app._enter_background()
+    app._leave_background()                              # still hidden (e.g. showEvent while minimised)
+    assert meters == [True]
+    app.search_win._activity_refresh_timer.start.assert_not_called()
+
+
+def test_a_timer_already_stopped_when_hidden_stays_stopped(monkeypatch):
+    clock = [1000.0]
+    app, meters = _bg_app(monkeypatch, clock)
+    app.tracker_dump_win._resolve_timer.isActive.return_value = False   # tracker page not shown
+    app.shell.isVisible.return_value = False
+    app._enter_background()
+    clock[0] += 3600.0
+    app.shell.isVisible.return_value = True
+    app._leave_background()
+    app.tracker_dump_win._resolve_timer.stop.assert_not_called()
+    app.tracker_dump_win._resolve_timer.start.assert_not_called()
+
+
+def test_set_meters_background_drives_ui_lag_and_the_watchdog(monkeypatch):
+    from core import hang_watchdog, ui_lag
+    calls = []
+    monkeypatch.setattr(hang_watchdog, "set_background", lambda on: calls.append(("watchdog", on)))
+    monkeypatch.setattr(ui_lag, "pause", lambda: calls.append(("ui_lag", "pause")))
+    monkeypatch.setattr(ui_lag, "resume", lambda: calls.append(("ui_lag", "resume")))
+    app = _stub_app_with_windows()
+    app._set_meters_background(True)
+    app._set_meters_background(False)
+    assert calls == [("watchdog", True), ("ui_lag", "pause"), ("watchdog", False), ("ui_lag", "resume")]
+
+
+def test_hidden_trim_freezes_the_heap_and_restore_unfreezes_it(monkeypatch):
+    from core import memlog
+    calls = []
+    monkeypatch.setattr(memlog, "freeze_heap", lambda: calls.append("freeze"))
+    monkeypatch.setattr(memlog, "trim_working_set", lambda reason: calls.append("trim"))
+    monkeypatch.setattr(memlog, "unfreeze_heap", lambda: calls.append("unfreeze"))
+    import main as main_module
+    monkeypatch.setattr(main_module.QTimer, "singleShot", lambda ms, fn: None)
+    app = _stub_app_with_windows()
+    app._set_meters_background = lambda on: None
+    app._backup_scheduler = None
+
+    app._trim_if_idle("window minimised")          # window in use: nothing
+    assert calls == []
+    app.shell.isMinimized.return_value = True
+    app._trim_if_idle("window minimised")
+    assert calls == ["freeze", "trim"]             # freeze first, so the trim sticks
+
+    app.shell.isMinimized.return_value = False
+    app._on_window_restored()
+    assert calls[-1] == "unfreeze"
+
+
+def test_trim_ceiling_is_lower_while_the_heap_is_frozen(monkeypatch):
+    from core import memlog
+    app = _stub_app_with_windows()
+    monkeypatch.setattr(memlog, "heap_frozen", lambda: False)
+    assert app._trim_ceiling_mb() == memlog.TRIM_CEILING_MB
+    monkeypatch.setattr(memlog, "heap_frozen", lambda: True)
+    assert app._trim_ceiling_mb() == memlog.HIDDEN_TRIM_CEILING_MB

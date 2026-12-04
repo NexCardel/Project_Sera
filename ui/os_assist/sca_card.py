@@ -121,7 +121,7 @@ class ScaCard(DockCard):
             QPushButton#inject {{
                 padding: {px(9)}px {px(12)}px; font-size: {px(13)}px; font-weight: 700; color: #FFFFFF;
                 background: #2E9B5F; border: 1px solid #34B76D; border-radius: {px(8)}px;
-                font-family: 'Calibri';
+                font-family: 'Segoe UI';
             }}
             QPushButton#inject:hover {{ background: #34B76D; }}
         """

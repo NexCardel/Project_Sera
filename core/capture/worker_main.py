@@ -27,6 +27,7 @@ import traceback
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from core import resource_governor
 from core.capture import protocol
 
 BEAT_SEC = 0.5
@@ -153,6 +154,7 @@ class Worker:
                 self._originals.pop(s, None)
 
     def _beat_loop(self) -> None:
+        resource_governor.raise_current_thread()    # the process runs lowered; its heartbeat must not
         last_beat = 0.0
         while not self._stopping.is_set():
             now = self._clock()

@@ -172,8 +172,8 @@ TEXT_MODES = {
                   None, False, False),
 }
 
-APP_FONT_FAMILY = "Calibri"
-APP_FONT_PX = 14   # Calibri runs small; 14 px matches Segoe UI 13 px. A whole pixel size keeps glyphs on the grid
+APP_FONT_FAMILY = "Segoe UI"
+APP_FONT_PX = 13   # 10 pt was 13.33 px at 96 DPI; a whole pixel size keeps glyphs on the grid
 
 
 def read_text_rendering() -> str:
@@ -214,7 +214,7 @@ def platform_args(argv: list[str], mode: str, platform: str = sys.platform,
 
 
 def make_app_font(mode: str = TEXT_DEFAULT):
-    """The application-wide font: Calibri at a whole pixel size, hinted and anti-aliased per mode."""
+    """The application-wide font: Segoe UI at a whole pixel size, hinted and anti-aliased per mode."""
     from PySide6.QtGui import QFont
     _label, _sub, _engine, full_hinting, greyscale = TEXT_MODES.get(mode, TEXT_MODES[TEXT_DEFAULT])
     font = QFont(APP_FONT_FAMILY)

@@ -46,7 +46,7 @@ from ui.utils.ui_scale import choose_startup_scale, next_manual_value, read_sett
 from ui.utils.ui_scale import make_app_font, platform_args, read_text_rendering
 restrict_icon_fonts()
 from core.memlog import mark as memory_mark
-from core import startup_boost
+from core import resource_governor, startup_boost
 
 def _safe_qta_icon(icon_name, color=None):
     if qta is not None:
@@ -522,7 +522,14 @@ class SeraApp:
                     on_event=self.on_sync_engine_event,
                     shadow_apply=sync_shadow.make_shadow_apply(self.db, self.app_dir),
                     own_cert_pem=own_cert_pem,
+                    # Sync CPU blueprint Part B: the timer skips a PC whose beacon shows the
+                    # same data; a changed fingerprint goes out in an early beacon.
+                    peer_fingerprint=self.discovery_service.get_beacon_fingerprint,
+                    on_fingerprint_changed=self.discovery_service.send_beacon_soon,
+                    # Weaker PCs sync less often (core/resource_governor.py).
+                    interval=resource_governor.sync_interval(sync_engine.SYNC_INTERVAL_SECONDS),
                 )
+                self.discovery_service.fingerprint_fn = self.sync_engine.fingerprint
                 self._sync_engine_server = self.sync_transport.serve(
                     lambda session: sync_office.dispatch_session(session, self.app_dir, self.sync_engine),
                     host="0.0.0.0",
@@ -731,7 +738,9 @@ class SeraApp:
                                            self._trim_if_idle("start-up finished")))
         self._memory_timer = QTimer(self.app)
         self._memory_timer.timeout.connect(
-            lambda: sample_and_maybe_trim("running: periodic sample", may_trim=lambda: not self._window_in_use()))
+            lambda: sample_and_maybe_trim(
+                "running: periodic sample", may_trim=lambda: not self._window_in_use(),
+                ceiling_mb=self._trim_ceiling_mb, before_trim=self._freeze_heap_if_hidden))
         self._memory_timer.start(10 * 60_000)
         # A frozen window ("Not responding") writes every thread's stack to logs/hang.log.
         from core import hang_watchdog
@@ -740,6 +749,8 @@ class SeraApp:
         # tools/ui_lag_report.py. SERA_UI_LAG=off switches it off.
         from core import ui_lag
         ui_lag.start(self.app)
+        if not self._window_in_use():         # hidden before the meters existed: slow them now
+            self._set_meters_background(True)
 
         # Heavy historical repair/report work is intentionally deferred until
         # after the main window and extension listener are available.
@@ -2310,6 +2321,8 @@ class SeraApp:
             from ui.windows.client_detail_window import ClientDetailWindow
             self.detail_win = ClientDetailWindow(self.db, actor=self.actor)
             memory_mark("  window: client detail")
+            # the Filing status card reuses the grid's strips (built off the UI thread when stale)
+            self.detail_win.strips_provider = self.search_win
             self.detail_win.back_requested.connect(self._show_search_from_detail)
             # the panel's Edit and ⋯ menu run the same handlers as the All Clients grid
             self.detail_win.edit_requested.connect(self._open_client_editor)
@@ -2357,6 +2370,33 @@ class SeraApp:
             )
         return self.tracker_dump_win
 
+    # Retry delay when the tracker cannot be released yet (a dialog it opened is still on screen).
+    TRACKER_RELEASE_RETRY_MS = 5000
+
+    def _on_page_changed(self, _index: int) -> None:
+        """Leaving the Tracker Dump page frees it (and its full row list); the next open rebuilds it."""
+        win = getattr(self, "tracker_dump_win", None)
+        if win is not None and self.shell.content_area.currentWidget() is not win:
+            QTimer.singleShot(0, self._release_tracker_dump_win)
+
+    def _release_tracker_dump_win(self) -> None:
+        win = getattr(self, "tracker_dump_win", None)
+        if win is None or self.shell.content_area.currentWidget() is win:
+            return                            # already gone, or the user came back
+        if win.has_open_windows() or QApplication.activeModalWidget() is not None:
+            QTimer.singleShot(self.TRACKER_RELEASE_RETRY_MS, self._release_tracker_dump_win)
+            return
+        try:
+            self.shell.sidebar_collapsed_changed.disconnect(win.set_sidebar_collapsed)
+        except (RuntimeError, TypeError):
+            pass
+        win.release()
+        self.shell.content_area.removeWidget(win)
+        self.tracker_dump_win = None
+        getattr(self, "_deferred_refreshes", {}).pop("tracker_dump_win", None)
+        win.deleteLater()
+        memory_mark("  window: tracker dump released")
+
     def _build_ui(self):
         self._apply_theme()
         self.shell = AppShell()
@@ -2373,7 +2413,9 @@ class SeraApp:
         self._admin_mode_active = False
 
         self.shell.add_page(self.search_win)          # Index 0
-        self.shell.slide_panel.opened.connect(lambda: self.search_win.set_panel_open(True))
+        self.shell.content_area.currentChanged.connect(self._on_page_changed)
+        self.shell.slide_panel.opened.connect(
+            lambda: self.search_win.set_panel_open(True, self.shell.slide_panel.panel_width()))
         self.shell.slide_panel.closed.connect(lambda: self.search_win.set_panel_open(False))
 
         # Signals
@@ -2429,7 +2471,7 @@ class SeraApp:
         self.shell.setWindowTitle(f"Project Sera — Aman Associates — v{APP_VERSION}")
         self.shell.on_minimized_to_tray = self._on_window_put_away
         self.shell.on_restored = self._on_window_restored
-        self.shell.on_minimized = lambda: QTimer.singleShot(5_000, lambda: self._trim_if_idle("window minimised"))
+        self.shell.on_minimized = self._on_window_minimised
         self.shell.on_quit_requested = self._quit_application
         self._setup_system_tray()
         # Apply run_in_background setting so closeEvent behaves correctly from startup
@@ -2528,7 +2570,7 @@ class SeraApp:
                 border: 1px solid #2E9B5F;
                 border-radius: 6px;
                 padding: 6px;
-                font-family: 'Calibri', 'Segoe UI', Arial, sans-serif;
+                font-family: 'Segoe UI', Arial, sans-serif;
                 font-size: 13px;
             }
             QMenu::item {
@@ -2629,8 +2671,94 @@ class SeraApp:
             self._refresh_when_seen("detail_win", _reload_detail)
 
     def _on_window_restored(self) -> None:
+        if self._window_in_use():
+            from core import memlog
+            memlog.unfreeze_heap()            # frozen by the hidden-window trim (_trim_if_idle)
+        self._leave_background()
         # After the window has painted, so coming back from the tray is instant.
         QTimer.singleShot(0, self._run_deferred_refreshes)
+
+    # Repeating UI timers stopped while the window is minimised / in the tray: (window attribute,
+    # timer attribute, what a tick missed while hidden turns into on restore). "stale" marks the
+    # window's _activity_stale, which _run_deferred_refreshes catches up once; "resolve" runs one
+    # tracker SRPF re-resolve pass. Capture, sync, outbox and the other background jobs keep running.
+    _BACKGROUND_TIMERS = (
+        ("search_win", "_activity_refresh_timer", "stale"),
+        ("admin_win", "_activity_timer", "stale"),
+        ("tracker_dump_win", "_resolve_timer", "resolve"),
+    )
+
+    def _trim_ceiling_mb(self) -> float:
+        """Periodic trims while hidden: sooner once the heap is frozen (little comes back then)."""
+        from core import memlog
+        return memlog.HIDDEN_TRIM_CEILING_MB if memlog.heap_frozen() else memlog.TRIM_CEILING_MB
+
+    def _freeze_heap_if_hidden(self) -> None:
+        if not self._window_in_use():
+            from core import memlog
+            memlog.freeze_heap()
+
+    def _set_meters_background(self, on: bool) -> None:
+        """ui_lag pauses (nobody can feel lag in a hidden window); the freeze watchdog slows down."""
+        try:
+            from core import hang_watchdog, ui_lag
+            hang_watchdog.set_background(on)
+            (ui_lag.pause if on else ui_lag.resume)()
+        except Exception as e:
+            print(f"[UI] background meters: {e}")
+
+    def _enter_background(self) -> None:
+        """Window minimised or hidden to the tray: stop the UI-only work nobody can see (2026-12-03:
+        the UI-lag meter's 60 wake-ups a second were half of Sera's idle CPU while minimised)."""
+        if getattr(self, "_in_background", False):
+            return
+        self._in_background = True
+        self._set_meters_background(True)
+        import time as _time
+        now = _time.monotonic()
+        paused = {}
+        for win_name, timer_name, _catch_up in self._BACKGROUND_TIMERS:
+            timer = getattr(getattr(self, win_name, None), timer_name, None)
+            try:
+                if timer is not None and timer.isActive():
+                    paused[(win_name, timer_name)] = (now, max(0, timer.remainingTime()))
+                    timer.stop()
+            except RuntimeError:              # the window was deleted
+                pass
+        self._paused_ui_timers = paused
+
+    def _leave_background(self) -> None:
+        """Window back: restart what _enter_background stopped. A timer that would have fired while
+        hidden is caught up once (see _BACKGROUND_TIMERS), never once per missed tick."""
+        if not getattr(self, "_in_background", False) or not self._window_in_use():
+            return
+        self._in_background = False
+        self._set_meters_background(False)
+        import time as _time
+        now = _time.monotonic()
+        paused, self._paused_ui_timers = getattr(self, "_paused_ui_timers", {}), {}
+        for win_name, timer_name, catch_up in self._BACKGROUND_TIMERS:
+            if (win_name, timer_name) not in paused:
+                continue
+            win = getattr(self, win_name, None)
+            timer = getattr(win, timer_name, None)
+            if timer is None:
+                continue
+            since, remaining_ms = paused[(win_name, timer_name)]
+            try:
+                timer.start()
+                if (now - since) * 1000.0 < remaining_ms:
+                    continue                  # its tick was not due yet
+                if catch_up == "stale":
+                    win._activity_stale = True
+                elif catch_up == "resolve" and win.isVisible():
+                    QTimer.singleShot(0, win._start_periodic_resolve)
+            except RuntimeError:
+                pass
+
+    def _on_window_minimised(self) -> None:
+        self._enter_background()
+        QTimer.singleShot(5_000, lambda: self._trim_if_idle("window minimised"))
 
     def _run_deferred_refreshes(self) -> None:
         if not self._window_in_use():
@@ -2654,13 +2782,17 @@ class SeraApp:
         """Hand back touched-once memory, but only while nobody is looking at the window."""
         if self._window_in_use():
             return
-        from core.memlog import trim_working_set
+        from core.memlog import freeze_heap, trim_working_set
+        # Freeze first: otherwise the garbage collector's next full scan pages the whole trimmed
+        # heap back in within minutes (see core/memlog.freeze_heap). Undone on restore.
+        freeze_heap()
         trim_working_set(reason)
         if getattr(self, "_backup_scheduler", None):
             # Off the Qt thread: a due backup copies both databases, which froze the window.
             self._backup_scheduler.check_soon()
 
     def _on_window_put_away(self):
+        self._enter_background()
         self._show_tray_minimized_hint()
         QTimer.singleShot(5_000, lambda: self._trim_if_idle("hidden to the tray"))
 
@@ -2867,21 +2999,35 @@ class SeraApp:
         dialog.client_created.connect(self._refresh_all_screens)
         dialog.exec()
 
+    def _admin_action_allowed(self) -> bool:
+        """Edit, Services, Archive and Delete open or change the PIN-protected Manage Clients data.
+        The buttons are hidden outside admin mode; this check also stops any other path (a shortcut,
+        a stray signal) that reaches these handlers without the PIN."""
+        return bool(getattr(self, "_admin_mode_active", False))
+
     def _open_client_editor(self, client_id: int):
+        if not self._admin_action_allowed():
+            return
         admin = self._ensure_admin_win()
         if admin.open_client_editor(client_id):
             self.shell.set_current_page(admin)
             self.shell.slide_panel.slide_out()
 
     def _delete_client_from_search(self, client_id: int):
+        if not self._admin_action_allowed():
+            return
         self._ensure_admin_win().delete_client(client_id)
         self._refresh_all_screens()
 
     def _manage_client_services_from_search(self, client_id: int):
+        if not self._admin_action_allowed():
+            return
         self._ensure_admin_win().manage_client_services(client_id)
         self._refresh_all_screens()
 
     def _archive_client_from_search(self, client_id: int):
+        if not self._admin_action_allowed():
+            return
         client = self.db.get_client(client_id)
         if not client:
             return
@@ -3239,7 +3385,8 @@ class SeraApp:
     def _after_startup(self):
         """Once per launch: drop the logon priority boost, and keep the autostart entry right."""
         if startup_boost.launched_at_startup():
-            QTimer.singleShot(startup_boost.BOOST_SECONDS * 1000, startup_boost.restore_priority)
+            # The boost ends at this PC's own priority (below normal on a weak PC), not plain normal.
+            QTimer.singleShot(startup_boost.BOOST_SECONDS * 1000, resource_governor.settle_priority)
 
         def _repair():
             try:
@@ -3275,6 +3422,7 @@ if __name__ == "__main__":
         if not first_instance:
             sys.exit(0)     # Sera is already open in this session; the logon launch has nothing to add
         startup_boost.raise_priority()
+    resource_governor.apply_main(boosting=startup_boost.launched_at_startup())
     _setup_sync_log(APP_DIR)
     _setup_os_assist_log(APP_DIR)
     SeraApp().run()

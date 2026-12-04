@@ -284,7 +284,7 @@ class SmtiCard(DockCard):
             QPushButton#btn {{
                 padding: {px(10.5)}px {px(14)}px; border: 1px solid #1E4D34; border-radius: {px(9)}px;
                 background: #14281E; color: #E2F8EE;
-                font-family: 'Calibri'; font-size: {px(13)}px; font-weight: 700;
+                font-family: 'Segoe UI'; font-size: {px(13)}px; font-weight: 700;
             }}
             QPushButton#btn:hover {{ background: #1B3D2B; border-color: #2E9B5F; color: #FFFFFF; }}
             QPushButton#btn[state="primary"] {{ background: #2E9B5F; border-color: #34B76D; color: #FFFFFF; }}

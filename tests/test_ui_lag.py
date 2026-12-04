@@ -123,6 +123,63 @@ def test_report_ranks_causes_from_the_log():
     assert "ui/components/kit.py:3410 _fill < ui/windows/search_window.py:220 refresh" in text
 
 
+def test_paused_meter_stops_ticking_and_its_sampler_sleeps():
+    """Window minimised / in the tray: no timer ticks and no sampler wake-ups (2026-12-03: these 60
+    wake-ups a second were half of Sera's idle CPU while minimised)."""
+    lines = []
+    meter = ui_lag.UiLagMeter(write=lines.append, in_front=lambda: False)
+    meter.start(app)
+    try:
+        run_loop(200)
+        meter.pause()
+        assert meter.paused and not meter._timer.isActive()
+        run_loop(100)                                     # the sampler reaches its wait
+        with meter._lock:
+            ticks_before = len(meter._lates)
+        run_loop(400)
+        with meter._lock:
+            assert len(meter._lates) == ticks_before == 0    # the minute was flushed, nothing since
+        assert meter._thread.is_alive()
+    finally:
+        meter.stop()
+    meter._thread.join(2.0)
+    assert not meter._thread.is_alive()                   # stop() wakes a paused sampler
+
+
+def test_time_spent_paused_is_not_lag():
+    lines = []
+    meter = ui_lag.UiLagMeter(write=lines.append, in_front=lambda: True)
+    meter.start(app)
+    try:
+        run_loop(150)
+        meter.pause()
+        time.sleep(0.5)                                   # hidden: no ticks for half a second
+        meter.resume()
+        assert not meter.paused and meter._timer.isActive()
+        run_loop(400)
+        with meter._lock:
+            hitches = list(meter._hitches)
+            ticks = len(meter._lates)
+    finally:
+        meter.stop()
+    assert ticks >= 3
+    assert not [h for h in hitches if h.ms >= 250], [h.ms for h in hitches]
+
+
+def test_pause_and_resume_are_idempotent_and_module_helpers_never_raise(monkeypatch):
+    meter = ui_lag.UiLagMeter(write=lambda s: None, in_front=lambda: False)
+    meter.resume()                                        # not paused: nothing to do
+    assert not meter.paused
+    meter.pause()
+    meter.pause()
+    assert meter.paused
+    meter.resume()
+    assert not meter.paused
+    monkeypatch.setattr(ui_lag, "_meter", None)
+    ui_lag.pause()
+    ui_lag.resume()
+
+
 def test_off_switch(monkeypatch):
     monkeypatch.setenv("SERA_UI_LAG", "off")
     monkeypatch.setattr(ui_lag, "_meter", None)

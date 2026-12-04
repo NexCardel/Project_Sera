@@ -38,6 +38,7 @@ class SlidePanel(QFrame):
     def __init__(self, parent=None, width=KIT["w_panel"]):
         super().__init__(parent)
         self.target_width = width
+        self.default_width = width      # a widget with a PANEL_WIDTH attribute asks for its own
         self._is_open = False
         self._compact = None            # None: follow the parent's width until a mode is set
         self._auto_mode = WidthMode.WIDE
@@ -121,7 +122,16 @@ class SlidePanel(QFrame):
                 self._restyle()
         if self.is_compact():
             return parent_w
-        return min(self.target_width, parent_w)
+        width = self.target_width
+        if width > self.default_width:
+            # a wider panel (the client profile) never covers more than half the window, so the grid
+            # behind it stays usable on a small screen; it is never narrower than the default either
+            width = min(width, max(self.default_width, parent_w // 2))
+        return min(width, parent_w)
+
+    def panel_width(self) -> int:
+        """The width the panel has (or will have) at the parent's current size."""
+        return self._calc_panel_width(self.parent().width() if self.parent() else 0)
 
     def update_position(self):
         """Update geometry when parent resizes."""
@@ -153,6 +163,9 @@ class SlidePanel(QFrame):
 
         if persistent:
             widget._is_persistent_panel = True
+
+        wanted = getattr(widget, "PANEL_WIDTH", None)
+        self.target_width = int(wanted) if wanted else self.default_width
 
         if title:
             self.title_label.setText(title)

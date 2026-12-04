@@ -438,6 +438,16 @@ class UnifiedSettingsDialog(QDialog):
         from ui.dialogs.display_scale_dialog import DisplayScaleControl, TextRenderingControl
         display.add_row(DisplayScaleControl())
         display.add_row(TextRenderingControl())
+        # Per PC like the two above: saves on toggle (QSettings) and the sidebar pill follows at once.
+        from ui.components import kit as _kit
+        self.sync_pill_motion_check = Switch()
+        self.sync_pill_motion_check.setAccessibleName("Sync pill animations")
+        self.sync_pill_motion_check.setChecked(_kit.read_motion_pref())
+        self.sync_pill_motion_check.toggled.connect(_kit.write_motion_pref)
+        display.add_row(SettingRow("Sync pill animations",
+                                   "Motion on the sidebar's Auto-sync pill. This PC only; also off when "
+                                   "Windows animations are off.",
+                                   self.sync_pill_motion_check))
 
         secure = Card("Passwords and clipboard")
         self.mask_mode_combo = Select()

@@ -619,7 +619,10 @@ class SeraSyncDialog(QDialog):
                     # (P3-5 deviation 9), so a peer that always dials us shows stale/"never"
                     # there while peer_status()'s last_ok is current -- prefer it when we have
                     # it (P3-8 review, item 6).
-                    engine_last_ok = peer_status.get(dev_id, {}).get("last_ok")
+                    # A timer round that skipped the PC because its beacon showed the same data
+                    # (sync CPU blueprint B2) confirms it was in sync at that moment too.
+                    st = peer_status.get(dev_id, {})
+                    engine_last_ok = max(st.get("last_ok") or 0.0, st.get("in_sync_at") or 0.0)
                     if engine_last_ok:
                         # Same format as the address book's local_ok_at (UTC, "...Z") -- P3-8b
                         # fix (c): the two sources used to mix a naive-local-time stamp here
@@ -1502,7 +1505,13 @@ class SeraSyncDialog(QDialog):
             c_cnt = peer.get("client_count", 0)
             t_cnt = peer.get("tracker_count", 0)
             item5 = self.table.item(r_idx, 5) or QTableWidgetItem()
-            item5.setText(f"{c_cnt} CLI | {t_cnt} Dumps")
+            # The counts refresh every few minutes (sync CPU blueprint A1): say when they were taken.
+            counted_at = peer.get("counted_at")
+            counted = ""
+            if counted_at:
+                import time as _time
+                counted = " · " + _time.strftime("%H:%M", _time.localtime(counted_at))
+            item5.setText(f"{c_cnt} CLI | {t_cnt} Dumps{counted}")
             if not self.table.item(r_idx, 5): self.table.setItem(r_idx, 5, item5)
 
             # 6: Status (a pill: emerald Normal, amber when the office key differs)
@@ -1519,7 +1528,8 @@ class SeraSyncDialog(QDialog):
 
             # Every fact in the row's tooltip, so an elided or hidden column loses nothing.
             facts = (f"{item0.text()} · {item1.text()}\nIP {item2.text()} · Version {item3.text()}\n"
-                     f"Database changed {item4.text()}\nClients / dumps {c_cnt} / {t_cnt}\n{item6.text()}")
+                     f"Database changed {item4.text()}\nClients / dumps {c_cnt} / {t_cnt}"
+                     f"{(' (counted at' + counted[2:] + ')') if counted else ''}\n{item6.text()}")
             for item in (item0, item1, item2, item3, item4, item5, item6):
                 item.setToolTip(facts)
 

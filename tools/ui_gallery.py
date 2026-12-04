@@ -163,6 +163,17 @@ def primitives_page():
     text.set_swatch(TOKENS["info"])
     _row(grid, r, "LabelledAction swatch", [fill, text])
     r += 1
+    kit.MOTION = False                      # a still gallery shows each state's end frame
+    pills = []
+    for state, label in (("idle", "Auto-sync active"), ("syncing", "Syncing LAN mesh…"),
+                         ("sent", "Synced 2/3 PCs · 14:05"), ("received", "Live sync · 14:06")):
+        pill = kit.SyncPill(label)
+        pill.set_state(state)
+        pill.setFixedWidth(200)
+        pills.append(pill)
+    kit.MOTION = None
+    _row(grid, r, "SyncPill states", pills)
+    r += 1
     icons = []
     for variant in kit.IconButton.VARIANTS:
         icons.append(kit.IconButton("mdi.refresh", f"Refresh ({variant})", variant=variant))

@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QScrollArea
 )
 
-from ui.components.kit import IconButton, LabelledAction, NavItem, NavLabel, Switch, dot_icon, sidebar_qss
+from ui.components.kit import IconButton, NavItem, NavLabel, Switch, SyncPill, sidebar_qss
 from ui.utils.tokens import KIT, TOKENS
 
 SIDEBAR_WIDTH = TOKENS["w_side"]
@@ -244,8 +244,8 @@ class Sidebar(QFrame):
         self._pad_row(self.profile_row)
         self.main_layout.addSpacing(8)
 
-        self.sync_status_badge = LabelledAction(
-            _SYNC_IDLE_TEXT, variant="soft", sm=True, icon=dot_icon("ok"),
+        self.sync_status_badge = SyncPill(
+            _SYNC_IDLE_TEXT,
             tooltip="Sera LAN Mesh • Live Link Active\nClick to Broadcast Sync with LAN Peers")
         self.sync_status_badge.setObjectName("SyncDeckPill")
         self.sync_status_badge.clicked.connect(self._on_sync_pill_clicked)
@@ -264,8 +264,7 @@ class Sidebar(QFrame):
 
     def _show_sync_state(self, state: str, text: str, tooltip: str = "", hold_ms: int = 0):
         """The pill shows `text` in the emerald fill (syncing / received) or the soft idle look for hold_ms."""
-        self.sync_status_badge.set_variant("soft" if state == "idle" else "primary")
-        self.sync_status_badge.setText(text)
+        self.sync_status_badge.set_state(state, text)
         if state != "idle":
             self.sync_status_badge.setToolTip(tooltip or text)
             self._sync_timer.start(hold_ms)
@@ -283,7 +282,7 @@ class Sidebar(QFrame):
         import datetime
         now = datetime.datetime.now()
         target_str = f"{count}/{total} PCs" if total > 1 else f"{count} PC"
-        self._show_sync_state("syncing", f"Synced {target_str} · {now:%H:%M}",
+        self._show_sync_state("sent", f"Synced {target_str} · {now:%H:%M}",
                               f"Synced {target_str} at {now:%H:%M:%S}", hold_ms=3500)
 
     def notify_sync_received(self, sender_username: str, sender_host: str):

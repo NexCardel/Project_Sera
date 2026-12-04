@@ -14,6 +14,7 @@ rolling to memory.log.1). Costs one Windows call per line. Never raises.
 """
 
 import ctypes
+import gc
 import os
 import time
 from contextlib import contextmanager
@@ -76,6 +77,43 @@ def snapshot() -> Optional[Tuple[float, float, float]]:
 
 TRIM_CEILING_MB = 120.0         # periodic samples trim only when the working set is above this
                                 # (the app settles at ~55 MB after a trim; measured 2026-09-21)
+HIDDEN_TRIM_CEILING_MB = 40.0   # the same while the window is minimised / in the tray and the
+                                # heap is frozen (freeze_heap): little comes back, so trim sooner
+
+_heap_frozen = False
+
+
+def freeze_heap() -> None:
+    """Window hidden: collect garbage once, then move every Python object that exists now out of the
+    garbage collector's sight (gc.freeze). Without this, the collector's periodic full scans - set
+    off by the capture and sync work that keeps running while hidden - touch every object, and
+    Windows pages the whole trimmed heap straight back in: 2 MB after a minimise trim, 76 MB four
+    minutes later (memory.log, 2026-12-03); a probe went 2 MB -> 215 MB, and stayed at 5 MB frozen.
+    Objects made while hidden are still collected; reference counting is unaffected. Calling it
+    again (a later trim while still hidden) freezes what was made since. Never raises."""
+    global _heap_frozen
+    try:
+        gc.collect()
+        gc.freeze()
+        _heap_frozen = True
+    except Exception:
+        pass
+
+
+def unfreeze_heap() -> None:
+    """Window back in use: the frozen objects go back to the collector's oldest generation. Never raises."""
+    global _heap_frozen
+    if not _heap_frozen:
+        return
+    try:
+        gc.unfreeze()
+    except Exception:
+        pass
+    _heap_frozen = False
+
+
+def heap_frozen() -> bool:
+    return _heap_frozen
 
 
 def trim_working_set(reason: str) -> Optional[float]:
@@ -103,16 +141,25 @@ def trim_working_set(reason: str) -> Optional[float]:
     return before[0] - after[0]
 
 
-def sample_and_maybe_trim(stage: str, may_trim=lambda: True) -> None:
+def sample_and_maybe_trim(stage: str, may_trim=lambda: True, ceiling_mb: Optional[float] = None,
+                          before_trim=None) -> None:
     """A periodic sample; trims only when the working set is above TRIM_CEILING_MB (a heavy
     one-off such as an Excel export) AND may_trim() - the app passes "the window is not in use":
     a trim drops the working set to ~2 MB and the next click pages it all back in, which is
     felt as a slow screen (reported 2026-09-22). Not "growth since the last trim": normal use
-    pages ~50 MB straight back in, so that rule trimmed every 10 min for nothing."""
+    pages ~50 MB straight back in, so that rule trimmed every 10 min for nothing.
+    ceiling_mb (default TRIM_CEILING_MB) may be a callable, read at sample time; before_trim runs
+    just before a trim (the app re-freezes the heap there)."""
     mark(stage)
     snap = snapshot()
-    if snap and snap[0] >= TRIM_CEILING_MB and may_trim():
-        trim_working_set(f"working set {snap[0]:.0f} MB, above {TRIM_CEILING_MB:.0f} MB")
+    ceiling = ceiling_mb() if callable(ceiling_mb) else (ceiling_mb or TRIM_CEILING_MB)
+    if snap and snap[0] >= ceiling and may_trim():
+        if before_trim is not None:
+            try:
+                before_trim()
+            except Exception:
+                pass
+        trim_working_set(f"working set {snap[0]:.0f} MB, above {ceiling:.0f} MB")
 
 
 SLOW_MS = 150.0     # a screen switch slower than this is felt - log it
