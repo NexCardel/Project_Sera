@@ -1,6 +1,6 @@
 # Sera Sync — Lean Sync — blueprint
 
-**Status:** Phases 0, 1 and 3 built on branch `sync-lean` (2026-12-04; hub routing off by default); Phase 2 awaits G0 approval; Phase 4 awaits the P0 measurement. See §9a.
+**Status:** Phases 0, 1 and 3 built on branch `sync-lean` (2026-12-04; hub routing off by default); Phase 2: G0 approved, gatekeeper steps 1–2 built (steps 3–5 to do); Phase 4 awaits the P0 measurement. See §9a.
 Written from a design conversation with the user the same day, on top of
 [sync-low-resource-architecture.md](sync-low-resource-architecture.md) (the report, its review notes §6
 and extra recommendations §7) and [sync-cpu-blueprint.md](sync-cpu-blueprint.md) (Parts A–E, built).
@@ -438,13 +438,14 @@ Built by Opus on the same branch, 2026-12-04 (Tier 2 and Tier 3):
 | Q1 | Built for office-mode PCs | `sync_status.SyncStatusHub` replaces `SyncPeerService` (activity log, network warning, devices list from v3 beacons, manual peers into `DiscoveryService.manual_destinations`, reloaded when `app_settings` syncs); discovery listens itself. First-run Join office never used the legacy service (it uses `sync_pairing`), and the legacy `fetch_snapshot` refuses office-mode PCs anyway. A legacy-key PC keeps the old service (it has no v3). The devices table now shows "—" for the client/dump counts (v3 beacons do not carry them). `SUDR/main.py` (a frozen old copy the app does not import, docv2/development.md) only lost its second full rebuild after a live sync, as this section says; its own `SyncPeerService` stays, since it is that copy's only sync. Off: `SeraApp.LEAN_RETIRE_PEER_SERVICE` |
 | H2/H3 | Built, **off by default** | `sync_hub.py`. Election + stickiness + "the lower of two announced hubs steps down" (needed: a PC that starts before hearing anyone would otherwise keep itself as hub). Spokes dial/poke the hub (+ older builds, + another hub); fallback to mesh after 60 s of hub failure; the hub pokes everyone after receiving. Beacon field `hub`. Office setting `sync_topology` defaults to `mesh` until tried on the office network; switched in the Sera Sync panel (Sync status tab, "Sync routing": stored office-wide, applied at once through `HubPolicy.reload()`, other PCs reload it when `app_settings` syncs in). The six harness cases (election agreement, handover, hub killed, partition and heal, older build, laptop on battery) run on real engines in `tests/test_lean_h3_hub_harness.py` |
 | P2 / P3 | Built | `sera_payload()` SQL function (the codec) on every rawPayload.db connection; every SQL read of `raw_payload_json` (SELECT, LIKE, json_extract) uses it, enforced by `tests/test_lean_p2_codec_readers.py`, which also packs every row and compares the readers |
-| G0 | Note written, **awaiting approval** | [sync-lean-g0-gatekeeper-design.md](sync-lean-g0-gatekeeper-design.md) |
+| G0 | Approved 2026-12-04 | [sync-lean-g0-gatekeeper-design.md](sync-lean-g0-gatekeeper-design.md); answers: design as written, the full rebuild is chunked (a reader may briefly see half-rebuilt containers), steps 1–2 together |
+| G steps 1–2 | Built | `sera_db/gatekeeper.py`: one writer thread per database with supervisor; sealing (after-commit seal queued, 0.25 s wait as before) and sync apply run on it. Details in the G0 note §6. Off: `database.LEAN_GATEKEEPER` |
 
 Not built, and why:
 
 | Part | Gate |
 |---|---|
-| G | Needs the G0 note approved (§4) |
+| G steps 3–5 | Approved, not built yet: `sera_db` mixins onto `db.write` + read pool (one module at a time), the guard test, measurements |
 | P4–P7 + wire compression (`PROTO = 4`) | P0 has not been run on the real database (needs the Admin PC with Sera closed); P4 needs every member on a v4 build; P5/P6 change the protocol and need multi-PC testing. P1–P3 (codec, readers) are ready for it |
 | K | Optional: only if `_sync_clock` measures large after Phases 0–3 |
 | S | Optional: decision gate after Phases 0–4 measurements on a 4 GB PC |

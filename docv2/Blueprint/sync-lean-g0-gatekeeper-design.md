@@ -1,6 +1,7 @@
 # Sera Sync — Lean Sync — G0: database gatekeeper design note
 
-**Status:** Proposed 2026-12-04, **awaiting the user's approval.** No gatekeeper code exists yet.
+**Status:** Proposed 2026-12-04, **approved by the user 2026-12-04** (answers in §5). Rollout steps 1–2
+built 2026-12-04 (§6); steps 3–5 to do.
 Part of [sync-lean-blueprint.md](sync-lean-blueprint.md) §4 (Phase 2). The blueprint says Phase 2 starts only
 after this note is approved.
 
@@ -93,7 +94,11 @@ removes lock fights **inside** the main app only, as the blueprint says (§4 ite
    factory that refuses writes when `LEAN_GATEKEEPER` is on, checked with `PRAGMA query_only`).
 5. Measure (§8 of the blueprint): RAM flat during sync, no `database is locked` in a busy hour.
 
-## 5. Questions for the user
+## 5. Questions for the user (answered 2026-12-04)
+
+Answers: (1) design approved as written; (2) option A: the full rebuild is chunked, a reader may
+briefly see half-rebuilt containers; (3) steps 1–2 in one PR, then one PR per step.
+
 
 1. **Approve the design** as above (writer per database, callers block, chunking, supervisor)?
 2. **Big-job chunking changes timing:** a full container rebuild becomes many small transactions, so a
@@ -102,3 +107,38 @@ removes lock fights **inside** the main app only, as the blueprint says (§4 ite
 3. **Rollout pace:** one PR per step in §4, or steps 1–2 together?
 
 **Off switch:** `LEAN_GATEKEEPER = False` sends writes straight to fresh connections, as today.
+
+## 6. Built (steps 1–2, 2026-12-04)
+
+- `sera_db/gatekeeper.py`: `Gatekeeper` / `Writer`. `write(name, fn)` (fn inside BEGIN IMMEDIATE …
+  COMMIT), `run(name, fn)` (fn runs its own transactions: the sealer and sync apply commit in
+  batches), `post(name, fn, key)` (queued, returns the job; a waiting job with the same key is reused).
+  Nesting inline; a raw job waiting on the master writer raises (master → raw only). Supervisor as in
+  §3 item 4: the dying thread drops its connection and answers its job with `DatabaseError`; the
+  next job (or a job already waiting) starts a new thread; after three restarts in five minutes the
+  next death stops the writer (`WriterStopped`, "Restart Sera").
+- `SeraDatabase` (`database.py`): the writers start on first use (sealing or applying, so legacy
+  PCs and sync mode off never start them). Writer connections: autocommit, foreign keys on,
+  `cache_size = -2000`; rawPayload.db's has `sera_payload()`.
+  - `seal_pending` runs each seal on that database's writer (`sync_capture.seal(..., conn=)`).
+  - The after-commit seal is **queued** on the writer; the committing thread waits up to
+    `AFTER_COMMIT_SEAL_WAIT` (0.25 s, the old lock wait) for it to start, then until it finishes,
+    so a write returns sealed, as before (a 1,200-row write needs more than 0.25 s to seal). A
+    writer busy for longer keeps the seal queued and runs it next instead of the old "deferred"
+    timeout. The seal listener and timing callback run
+    on the writer after the seal commits.
+  - `apply_changes` / `retry_parked_changes` run `sync_apply.apply_batch(..., conn=)` on the writer.
+    `run_raw_repoints` is split into `repoint_jobs` / `repoint_raw` / `repoint_done`, each a separate
+    writer job (master, raw, master: never nested).
+  - `flush_writes()` waits for every job queued before it; `close()` stops the writers and closes
+    their connections (a file restore must close the database first: the writers keep the WAL open).
+  - `set_writer_event_callback(fn)`: `main.py` shows "restarted" as a warning and "stopped" as an
+    error in the app's alert bar. The sync pill has only idle/syncing/sent/received states, so the
+    alert bar is used instead of a new pill state.
+- Off: `database.LEAN_GATEKEEPER = False` (seals and applies on private connections, as before).
+- Tests: `tests/test_lean_g_gatekeeper.py` (result and error hand-back, order, nesting, master → raw
+  rule, restart, stop after the limit, restarts spread over time, post de-duplication, a busy writer
+  never losing a seal, the off switch).
+
+Still to do: step 3 (`sera_db` mixins move to `db.write` + the read pool), step 4 (the guard test),
+step 5 (measurements). The `mmap_size` check (§3 item 8) goes with step 3.

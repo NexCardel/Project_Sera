@@ -530,7 +530,7 @@ def record_seq_mark(path: Optional[str], stream: str, seq: int) -> None:
 def seal(db_path: str, hex_key: str, db_name: str, *, master_path: Optional[str] = None,
          get_signer: Optional[Callable[[], object]] = None, now_ms: Optional[int] = None,
          timeout: float = 5.0, batch_rows: int = SEAL_BATCH_ROWS,
-         seq_state: Optional[str] = None) -> SealResult:
+         seq_state: Optional[str] = None, conn=None) -> SealResult:
     """Seals ``_sync_pending`` of one DB file into ``_sync_changes`` (one transaction).
 
     ``master_path`` is needed for rawPayload.db (cross-DB FK translation, read-only).
@@ -541,8 +541,12 @@ def seal(db_path: str, hex_key: str, db_name: str, *, master_path: Optional[str]
     batch never holds the write lock for long.
     ``seq_state`` is the ``keys/sync_seq.json`` path (``seq_state_path``); numbering never goes
     below the mark recorded there, and the mark is raised after each committed batch.
+    ``conn``: an open autocommit connection to ``db_path`` to use (the Lean Sync G writer's);
+    it is left open. None opens a private one.
     """
-    conn = _open(db_path, hex_key, timeout)
+    own = conn is None
+    if own:
+        conn = _open(db_path, hex_key, timeout)
     gids = None
     try:
         if read_mode(conn) not in ACTIVE_MODES:
@@ -582,7 +586,8 @@ def seal(db_path: str, hex_key: str, db_name: str, *, master_path: Optional[str]
     finally:
         if gids is not None:
             gids.close()
-        conn.close()
+        if own:
+            conn.close()
 
 
 def _seal_in_transaction(conn, db_name, gids: _GidLookup, get_signer, now_ms,

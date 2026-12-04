@@ -122,7 +122,7 @@ def _restart(node):
     """What a restart does: nothing holds the DB open, the pending start is applied before the
     DB is opened again, then the app re-wires the engine."""
     node.db.set_seal_listener(None)
-    node._db = None
+    node.drop_db()
     outcome = sync_shadow.apply_pending_shadow_start(node.app_dir)
     _wire(node)
     return outcome
@@ -410,7 +410,7 @@ def test_start_up_swap_with_a_damaged_download_leaves_the_live_db_alone(cluster)
         f.write(b"\x00" * 64)
 
     b.db.set_seal_listener(None)
-    b._db = None
+    b.drop_db()
     with pytest.raises(sync_shadow.ShadowStartError):
         sync_shadow.apply_pending_shadow_start(b.app_dir)
     assert not sync_shadow.has_pending_shadow_start(b.app_dir)
@@ -510,7 +510,7 @@ def test_crash_after_the_files_moved_is_finished_at_the_next_start(cluster, monk
     plan = _request(b, admin, server)
     sync_shadow.stage_shadow_start(b.app_dir, plan)
     b.db.set_seal_listener(None)
-    b._db = None
+    b.drop_db()
 
     def _die(*a, **k):
         raise _Crash()
@@ -539,7 +539,7 @@ def test_crash_halfway_through_the_moves_is_put_back_at_the_next_start(cluster, 
     plan = _request(b, admin, server)
     sync_shadow.stage_shadow_start(b.app_dir, plan)
     b.db.set_seal_listener(None)
-    b._db = None
+    b.drop_db()
 
     real_replace = sync_shadow.os.replace
     shadow_dir = Path(b.app_dir) / sync_shadow.SHADOW_DIRNAME

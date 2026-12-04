@@ -589,6 +589,7 @@ class SeraApp:
                         target=sync_shadow.mirror_own_changes_to_replica, args=(self.db, self.app_dir),
                         name="shadow-mirror-catch-up", daemon=True).start()
                 self.db.set_seal_timing_callback(_seal_timing_cb)
+                self.db.set_writer_event_callback(self._on_db_writer_event)
                 # SDIS excavator: on its own timer, sends unsent capture files to the admin PC (or parks
                 # them with a live line in the sync panel); on the admin PC it checks what arrived.
                 from core.sdis.excavator import Excavator
@@ -3304,6 +3305,19 @@ class SeraApp:
     # callback SyncEngine's public API expects (P3-5 notes); P3-7 passes it in when the
     # engine is wired into the app. It runs on the engine's background thread.
     # ------------------------------------------------------------------
+
+    def _on_db_writer_event(self, what: str, which: str, why: str) -> None:
+        """Lean Sync G: a database writer restarted, or stopped after too many restarts (any
+        thread; the alert is shown on the GUI thread)."""
+        name = "the office database" if which == "master" else "the portal pages database"
+        if what == "stopped":
+            self.sync_bridge.engine_alert_signal.emit(
+                f"Sera stopped writing to {name} after repeated errors. Save nothing more and "
+                "restart Sera.", "error")
+        else:
+            self.sync_bridge.engine_alert_signal.emit(
+                f"Sera's writer for {name} restarted ({why}). Nothing was lost; if this keeps "
+                "happening, restart Sera.", "warning")
 
     def on_sync_engine_event(self, kind: str, info: dict):
         if kind == "catch_up_staged":
