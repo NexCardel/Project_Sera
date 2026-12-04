@@ -291,10 +291,29 @@ def get_hostnames(conn) -> dict:
 
 # ---------------------------------------------------------------- Address book (master.db)
 
+# Lean Sync Q2: counts every change to the address book made through this module, so a beacon
+# sender can keep the destinations in memory and read the database only after a change.
+_address_book_generation = 0
+_address_book_generation_lock = threading.Lock()
+
+
+def _bump_address_book_generation() -> None:
+    global _address_book_generation
+    with _address_book_generation_lock:
+        _address_book_generation += 1
+
+
+def address_book_generation() -> int:
+    return _address_book_generation
+
+
 @contextmanager
 def _transaction(conn):
     if getattr(conn, "in_transaction", False):
-        yield
+        try:
+            yield
+        finally:
+            _bump_address_book_generation()
         return
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -303,6 +322,7 @@ def _transaction(conn):
         conn.rollback()
         raise
     conn.commit()
+    _bump_address_book_generation()
 
 
 def ensure_address_book_table(conn) -> None:
@@ -881,6 +901,10 @@ class DiscoveryService:
         self._sightings_lock = threading.Lock()
         self._beacon_sightings: dict[str, dict] = {}
 
+        # Lean Sync Q2: address-book IPs kept in memory (see _address_book_ips).
+        self._ab_ips: set[str] | None = None
+        self._ab_generation = -1
+
         self._reply_lock = threading.Lock()
         self._unicast_reply_cooldown: dict[str, float] = {}
 
@@ -1139,6 +1163,28 @@ class DiscoveryService:
         t.start()
         self._threads.append(t)
 
+    def _address_book_ips(self) -> set[str]:
+        """IPs of every known address, from memory; reloaded from the database only after a change."""
+        generation = address_book_generation()
+        if self._ab_ips is not None and self._ab_generation == generation:
+            return self._ab_ips
+        worker_db = None
+        try:
+            worker_db = self._get_worker_db()
+            if not worker_db:
+                return self._ab_ips or set()
+            self._ab_ips = {ip for ip, _ in get_all_destinations(worker_db)}
+            self._ab_generation = generation
+        except Exception:
+            pass  # keep what we had; try again on the next beacon
+        finally:
+            if worker_db is not None and self.open_db and worker_db is not self.db_conn:
+                try:
+                    worker_db.close()
+                except Exception:
+                    pass
+        return self._ab_ips or set()
+
     def send_beacons_now(self):
         """Sends a beacon v3 datagram to broadcast and known unicast destinations."""
         if not self.office_tag and not self._pairing_open:
@@ -1185,21 +1231,11 @@ class DiscoveryService:
             for ip, b_port in self.manual_destinations:
                 destinations.add((ip, b_port))
 
-            # Database addresses specify (ip, sync_port) -> send to target's beacon_port
-            worker_db = self._get_worker_db()
-            if worker_db:
-                try:
-                    for ip, _ in get_all_destinations(worker_db):
-                        # Send to standard beacon port for that IP
-                        destinations.add((ip, self.beacon_port))
-                except Exception:
-                    pass
-                finally:
-                    if self.open_db and worker_db is not self.db_conn:
-                        try:
-                            worker_db.close()
-                        except Exception:
-                            pass
+            # Database addresses specify (ip, sync_port) -> send to target's beacon_port.
+            # Lean Sync Q2: kept in memory; the database is opened only when the address book
+            # has changed since the last read (or on the first beacon).
+            for ip in self._address_book_ips():
+                destinations.add((ip, self.beacon_port))
 
             own_ips = get_own_ips()
             for ip, port in destinations:
