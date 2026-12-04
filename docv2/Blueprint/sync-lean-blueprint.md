@@ -1,6 +1,6 @@
 # Sera Sync — Lean Sync — blueprint
 
-**Status:** Proposed 2026-12-04. Not built.
+**Status:** Phases 0, 1 and 3 built on branch `sync-lean` (2026-12-04; hub routing off by default); Phase 2 awaits G0 approval; Phase 4 awaits the P0 measurement. See §9a.
 Written from a design conversation with the user the same day, on top of
 [sync-low-resource-architecture.md](sync-low-resource-architecture.md) (the report, its review notes §6
 and extra recommendations §7) and [sync-cpu-blueprint.md](sync-cpu-blueprint.md) (Parts A–E, built).
@@ -428,8 +428,27 @@ Built by a Sonnet agent on branch `sync-lean`, 2026-12-04 (Tier 1 parts only; ea
 | P0 | Tool built, **not run** | `tools/payload_compression_probe.py` needs the real database; run it on the Admin PC with Sera closed |
 | P8 | Built | `tools/payload_inspect.py` |
 
-Not started (other tiers): L1, Q3, G0/G, H2/H3, P4-P7, K, S (Tier 3, Opus); L2 (waits for L1); Q1 and P2
-(Tier 2, Sonnet builds and Opus reviews; both wait for their dependencies).
+Built by Opus on the same branch, 2026-12-04 (Tier 2 and Tier 3):
+
+| Part | State | Notes |
+|---|---|---|
+| L1 | Built | `sera_db/tracker_facts.py`. Facts are kept fresh by **triggers on tracker_dump** (`lean_facts_ai/au/ad`), not by each write path, so every writer in every process counts. `re_resolve_tracker_dumps()` refolds stale rows + nearby rows + every row of their before/after containers in one write transaction; client edits are found by comparing a stored identity map (`tracker_identity_map`). Rows without facts, an old `FACTS_VERSION`, or more than 2,000 rows hand over to the full rebuild, which now also refills facts (so no separate backfill job is needed: the first sync after the update runs one full rebuild). Equality with the full rebuild tested on 24 random scenarios + edge cases. Step 7 (row keys in the `synced` event) was not needed: the stale flags already say what changed, including local edits. Step 9 is covered by P2/P3 below instead. Off: `core/ltt/monthly.LEAN_INCREMENTAL_REBUILD` |
+| L2 | Built (tracker window) | `TrackerDumpWindow.patch_rows`; dashboard / search still reload (they read master.db, not the containers). Off: `SeraApp.LEAN_PATCH_WINDOWS` |
+| Q3 | Built, with one change | `sync_capture.DataVersionWatcher`: `PRAGMA data_version` on kept-open connections every 5 s, seals only a DB another connection left pending rows in. No DB opens and no key setup while idle, and other processes' writes are still sealed within 5 s, so the loopback ping (step 2) was not needed. Engine fingerprint: on events + 60 s safety. `SAFETY_NET_SECONDS` stays 300 until a week in the office (step 4). Off: `sync_capture.LEAN_EVENT_SEAL`, `sync_engine.LEAN_EVENT_FINGERPRINT` |
+| Q1 | Built for office-mode PCs | `sync_status.SyncStatusHub` replaces `SyncPeerService` (activity log, network warning, devices list from v3 beacons, manual peers into `DiscoveryService.manual_destinations`, reloaded when `app_settings` syncs); discovery listens itself. First-run Join office never used the legacy service (it uses `sync_pairing`), and the legacy `fetch_snapshot` refuses office-mode PCs anyway. A legacy-key PC keeps the old service (it has no v3). The devices table now shows "—" for the client/dump counts (v3 beacons do not carry them). `SUDR/main.py` not changed. Off: `SeraApp.LEAN_RETIRE_PEER_SERVICE` |
+| H2/H3 | Built, **off by default** | `sync_hub.py`. Election + stickiness + "the lower of two announced hubs steps down" (needed: a PC that starts before hearing anyone would otherwise keep itself as hub). Spokes dial/poke the hub (+ older builds, + another hub); fallback to mesh after 60 s of hub failure; the hub pokes everyone after receiving. Beacon field `hub`. Office setting `sync_topology` defaults to `mesh` until the harness cases are run on the office network; there is no UI toggle yet |
+| P2 / P3 | Built | `sera_payload()` SQL function (the codec) on every rawPayload.db connection; every SQL read of `raw_payload_json` (SELECT, LIKE, json_extract) uses it, enforced by `tests/test_lean_p2_codec_readers.py`, which also packs every row and compares the readers |
+| G0 | Note written, **awaiting approval** | [sync-lean-g0-gatekeeper-design.md](sync-lean-g0-gatekeeper-design.md) |
+
+Not built, and why:
+
+| Part | Gate |
+|---|---|
+| G | Needs the G0 note approved (§4) |
+| P4–P7 + wire compression (`PROTO = 4`) | P0 has not been run on the real database (needs the Admin PC with Sera closed); P4 needs every member on a v4 build; P5/P6 change the protocol and need multi-PC testing. P1–P3 (codec, readers) are ready for it |
+| K | Optional: only if `_sync_clock` measures large after Phases 0–3 |
+| S | Optional: decision gate after Phases 0–4 measurements on a 4 GB PC |
+| Measurements | Busy baseline and the after-phase readings on the office PC (§8) are still to be taken by hand |
 
 ---
 

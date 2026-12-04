@@ -58,7 +58,8 @@ there; once a feature is built, the chapter it belongs to describes it as it is.
 | [Blueprint/attention-recommender-blueprint.md](Blueprint/attention-recommender-blueprint.md) | Sera Insights: the "needs attention" card under autofill cards, and the learning analytics behind it | Proposed 2026-11-28 |
 | [Blueprint/sync-cpu-blueprint.md](Blueprint/sync-cpu-blueprint.md) | Sera Sync low-CPU redesign: sync only when something changed, send each change once, no change-log scans | A–E built 2026-12-02 (C4 not needed yet) |
 | [Blueprint/sync-low-resource-architecture.md](Blueprint/sync-low-resource-architecture.md) | Sera Sync low-resource architecture report: single DB gatekeeper, dynamic star hub, compressed/split `rawPayload.db`, event-driven sync; review notes and extra recommendations (§6–7) | Proposed 2026-12-04 |
-| [Blueprint/sync-lean-blueprint.md](Blueprint/sync-lean-blueprint.md) | Lean Sync: the build plan from that report, phased by risk: incremental tracker rebuild, event-driven sync, DB gatekeeper, hub chosen by hardware and screen time, compressed portal pages (`PROTO = 4`); every drawback with its mitigation | Proposed 2026-12-04 |
+| [Blueprint/sync-lean-blueprint.md](Blueprint/sync-lean-blueprint.md) | Lean Sync: the build plan from that report, phased by risk: incremental tracker rebuild, event-driven sync, DB gatekeeper, hub chosen by hardware and screen time, compressed portal pages (`PROTO = 4`); every drawback with its mitigation | Phases 0, 1, 3 built 2026-12-04 (hub off by default); G awaits approval; P4+ awaits P0 |
+| [Blueprint/sync-lean-g0-gatekeeper-design.md](Blueprint/sync-lean-g0-gatekeeper-design.md) | Lean Sync G0: the database gatekeeper design (one writer per database, read pool, chunked big jobs, supervisor) and the list of every writer, for approval before Phase 2 | Awaiting approval 2026-12-04 |
 
 ## Reading order
 
