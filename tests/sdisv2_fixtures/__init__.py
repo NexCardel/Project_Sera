@@ -18,7 +18,7 @@ DATA = Path(tempfile.mkdtemp(prefix="sdisv2_tests_"))
 os.environ["SDISV2_DATA_DIR"] = str(DATA)
 
 REPO = Path(__file__).resolve().parents[2]
-CAPS_DIR = REPO / "docs" / "sdis_experiments" / "captures"
+CAPS_DIR = REPO / "docs" / "design" / "sdis_experiments" / "captures"
 ITR_CAPTURES = sorted(CAPS_DIR.glob("capture_*__eportal.incometax.gov.in_iec_foservices_dashboard_itrStatus.json"))
 ITR_COMPS = sorted(CAPS_DIR.glob("comp_*__eportal.incometax.gov.in_iec_foservices_dashboard_itrStatus.json"))
 ITR_LINK = "eportal.incometax.gov.in/iec/foservices#/dashboard/itrStatus"
