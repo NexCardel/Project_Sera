@@ -23,6 +23,7 @@ Long work (ingest, build all) runs as ONE background job at a time; the UI polls
   POST /api/link/ID/try               every field read from every capture (offline)
   POST /api/link/ID/import            a fields.json document
   GET  /api/link/ID/export?t=TOKEN    the link's fields.json, as a download
+  GET  /api/link/ID/ledger?front=&kind=&mask=1   the link's node ledger (ledger.py)
   GET  /api/fields?portal=ID          every field (of a portal)
   POST /api/ingest                    {paths: [...], recorder: bool, force: bool}  -> job
   POST /api/build                     {ids?: [...]} (default: every stale link)    -> job
@@ -196,6 +197,11 @@ def make_handler(cat: cat_mod.Catalog, token: str, port: int, mask_default: bool
             m = re.fullmatch(r"/api/link/(\d+)", path)
             if m:
                 self._json(cat.link_view(int(m.group(1)), (q.get("mask") or ["0"])[0] == "1"))
+                return
+            m = re.fullmatch(r"/api/link/(\d+)/ledger", path)
+            if m:
+                self._json(cat.ledger(int(m.group(1)), (q.get("front") or [None])[0], (q.get("kind") or [None])[0],
+                                      (q.get("mask") or ["0"])[0] == "1"))
                 return
             m = re.fullmatch(r"/api/link/(\d+)/export", path)
             if m:

@@ -90,6 +90,25 @@ _PAGE_MAP = {
 
 _SETTINGS_PAGES = {_P_GENERAL, _P_ACTIONS, _P_SCC, _P_MAIN_VIS, _P_QC, _P_ADMIN_VIS, _P_TRACKER, _P_SCK, _P_SCA}
 
+# Node mode (Sera Sync -> Settings, the admin PC editing one workstation): the pages that hold
+# per-node settings, and the control of each per-node key (sera_db.node_settings.NODE_KEYS).
+_NODE_PAGES = (_P_GENERAL, _P_ACTIONS, _P_SCA, _P_TRACKER)
+_NODE_KEY_CONTROLS = {
+    "theme": "theme_combo", "window_mode": "window_mode_combo", "mask_mode": "mask_mode_combo",
+    "mask_reveal_count": "reveal_count_spin", "clipboard_clear_seconds": "clipboard_spin",
+    "quick_copy_enabled": "quick_copy_check", "run_in_background": "run_in_bg_check",
+    "show_hide_btn_enabled": "show_hide_check",
+    "sca_enabled": "sca_check", "sca_action_mode": "sca_mode_combo", "sca_max_uses": "sca_max_uses_spin",
+    "sgt_mode": "sgt_mode_combo", "sgt_record_pages": "sgt_record_check", "sdis_record": "sdis_record_check",
+    "vsdc_hud_enabled": "vsdc_hud_check", "vsdc_enabled": "vsdc_check", "vsdc_x_enabled": "vsdc_x_check",
+    "vsdc247_enabled": "vsdc247_check", "vsdc247_verify": "vsdc247_verify_check",
+}
+# Rows on those pages that are about the PC the dialog runs on (QSettings, settings.ini, Windows
+# start-up) or the whole office: hidden in node mode, since they would not reach the node.
+_NODE_HIDDEN_CONTROLS = ("sync_pill_motion_check", "autostart_check", "arn_autofix_check",
+                         "assist_engine_combo")
+_LOCKED_TIP = "Set by the admin PC for this workstation (Sera Sync \u2192 Settings)."
+
 # Setting rows stack (title above control) when the page pane gets this narrow; the two limits leave
 # a gap so a pane sitting on the edge does not flip on every resize.
 _PANE_COMPACT_BELOW = 700
@@ -133,6 +152,10 @@ def _flag(col: dict, field: str) -> bool:
     return bool(col.get(field, _FLAG_DEFAULTS[field]))
 
 
+class _SkipLocal(Exception):
+    """Node mode: a step that only changes the PC the dialog runs on is skipped."""
+
+
 # ── Main Dialog ───────────────────────────────────────────────────────────────
 class UnifiedSettingsDialog(QDialog):
     toast_requested  = Signal(str, int)
@@ -140,13 +163,35 @@ class UnifiedSettingsDialog(QDialog):
     mcl_changed      = Signal()
     services_changed = Signal()
 
-    def __init__(self, db, actor: str = "Admin", page: str = "general", parent=None):
+    def __init__(self, db, actor: str = "Admin", page: str = "general", parent=None, node=None):
+        """`node` ({"device_id", "name"}) opens the dialog for one workstation (node mode): it shows
+        the per-node settings only, reads the office values with that node's overrides on top and
+        saves the node's overrides (sera_db/node_settings.py). Without it, the dialog edits the
+        office-wide settings, as before."""
         super().__init__(parent)
         self.db          = db
         self.actor       = actor
         self._start_page = page
+        self._node       = node
+        self._node_baseline = {}    # node mode: each per-node control's value as loaded
+        if node is not None:
+            from sera_db.node_settings import NodeSettingsView
+            self._settings = NodeSettingsView(db, node["device_id"])
+            self._locked = set()
+        else:
+            self._settings = db
+            # Keys the admin PC set for this PC itself: shown, but not editable or saved here
+            # (saving them would write this PC's values into the office-wide settings).
+            try:
+                own = db.own_node_overrides()
+            except Exception:
+                own = {}
+            self._locked = set(own) & set(_NODE_KEY_CONTROLS) if isinstance(own, dict) else set()
 
-        self.setWindowTitle("Settings — Project Sera")
+        if node is not None:
+            self.setWindowTitle(f"Settings \u2014 {self._node_name()}")
+        else:
+            self.setWindowTitle("Settings — Project Sera")
         self.setObjectName("UnifiedSettings")
         self.setModal(True)
         self.resize(1060, 680)
@@ -206,10 +251,16 @@ class UnifiedSettingsDialog(QDialog):
         # before the dialog could show); each other page is built, loaded and added to the
         # dirty-tracking baseline the first time it is visited - see _on_page_built.
         target_page = _PAGE_MAP.get(self._start_page, _P_GENERAL)
+        if self._node is not None and target_page not in _NODE_PAGES:
+            target_page = _P_GENERAL
         self._switch_page(target_page)
         self._load_settings()
         self._initial_state = self._capture_state()
         self._update_save_btn_state()
+
+    def _node_name(self) -> str:
+        node = self._node or {}
+        return str(node.get("name") or node.get("device_id") or "workstation")
 
     def set_page(self, page):
         self._start_page = page
@@ -223,6 +274,9 @@ class UnifiedSettingsDialog(QDialog):
         """A page was just built: load its controls and treat their loaded values as 'unchanged'
         - without touching what the user may have changed on pages already built."""
         self._load_settings()
+        if self._node is not None:
+            for key, value in self._node_values().items():
+                self._node_baseline.setdefault(key, value)
         if self._initial_state is None:
             return
         for key, value in self._capture_state().items():
@@ -239,7 +293,13 @@ class UnifiedSettingsDialog(QDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
 
-        self._frame = DialogFrame("Settings", "Project Sera \u00b7 this PC", self, icon="mdi.cog", full=True)
+        if self._node is not None:
+            self._frame = DialogFrame(
+                f"Settings \u2014 {self._node_name()}",
+                "This workstation only \u00b7 a setting left as the admin PC has it follows the admin PC",
+                self, icon="mdi.laptop", full=True)
+        else:
+            self._frame = DialogFrame("Settings", "Project Sera \u00b7 this PC", self, icon="mdi.cog", full=True)
         self._frame.closeRequested.connect(self.reject)
         outer.addWidget(self._frame)
 
@@ -310,6 +370,8 @@ class UnifiedSettingsDialog(QDialog):
             self._nav_groups.append((lbl, []))
 
         def _item(icon, label, page_idx):
+            if self._node is not None and page_idx not in _NODE_PAGES:
+                return
             it = NavItem(label, icon=icon)
             it.clicked.connect(lambda _checked=False, idx=page_idx: self._switch_page(idx))
             self._nav_layout.addWidget(it)
@@ -339,12 +401,20 @@ class UnifiedSettingsDialog(QDialog):
         _item("mdi.database-arrow-up",      "Backup & Restore",   _P_BACKUP)
         _item("mdi.delete-sweep-outline",   "Purge Duplicates",   _P_PURGE)
 
+        for label, items in self._nav_groups:
+            if not items:
+                label.setVisible(False)
         self._nav_layout.addStretch()
         scroll.setWidget(nav_w)
         v.addWidget(scroll, 1)
         return panel
 
     def _build_footer(self):
+        if self._node is not None:
+            btn_reset = self._frame.add_action(
+                "Reset to admin PC's settings", icon="mdi.restore",
+                tooltip="Removes every setting made for this workstation; it then follows the admin PC.")
+            btn_reset.clicked.connect(self._on_reset_node)
         btn_close = self._frame.add_action("Close", icon="mdi.close")
         btn_close.clicked.connect(self.reject)
         self._btn_save = self._frame.add_action(
@@ -359,6 +429,7 @@ class UnifiedSettingsDialog(QDialog):
                 widget = builder()
                 self._page_widgets[page_idx] = widget
                 self._stack.addWidget(widget)
+                self._adapt_page(widget)
                 if page_idx in _SETTINGS_PAGES:
                     self._on_page_built()
 
@@ -371,6 +442,91 @@ class UnifiedSettingsDialog(QDialog):
             item.set_active(idx == page_idx)
         if self._btn_save:
             self._btn_save.setVisible(page_idx in _SETTINGS_PAGES)
+
+    @staticmethod
+    def _ancestor(widget, cls):
+        w = widget.parentWidget() if widget is not None else None
+        while w is not None and not isinstance(w, cls):
+            w = w.parentWidget()
+        return w
+
+    def _adapt_page(self, page):
+        """Node mode: hide what does not apply to a workstation edited from here. Otherwise: lock
+        the controls of keys the admin PC set for this PC itself."""
+        if self._node is not None:
+            for name in _NODE_HIDDEN_CONTROLS:
+                row = self._ancestor(getattr(self, name, None), SettingRow)
+                if row is not None and self._ancestor(row, QScrollArea) is page:
+                    row.setVisible(False)
+            try:
+                from ui.dialogs.display_scale_dialog import DisplayScaleControl, TextRenderingControl
+                for ctl in page.findChildren(DisplayScaleControl) + page.findChildren(TextRenderingControl):
+                    ctl.setVisible(False)
+            except Exception:
+                pass
+            # Office-wide cards: the services' UID pages (SCA) and every PC's capture health (Tracker).
+            for name in ("health_sync_spin",):
+                card = self._ancestor(getattr(self, name, None), Card)
+                if card is not None and self._ancestor(card, QScrollArea) is page:
+                    card.setVisible(False)
+            edits = getattr(self, "_sca_uid_edits", None) or {}
+            if edits:
+                card = self._ancestor(next(iter(edits.values())), Card)
+                if card is not None and self._ancestor(card, QScrollArea) is page:
+                    card.setVisible(False)
+            return
+        for key in self._locked:
+            ctl = getattr(self, _NODE_KEY_CONTROLS[key], None)
+            if ctl is not None and self._ancestor(ctl, QScrollArea) is page:
+                ctl.setEnabled(False)
+                ctl.setToolTip(_LOCKED_TIP)
+                row = self._ancestor(ctl, SettingRow)
+                if row is not None:
+                    row.setToolTip(_LOCKED_TIP)
+
+    def _node_values(self) -> dict:
+        """{per-node key: value as it would be saved} for every built per-node control."""
+        values = {}
+        for key, name in _NODE_KEY_CONTROLS.items():
+            ctl = getattr(self, name, None)
+            if ctl is None:
+                continue
+            if hasattr(ctl, "currentData"):
+                value = ctl.currentData()
+            elif hasattr(ctl, "value"):
+                value = ctl.value()
+            else:
+                value = "1" if ctl.isChecked() else "0"
+            values[key] = "" if value is None else str(value)
+        return values
+
+    def _on_reset_node(self):
+        if self._node is None:
+            return
+        n = len(self._settings.overrides())
+        if n == 0:
+            MessageBox.information(self, "Reset workstation settings",
+                                   f"{self._node_name()} already follows the admin PC's settings.")
+            return
+        if MessageBox.question(
+                self, "Reset workstation settings",
+                f"Remove the {n} setting(s) made for {self._node_name()}?\n\n"
+                "It then uses the admin PC's settings again.",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
+        try:
+            self._settings.clear()
+            self.db.log_action(self.actor, "update_settings",
+                               detail=f"Reset workstation settings: {self._node_name()}")
+        except Exception as e:
+            MessageBox.critical(self, "Reset workstation settings", str(e))
+            return
+        self._load_settings(force=True)
+        self._node_baseline = self._node_values()
+        self._initial_state = self._capture_state()
+        self._update_save_btn_state()
+        self.toast_requested.emit(f"{self._node_name()} follows the admin PC again.", 3000)
+        self.settings_saved.emit()
 
     def _filter_nav(self, text: str):
         text = text.strip().lower()
@@ -1530,7 +1686,7 @@ class UnifiedSettingsDialog(QDialog):
 
     def _load_settings(self, force: bool = False):
         # one database connection for all ~30 reads (each get_setting opened its own, ~8 ms)
-        snapshot = self.db.get_all_settings()
+        snapshot = self._settings.get_all_settings()
         g = lambda key, default=None: snapshot.get(key, default)
         def _set(combo: QComboBox, val: str):
             idx = combo.findData(val)
@@ -1624,6 +1780,7 @@ class UnifiedSettingsDialog(QDialog):
 
     #── Save settings ─────────────────────────────────────────────────────────
     def _on_save_settings(self):
+        node_mode = self._node is not None
         try:
             bulk_settings = {}
             autostart_message = ""
@@ -1640,6 +1797,8 @@ class UnifiedSettingsDialog(QDialog):
                 bulk_settings["arn_autofix_enabled"]        = b(self.arn_autofix_check)
 
                 try:
+                    if node_mode:
+                        raise _SkipLocal
                     from ui.utils import autostart
                     want = self.autostart_check.isChecked()
                     # Only touch Windows when the box changed, so every Save is not a registry write.
@@ -1650,6 +1809,8 @@ class UnifiedSettingsDialog(QDialog):
                             self.autostart_check.blockSignals(True)
                             self.autostart_check.setChecked(autostart.is_autostart_enabled())
                             self.autostart_check.blockSignals(False)
+                except _SkipLocal:
+                    pass
                 except Exception as exc:
                     autostart_message = f"Start at logon could not be changed: {exc}"
 
@@ -1658,6 +1819,8 @@ class UnifiedSettingsDialog(QDialog):
                 bulk_settings["sca_action_mode"]            = self.sca_mode_combo.currentData() or "autofill"
                 bulk_settings["sca_max_uses"]               = str(self.sca_max_uses_spin.value())
                 try:
+                    if node_mode:
+                        raise _SkipLocal
                     old_links = {x["id"]: str(x.get("uid_page_link") or "").strip() for x in self.db.get_services()}
                     self.db.set_service_uid_page_links({i: e.text() for i, e in self._sca_uid_edits.items()})
                     for i, e in self._sca_uid_edits.items():
@@ -1667,7 +1830,7 @@ class UnifiedSettingsDialog(QDialog):
                 except Exception:
                     pass
 
-            if hasattr(self, "theme_combo") or hasattr(self, "sca_check"):
+            if not node_mode and (hasattr(self, "theme_combo") or hasattr(self, "sca_check")):
                 # One push covers both pages; whichever page was never opened falls back to the saved value.
                 try:
                     from automation import update_extension_settings
@@ -1727,15 +1890,16 @@ class UnifiedSettingsDialog(QDialog):
                 loaded = getattr(self, "_sck_links_loaded", {})
                 for sid, (login_edit, dash_edit) in getattr(self, "sck_link_edits", {}).items():
                     now = (login_edit.text().strip(), dash_edit.text().strip())
-                    if loaded.get(sid) != now:
+                    if loaded.get(sid) != now and not node_mode:
                         self.db.update_service_links(sid, now[0], now[1])
                         loaded[sid] = now
                 self._sck_links_loaded = loaded
 
             if hasattr(self, "show_hide_check"):
                 bulk_settings["show_hide_btn_enabled"]      = b(self.show_hide_check)
-                import automation
-                automation.set_assist_engine(self.assist_engine_combo.currentData())
+                if not node_mode:
+                    import automation
+                    automation.set_assist_engine(self.assist_engine_combo.currentData())
 
 
             if hasattr(self, "vsdc_check"):
@@ -1750,23 +1914,40 @@ class UnifiedSettingsDialog(QDialog):
                 bulk_settings["sdis_record"] = b(self.sdis_record_check)
                 bulk_settings["capture_health_sync_min"] = str(self.health_sync_spin.value())
 
-            if hasattr(self.db, "set_settings_bulk"):
-                self.db.set_settings_bulk(bulk_settings)
+            if node_mode:
+                # Only what was changed here: a setting left as loaded keeps its state (its own
+                # value, or following the office - also where the office has no stored value and
+                # the control shows the built-in default).
+                now = self._node_values()
+                changed = {k: v for k, v in now.items() if self._node_baseline.get(k) != v}
+                if changed:
+                    self._settings.set_settings_bulk(changed)
+                self._node_baseline = now
             else:
-                for k, v in bulk_settings.items():
-                    self.db.set_setting(k, v)
+                for key in self._locked:
+                    bulk_settings.pop(key, None)
+                if hasattr(self.db, "set_settings_bulk"):
+                    self.db.set_settings_bulk(bulk_settings)
+                else:
+                    for k, v in bulk_settings.items():
+                        self.db.set_setting(k, v)
 
             # A flag set is written when its page was opened (as before) or a Shows-on tick changed it.
-            for (key, field, _default), boxes, write in zip(
+            for (key, field, _default), boxes, write in ([] if node_mode else zip(
                     _FLAGS, (self.vis_cbs, self.qc_cbs, self.admin_vis_cbs),
                     (self.db.bulk_update_mcl_visibility, self.db.bulk_update_mcl_quick_copy,
-                     self.db.bulk_update_mcl_admin_visibility)):
+                     self.db.bulk_update_mcl_admin_visibility))):
                 if boxes or self._flags_dirty(key):
                     write([col["id"] for col in self.mcl_columns if _flag(col, field)])
 
-            self.db.log_action(self.actor, "update_settings",
-                               detail="Saved via Unified Settings Hub")
-            self.toast_requested.emit("Settings saved successfully!", 3000)
+            if node_mode:
+                self.db.log_action(self.actor, "update_settings",
+                                   detail=f"Saved workstation settings: {self._node_name()}")
+                self.toast_requested.emit(f"Settings saved for {self._node_name()}.", 3000)
+            else:
+                self.db.log_action(self.actor, "update_settings",
+                                   detail="Saved via Unified Settings Hub")
+                self.toast_requested.emit("Settings saved successfully!", 3000)
             self.settings_saved.emit()
             self._initial_state = self._capture_state()
             self._update_save_btn_state()

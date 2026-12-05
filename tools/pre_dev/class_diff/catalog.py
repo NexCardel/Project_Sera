@@ -13,9 +13,19 @@ Two database files, split by privacy (rule 6):
   catalog.db        STRUCTURE ONLY - portals, links, the maxPage of each link (texts as hashes, labels only
                     where two identified clients agree), capture metadata (session, browser, masked client
                     id, counts), the fields and their history. Safe to copy to another PC.
-  catalog_local.db  CLIENT DATA, this PC only - each capture's comp page (to rebuild a link without the
-                    source files) and the texts the picker draws the page with, plus window titles.
-                    `purge-local` deletes it; the catalog then shows labels only and cannot rebuild.
+  catalog_local.db  CLIENT DATA, this PC only - the last KEEP_FULL comp pages of each link, the texts the
+                    picker draws the page with, window titles, and the ledger's example values.
+                    `purge-local` deletes it; the catalog then shows labels only. The maxPage and the
+                    ledger's counts stay, and later captures still fold into them.
+
+STORAGE (2026-12-05): a link keeps only its last KEEP_FULL (3) full captures. Each capture is first FOLDED
+into the link's stored maxPage (it grows with every capture that shows something new; front ids are kept),
+then into the link's node LEDGER (ledger.py: per node - seen, clients, distinct texts, shapes, position, up
+to 10 example values), and only then may the oldest full capture be EVICTED (its comp page deleted, its
+captures row kept with evicted_at). So storage follows the page's size, not how often it is captured.
+A capture is folded once, when it is SETTLED: its source file has not changed for SETTLE_S seconds (a
+recorder day file still being written waits). A rebuild from scratch is only possible while no capture
+of the link was evicted (`build --rebuild`).
 
 The pipeline:
   ingest   capture sources -> one comp page per (session, link). Sources: the recorder's day files
@@ -23,8 +33,10 @@ The pipeline:
            capture_*.json, or a folder of them. A file already taken in is skipped unless its size or
            time changed (a recorder day file still being written is read again). The same session at one
            link counts once: the copy with more nodes is kept. Each touched link is marked stale.
-  build    a stale link's serial maxPage from ALL its captures (the fullest client is the base), the
-           display texts, then every field of the link is resolved again:
+  build    a stale link's serial maxPage: the first build (or --rebuild) from all its captures, the
+           fullest client as the base; after that each new capture is folded into the stored maxPage,
+           then into the ledger, then the oldest full captures past KEEP_FULL are evicted. The display
+           texts are merged, then every field of the link is resolved again:
              ok      its frontend node still holds the same path
              moved   the front id changed, but exactly one node holds the field's path: the field follows it
              lost    no node, or several, hold its path: kept, flagged for the owner to pick again
@@ -39,7 +51,8 @@ The pipeline:
 
     python tools/pre_dev/class_diff/catalog.py serve [--port 8765] [--no-open] [--mask]
     python tools/pre_dev/class_diff/catalog.py ingest [PATH ...] [--recorder] [--force]
-    python tools/pre_dev/class_diff/catalog.py build [--all] [--link LINK]
+    python tools/pre_dev/class_diff/catalog.py build [--all] [--link LINK] [--rebuild]
+    python tools/pre_dev/class_diff/catalog.py ledger --link LINK [--front F] [--kind variable] [--mask]
     python tools/pre_dev/class_diff/catalog.py status
     python tools/pre_dev/class_diff/catalog.py export [--portal NAME] [--out DIR]
     python tools/pre_dev/class_diff/catalog.py purge-local
@@ -72,13 +85,16 @@ import client_diff as cd                                # noqa: E402
 import compare as C                                     # noqa: E402
 import snapshot_diff as sd                              # noqa: E402
 import keys                                             # noqa: E402  (core.sdis.keys)
+import ledger as lg                                     # noqa: E402
 import picker                                           # noqa: E402
 from core.sdis.keys import page_slug                    # noqa: E402
 
 log = logging.getLogger("sdis.catalog")
 
-SCHEMA_VERSION = 1
-LOCAL_SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+LOCAL_SCHEMA_VERSION = 2
+KEEP_FULL = 3                                           # full captures (comp pages) kept per link
+SETTLE_S = 600                                          # a capture folds once its source file is this still
 DEFAULT_DIR = mps.OUT / "catalog"
 MAIN_DB = "catalog.db"
 LOCAL_DB = "catalog_local.db"
@@ -322,6 +338,18 @@ MAIN_SCHEMA = {
         at TEXT NOT NULL, action TEXT NOT NULL, name TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}');
     CREATE INDEX field_log_link ON field_log(link_id, id);
     """,
+    2: """
+    ALTER TABLE captures ADD COLUMN evicted_at TEXT;
+    ALTER TABLE links ADD COLUMN need_rebuild INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE ledgers (
+        link_id INTEGER PRIMARY KEY REFERENCES links(id) ON DELETE CASCADE, doc BLOB NOT NULL,
+        updated_at TEXT NOT NULL);
+    CREATE TABLE ledger_folds (
+        link_id INTEGER NOT NULL REFERENCES links(id) ON DELETE CASCADE, session TEXT NOT NULL,
+        client TEXT NOT NULL DEFAULT '', variant INTEGER, nodes INTEGER NOT NULL DEFAULT 0,
+        unplaced INTEGER NOT NULL DEFAULT 0, ts TEXT NOT NULL DEFAULT '', folded_at TEXT NOT NULL,
+        PRIMARY KEY(link_id, session));
+    """,
 }
 
 LOCAL_SCHEMA = {
@@ -330,6 +358,9 @@ LOCAL_SCHEMA = {
     CREATE TABLE comps (capture_id INTEGER PRIMARY KEY, link_page TEXT NOT NULL, rec BLOB NOT NULL);
     CREATE TABLE texts (link_page TEXT PRIMARY KEY, texts BLOB NOT NULL);
     CREATE TABLE titles (link_page TEXT PRIMARY KEY, title TEXT NOT NULL);
+    """,
+    2: """
+    CREATE TABLE ledgers (link_page TEXT PRIMARY KEY, doc BLOB NOT NULL);
     """,
 }
 
@@ -363,8 +394,11 @@ class Catalog:
     """The catalog of one folder. Thread safe: every database step holds one lock; a build's heavy part
     (pairing) runs outside it, so the UI keeps answering while a link builds."""
 
-    def __init__(self, folder: Optional[Path] = None):
+    def __init__(self, folder: Optional[Path] = None, settle_s: Optional[float] = None,
+                 keep_full: Optional[int] = None):
         self.folder = Path(folder or DEFAULT_DIR)
+        self.settle_s = SETTLE_S if settle_s is None else settle_s
+        self.keep_full = max(1, int(KEEP_FULL if keep_full is None else keep_full))
         self.lock = threading.RLock()
         self.db = _connect(self.folder / MAIN_DB, MAIN_SCHEMA, SCHEMA_VERSION)
         self.local = _connect(self.folder / LOCAL_DB, LOCAL_SCHEMA, LOCAL_SCHEMA_VERSION)
@@ -399,13 +433,15 @@ class Catalog:
         return self.setting("sessions_are_clients", "0") == "1"
 
     def set_sessions_are_clients(self, on: bool) -> int:
-        """Change who counts as a client (labels depend on it): every built link becomes stale."""
+        """Change who counts as a client (labels depend on it): every built link becomes stale and asks for a
+        rebuild from scratch (done only while none of its captures was evicted)."""
         with self.tx():
             if self.sessions_are_clients == bool(on):
                 return 0
             self.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('set.sessions_are_clients', ?)",
                             ("1" if on else "0",))
-            n = self.db.execute("UPDATE links SET status='stale' WHERE status IN ('built','error')").rowcount
+            n = self.db.execute("UPDATE links SET status='stale', need_rebuild=1 "
+                                "WHERE status IN ('built','error')").rowcount
         return n
 
     # ------------------------------------------------------------ ingest
@@ -463,8 +499,9 @@ class Catalog:
             for lid in touched:
                 self._recount(lid)
                 self.db.execute("UPDATE links SET status='stale' WHERE id=? AND n_captures>0", (lid,))
-                self.db.execute("UPDATE links SET status='new', maxpage=NULL, n_variants=0, n_nodes=0 "
-                                "WHERE id=? AND n_captures=0", (lid,))
+                self.db.execute("UPDATE links SET status='new', maxpage=NULL, n_variants=0, n_nodes=0 "     # never a
+                                "WHERE id=? AND n_captures=0 AND NOT EXISTS "                             # maxPage that
+                                "(SELECT 1 FROM ledger_folds WHERE link_id=?)", (lid, lid))              # holds history
         rep["links"] = len(touched)
         if progress:
             progress(len(files), len(files), "Done")
@@ -543,10 +580,12 @@ class Catalog:
         return unpack(r["maxpage"]) if r and r["maxpage"] else None
 
     def serial_captures(self, lid: int) -> List[Tuple[sqlite3.Row, mps.SerialCapture]]:
-        """Every capture of a link as max_page_serial wants it, from the local comp pages."""
+        """Every capture of a link that still has its comp page here, as max_page_serial wants it."""
         sac = self.sessions_are_clients
         with self.lock:
-            rows = self.db.execute("SELECT * FROM captures WHERE link_id=? ORDER BY session", (lid,)).fetchall()
+            rows = self.db.execute("SELECT c.*, s.path src_path, s.size src_size, s.mtime src_mtime FROM captures c "
+                                   "LEFT JOIN sources s ON s.id=c.source_id WHERE c.link_id=? "
+                                   "ORDER BY c.session", (lid,)).fetchall()
             recs = {r["capture_id"]: r["rec"] for r in self.local.execute(
                 "SELECT capture_id, rec FROM comps WHERE capture_id IN (%s)" % ",".join("?" * len(rows)),
                 [r["id"] for r in rows]).fetchall()} if rows else {}
@@ -559,15 +598,89 @@ class Catalog:
             out.append((r, mps.SerialCapture(rec, r["session"], sac)))
         return out
 
-    def build_link(self, lid: int) -> Dict[str, Any]:
-        """(Re)build one link's serial maxPage from all its captures, then resolve its fields again."""
+    def settled(self, r: sqlite3.Row) -> bool:
+        """A capture may fold once its source file has been still for settle_s seconds and is what was ingested
+        (a recorder day file still being written, or grown since, waits: its session may still grow)."""
+        if self.settle_s <= 0 or r["src_path"] is None:
+            return True
+        if time.time() - (r["src_mtime"] or 0) < self.settle_s:
+            return False
+        try:
+            st = os.stat(r["src_path"])
+        except OSError:
+            return True                                  # the file is gone: what was ingested is all there is
+        return st.st_size == r["src_size"] and abs(st.st_mtime - r["src_mtime"]) < 1e-3
+
+    @staticmethod
+    def _when(r: sqlite3.Row) -> str:
+        return r["last_ts"] or r["first_ts"] or r["session"]
+
+    def _load_ledger(self, lid: int, page: str) -> lg.LinkLedger:
+        with self.lock:
+            r = self.db.execute("SELECT doc FROM ledgers WHERE link_id=?", (lid,)).fetchone()
+            loc = self.local.execute("SELECT doc FROM ledgers WHERE link_page=?", (page,)).fetchone()
+        return lg.LinkLedger(unpack(r["doc"]) if r else None, unpack(loc["doc"]) if loc else None)
+
+    def _write_ledger(self, lid: int, page: str, led: lg.LinkLedger) -> None:
+        """Inside tx(): the link's ledger replaced by led - one compressed document per database file."""
+        self.db.execute("INSERT OR REPLACE INTO ledgers(link_id, doc, updated_at) VALUES(?,?,?)",
+                        (lid, pack(led.structure()), now()))
+        self.local.execute("INSERT OR REPLACE INTO ledgers(link_page, doc) VALUES(?,?)", (page, pack(led.local())))
+
+    def build_link(self, lid: int, rebuild: bool = False, force: bool = False) -> Dict[str, Any]:
+        """Bring one link's maxPage and ledger up to date, evict full captures past keep_full, then resolve
+        its fields again. The first build (or a rebuild, allowed only while nothing was evicted) starts the
+        maxPage from all the captures here, the fullest as the base; after that each new settled capture is
+        folded into the stored maxPage, then into the ledger. force (with rebuild): rebuild even when captures
+        were evicted - their structure, kept only in the old maxPage, is dropped."""
         row = self.link_row(lid)
         t0 = time.perf_counter()
+        notes: List[str] = []
         try:
+            with self.lock:
+                evicted = self.db.execute("SELECT COUNT(*) n FROM captures WHERE link_id=? AND evicted_at IS NOT NULL",
+                                          (lid,)).fetchone()["n"]
+                ledgered = {r["session"] for r in self.db.execute(
+                    "SELECT session FROM ledger_folds WHERE link_id=?", (lid,))}
+            mp = self.maxpage(lid)
+            fresh = mp is None or rebuild or bool(row["need_rebuild"])
+            if fresh and mp is not None and evicted:
+                if rebuild and force:
+                    notes.append(f"forced rebuild: the structure of {evicted} evicted capture(s) was dropped")
+                elif rebuild:
+                    raise CatalogError(f"{evicted} full capture(s) of this link were evicted: their structure lives "
+                                       f"only in the maxPage now, a rebuild from scratch would lose it")
+                else:
+                    fresh = False
+                    notes.append(f"rebuild asked, not done: {evicted} capture(s) evicted; new captures fold in")
             caps = self.serial_captures(lid)
-            if not caps:
-                raise CatalogError("no capture data on this PC (purged, or never ingested here)")
-            mp = mps.build([c for _, c in caps], row["page"])
+            ready = [(r, c) for r, c in caps if self.settled(r)]
+            waiting = len(caps) - len(ready)
+            if waiting:
+                notes.append(f"{waiting} capture(s) wait for their source file to settle")
+            if fresh:
+                if not ready:
+                    if waiting:
+                        return {"link": row["page"], "ok": False, "waiting": waiting,
+                                "error": f"{waiting} capture(s) wait for their source file to settle"}
+                    raise CatalogError("no capture data on this PC (purged, or never ingested here)")
+                mp = mps.build([c for _, c in ready], row["page"])
+                led, ledgered = lg.LinkLedger(), set()
+            else:
+                for r, c in sorted(ready, key=lambda rc: (self._when(rc[0]), rc[0]["id"])):
+                    if c.label not in mp["captures"]:
+                        mps.fold_one(mp, c)
+                led = self._load_ledger(lid, row["page"])
+            folds, chains = [], {}
+            for r, c in sorted(ready, key=lambda rc: (self._when(rc[0]), rc[0]["id"])):
+                if r["session"] in ledgered:
+                    continue
+                v, nodes = mps.placed(mp, c)
+                if v is not None and v["id"] not in chains:
+                    chains[v["id"]] = mps.chains(v)
+                got = led.observe(nodes, c.fl, c.client, self._when(r), chains.get(v["id"]) if v else None)
+                folds.append((lid, r["session"], c.client, v["id"] if v else None, got["nodes"], got["unplaced"],
+                              self._when(r), now()))
             texts = display_texts(mp, [c for _, c in caps])
         except Exception as e:                           # noqa: BLE001 - recorded on the link, shown in the UI
             log.warning("catalog build %s: %s", row["page"], type(e).__name__)
@@ -577,18 +690,31 @@ class Catalog:
         ms = int((time.perf_counter() - t0) * 1000)
         variant_of = {r.get("capture"): r.get("variant") for r in mp.get("folds", [])}
         bases = {v["base"] for v in mp["variants"]}
-        clients = {c.client for _, c in caps if not c.client.startswith("?")}   # identified (PAN / GSTIN) only
+        ids = {n["id"] for v in mp["variants"] for n in v["nodes"]}
         idx = node_index(mp)
         changes = []
         with self.tx():
+            if not fresh:                                # keep the texts of nodes whose captures were evicted
+                t = self.local.execute("SELECT texts FROM texts WHERE link_page=?", (row["page"],)).fetchone()
+                old = unpack(t["texts"]) if t else {}
+                texts = {**{k: x for k, x in (old or {}).items() if k in ids}, **texts}
             for r, c in caps:
                 self.db.execute("UPDATE captures SET client=?, n_cards=?, variant=?, base=? WHERE id=?",
                                 (c.client, c.n_cards, variant_of.get(c.label), int(c.label in bases), r["id"]))
+            if fresh:
+                self.db.execute("DELETE FROM ledger_folds WHERE link_id=?", (lid,))
+            if fresh or folds:
+                self._write_ledger(lid, row["page"], led)
+            self.db.executemany("INSERT OR REPLACE INTO ledger_folds(link_id, session, client, variant, nodes, unplaced, "
+                                "ts, folded_at) VALUES(?,?,?,?,?,?,?,?)", folds)
+            n_evicted = self._evict(lid, row["page"], mp)
+            clients = self.db.execute("SELECT COUNT(DISTINCT client) n FROM captures WHERE link_id=? AND client!='' "
+                                      "AND client NOT LIKE '?%'", (lid,)).fetchone()["n"]
             self.db.execute(
-                "UPDATE links SET status='built', error=NULL, built_at=?, build_ms=?, maxpage=?, folds=?, "
-                "n_variants=?, n_nodes=?, n_clients=? WHERE id=?",
-                (now(), ms, pack(mp), json.dumps(mp.get("folds", []), ensure_ascii=False), len(mp["variants"]),
-                 sum(len(v["nodes"]) for v in mp["variants"]), len(clients), lid))
+                "UPDATE links SET status=?, error=NULL, built_at=?, build_ms=?, maxpage=?, folds=?, "
+                "n_variants=?, n_nodes=?, n_clients=?, need_rebuild=0 WHERE id=?",
+                ("stale" if waiting else "built", now(), ms, pack(mp), json.dumps(mp.get("folds", []), ensure_ascii=False),
+                 len(mp["variants"]), sum(len(v["nodes"]) for v in mp["variants"]), clients, lid))
             self.local.execute("INSERT OR REPLACE INTO texts(link_page, texts) VALUES(?,?)", (row["page"], pack(texts)))
             for f in self.db.execute("SELECT * FROM fields WHERE link_id=?", (lid,)).fetchall():
                 fd = dict(f)
@@ -602,7 +728,43 @@ class Catalog:
                     self._log(lid, res["status"] if res["status"] != "ok" else "found", fd["name"],
                               {"front": res["front"], "was": fd["front"], "why": res["why"]})
         return {"link": row["page"], "ok": True, "ms": ms, "captures": len(caps), "variants": len(mp["variants"]),
-                "nodes": sum(len(v["nodes"]) for v in mp["variants"]), "fields changed": changes}
+                "nodes": sum(len(v["nodes"]) for v in mp["variants"]), "fields changed": changes,
+                "fresh": fresh, "ledgered": len(folds), "evicted": n_evicted, "waiting": waiting, "notes": notes}
+
+    def _evict(self, lid: int, page: str, mp: Dict[str, Any]) -> int:
+        """Inside tx(): drop the comp pages of this link's folded captures past the keep_full newest. Only a
+        capture already in the maxPage AND the ledger is ever dropped; its captures row stays (evicted_at)."""
+        done = {r["session"] for r in self.db.execute("SELECT session FROM ledger_folds WHERE link_id=?", (lid,))}
+        rows = self.db.execute("SELECT id, session, first_ts, last_ts FROM captures WHERE link_id=? AND "
+                               "evicted_at IS NULL", (lid,)).fetchall()
+        have = {r["capture_id"] for r in self.local.execute("SELECT capture_id FROM comps WHERE link_page=?", (page,))}
+        folded = [r for r in rows if r["id"] in have and r["session"] in done and r["session"] in mp["captures"]]
+        folded.sort(key=lambda r: (self._when(r), r["id"]), reverse=True)
+        out = folded[self.keep_full:]
+        stamp = now()
+        for r in out:
+            self.local.execute("DELETE FROM comps WHERE capture_id=?", (r["id"],))
+            self.db.execute("UPDATE captures SET evicted_at=? WHERE id=?", (stamp, r["id"]))
+        return len(out)
+
+    def ledger(self, lid: int, front: Optional[str] = None, kind: Optional[str] = None,
+               mask: bool = False) -> Dict[str, Any]:
+        """A link's ledger: one entry per node (or one front), with up to VALUE_KEEP example values each
+        unless masked (or purged). kind filters: variable / constant / unknown / empty."""
+        row = self.link_row(lid)
+        led = self._load_ledger(lid, row["page"])
+        with self.lock:
+            folds = self.db.execute("SELECT COUNT(*) n FROM ledger_folds WHERE link_id=?", (lid,)).fetchone()["n"]
+            cnt = self.db.execute("SELECT SUM(evicted_at IS NOT NULL) ev, SUM(evicted_at IS NULL) kept FROM captures "
+                                  "WHERE link_id=?", (lid,)).fetchone()
+        rows = [r for r in led.rows.values() if (not front or r["front"] == front) and (not kind or r["kind"] == kind)]
+        rows.sort(key=lambda r: (r["y_min"] is None, r["y_min"] or 0, r["x_min"] or 0, r["front"]))
+        kinds: Dict[str, int] = {}
+        for r in rows:
+            kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
+        return {"link": row["page"], "folds": folds, "evicted": cnt["ev"] or 0, "kept": cnt["kept"] or 0,
+                "keep_full": self.keep_full, "kinds": kinds,
+                "nodes": [lg.entry(r, None if mask else led.value_list(r["front"]), folds) for r in rows]}
 
     def stale_links(self) -> List[int]:
         with self.lock:
@@ -610,16 +772,20 @@ class Catalog:
                 "SELECT id FROM links WHERE status IN ('stale','new') AND n_captures>0 AND hidden=0 "
                 "ORDER BY n_captures").fetchall()]
 
-    def build_all(self, ids: Optional[List[int]] = None, progress: Progress = None) -> Dict[str, Any]:
+    def build_all(self, ids: Optional[List[int]] = None, progress: Progress = None,
+                  rebuild: bool = False) -> Dict[str, Any]:
         ids = self.stale_links() if ids is None else ids
-        rep = {"built": 0, "failed": 0, "errors": [], "fields changed": 0}
+        rep = {"built": 0, "failed": 0, "errors": [], "fields changed": 0, "ledgered": 0, "evicted": 0, "waiting": 0}
         for k, lid in enumerate(ids):
             if progress:
                 progress(k, len(ids), "Building " + self.link_row(lid)["page"])
-            r = self.build_link(lid)
+            r = self.build_link(lid, rebuild=rebuild)
+            rep["waiting"] += r.get("waiting", 0)
             if r["ok"]:
                 rep["built"] += 1
                 rep["fields changed"] += len(r["fields changed"])
+                rep["ledgered"] += r["ledgered"]
+                rep["evicted"] += r["evicted"]
             else:
                 rep["failed"] += 1
                 rep["errors"].append(f"{r['link']}: {r['error']}")
@@ -912,10 +1078,11 @@ class Catalog:
     # ------------------------------------------------------------ privacy
 
     def purge_local(self) -> int:
-        """Delete every client value this catalog holds (comp pages, texts, titles). The structure stays."""
+        """Delete every client value this catalog holds (comp pages, texts, titles, the ledger's example values
+        and hashes). The structure stays: the maxPages and the ledger's counts."""
         with self.tx():
             n = self.local.execute("SELECT COUNT(*) n FROM comps").fetchone()["n"]
-            for t in ("comps", "texts", "titles"):
+            for t in ("comps", "texts", "titles", "ledgers"):
                 self.local.execute(f"DELETE FROM {t}")
         with self.lock:
             self.local.execute("VACUUM")
@@ -951,6 +1118,14 @@ def main(argv=None) -> int:
     b = sub.add_parser("build", help="build stale links (or --all, or one --link)")
     b.add_argument("--all", action="store_true")
     b.add_argument("--link")
+    b.add_argument("--rebuild", action="store_true",
+                   help="start the maxPage again from the captures here (refused once a capture was evicted)")
+    lgp = sub.add_parser("ledger", help="a link's node ledger (what its past captures showed, per node)")
+    lgp.add_argument("--link", required=True)
+    lgp.add_argument("--front")
+    lgp.add_argument("--kind", choices=("variable", "constant", "unknown", "empty"))
+    lgp.add_argument("--mask", action="store_true", help="leave the example values out")
+    lgp.add_argument("--json", action="store_true")
     sub.add_parser("status", help="portals, links and fields")
     e = sub.add_parser("export", help="write fields.json + maxPage per link, and a manifest per portal")
     e.add_argument("--portal")
@@ -979,9 +1154,25 @@ def main(argv=None) -> int:
             elif a.all:
                 with cat.lock:
                     ids = [r["id"] for r in cat.db.execute("SELECT id FROM links WHERE n_captures>0 ORDER BY n_captures")]
-            r = cat.build_all(ids, _print_progress)
+            r = cat.build_all(ids, _print_progress, rebuild=a.rebuild)
             print(json.dumps(r, indent=1))
             return 0 if not r["failed"] else 2
+        if a.cmd == "ledger":
+            r = cat.ledger(cat.link_id(a.link), a.front, a.kind, a.mask)
+            if a.json:
+                print(json.dumps(r, indent=1, ensure_ascii=False))
+                return 0
+            print(f"{r['link']}: {r['folds']} capture(s) in the ledger, {r['kept']} full kept, {r['evicted']} evicted; "
+                  + ", ".join(f"{k} {n}" for k, n in sorted(r["kinds"].items())))
+            for n in r["nodes"]:
+                if n["kind"] == "empty" and not a.front:
+                    continue
+                vals = ", ".join(f"{v['v']!r}x{v['n']}" for v in n.get("values", []))
+                card = f" [{' > '.join(n['card'])}]" if n["card"] else ""
+                print(f"  {n['front']:>7} {n['kind']:8} seen {n['seen']}/{n['of']} clients {n['clients']} "
+                      f"distinct {n['variable_count']} shapes {list(n['shapes'])[:2]}{card}  {n['path']}"
+                      + (f"\n          values: {vals}" if vals else ""))
+            return 0
         if a.cmd == "status":
             s = cat.summary()
             print(f"{s['folder']}: {s['sources']} source file(s), {s['captures']} capture(s), {s['stale']} link(s) to build")

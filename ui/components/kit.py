@@ -1045,6 +1045,11 @@ def _out3(t):
     return 1.0 - (1.0 - t) ** 3
 
 
+def _outexpo(t):
+    """Fast launch, long glide: the click extras' "speed" curve."""
+    return 1.0 if t >= 1.0 else 1.0 - 2.0 ** (-10.0 * t)
+
+
 def _in3(t):
     return t * t * t
 
@@ -1096,12 +1101,21 @@ class SyncPill(LabelledAction):
       4 click wave, trailing ring and a spark burst              9 sent: checkmark draws, pop, confetti
       5 per-letter text swap with bounce; the dot springs over  10 received: packets fly into the dot,
                                                                    thump, light runs round the border
+    Every left click also plays one of five extras (CLICK_FX), picked at random and never the same
+    one twice running, on top of the ripple and squish. All fast (well under a second) and about
+    speed / connectivity:
+      warp: speed lines fan out of the click and     signal: radar rings pulse off the dot and
+            shoot to both ends                               data packets streak out to the right
+      circuit: two comets race round the border in   zap: a flickering electric arc crackles from
+               opposite ways and collide in a flash       the click to both edges
+      wave: the letters snap up in a fast wave while a light streak races underneath; the dot hops
     Frames: 60 fps while anything but the heartbeat moves, 30 fps for the heartbeat alone (1.3 s
     every PING_EVERY_MS). motion_enabled() False: end states at once, no clock, no heartbeat. The
     heartbeat timer runs only while the pill is on screen (armed by paintEvent, lapses when hidden
     or minimised) and is off on the low tier."""
 
     STATES = ("idle", "syncing", "sent", "received")
+    CLICK_FX = ("warp", "circuit", "signal", "zap", "wave")
     PING_EVERY_MS = 8000
     _PAD, _GAP, _DOT = 10, 7, 8
     _FAST_MS, _CALM_MS = 16, 33
@@ -1127,6 +1141,7 @@ class SyncPill(LabelledAction):
         self._mouse = QPointF(-100.0, 14.0)
         self._mouse_to = QPointF(-100.0, 14.0)
         self._old_text = ""
+        self._last_click_fx = None
         self.setMouseTracking(True)
         self._frame = QTimer(self)
         self._frame.timeout.connect(self._tick)
@@ -1327,6 +1342,43 @@ class SyncPill(LabelledAction):
                 (2 * math.pi * i / 8 + rng.uniform(-0.3, 0.3), rng.uniform(16.0, 34.0), rng.uniform(1.2, 2.0))
                 for i in range(8)])
             self._aim(self._press, 0.93)
+            self._click_extra(at)
+
+    def _click_extra(self, at):
+        """One random extra per click (CLICK_FX), never the same one twice in a row."""
+        if not motion_enabled():
+            return
+        rng = self._rng
+        name = rng.choice([n for n in self.CLICK_FX if n != self._last_click_fx])
+        self._last_click_fx = name
+        for other in self.CLICK_FX:
+            self._fx.pop("c_" + other, None)
+        w, h = float(self.width()), float(self.height())
+        at = QPointF(at)
+        if name == "warp":                      # speed lines: fan into lanes, shoot both ways
+            self._start("c_warp", 520, at=at, side=1.0 if at.x() >= w / 2.0 else -1.0, bits=[
+                (rng.uniform(-0.5, 0.5) * (h - 6.0), 1.0 if i % 2 else -1.0, rng.uniform(0.75, 1.15),
+                 rng.uniform(0.0, 70.0), rng.uniform(0.8, 1.7))
+                for i in range(16)])
+            self._press.v -= 2.5
+        elif name == "circuit":                 # twin comets from the nearest border point
+            path = QPainterPath()
+            rr = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            path.addRoundedRect(rr, T["r_m"], T["r_m"])
+            s0 = min((i / 120.0 for i in range(120)),
+                     key=lambda s: (path.pointAtPercent(s) - at).manhattanLength())
+            self._start("c_circuit", 640, s0=s0)
+        elif name == "signal":                  # radar rings off the dot, packets streak out
+            self._start("c_signal", 680, bits=[
+                (rng.uniform(-0.32, 0.32) * h, 50.0 + 38.0 * i + rng.uniform(0.0, 20.0), rng.uniform(0.85, 1.1))
+                for i in range(6)])
+            self._bump.v += 5.0
+        elif name == "zap":                     # jittery electric arc, re-rolled ~30 times a second
+            self._start("c_zap", 460, at=at, seed=rng.randrange(1 << 30))
+            self._bump.v += 4.0
+        else:                                   # wave
+            self._start("c_wave", 300 + 18 * len(self.text()))
+            self._bump.v += 8.0
 
     def mouseReleaseEvent(self, event):
         super().mouseReleaseEvent(event)
@@ -1366,6 +1418,9 @@ class SyncPill(LabelledAction):
 
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        body = None if still else self._body_transform(w, h)
+        if body is not None:
+            p.setTransform(body)       # click extras move the whole pill: fill, border and content
         press = 1.0 if still else self._press.x
         shrink = 1.0 - (1.0 - min(press, 1.0)) * 0.5
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
@@ -1374,6 +1429,9 @@ class SyncPill(LabelledAction):
         radius = T["r_m"]
         shape = QPainterPath()
         shape.addRoundedRect(r, radius, radius)
+        plain_shape = shape
+        if not still:
+            shape = self._wave_body(shape, w, cy, tx_new, fm.horizontalAdvance(text_new), len(text_new))
         hov = (1.0 if self.underMouse() else 0.0) if still else _c01(self._hover.x)
         soft, prim = _ACTION_TONES["soft"], _ACTION_TONES["primary"]
 
@@ -1423,6 +1481,8 @@ class SyncPill(LabelledAction):
                 p.setBrush(_qcolor(T["mint"], 0.9 * (1.0 - q)))
                 p.drawEllipse(QPointF(at.x() + math.cos(ang) * d, at.y() + math.sin(ang) * d),
                               size * (1.0 - q), size * (1.0 - q))
+        if not still:
+            self._paint_click_fills(p, w, h, dot)
         spin = 0.0 if still else _c01(self._spin.x)
         if spin > 0.01:                                                         # 8 shimmer + packets
             band = w * 0.45
@@ -1464,9 +1524,15 @@ class SyncPill(LabelledAction):
             p.drawPath(shape)
             p.setPen(QPen(_qcolor(T["mint"], 0.35 * math.sin(math.pi * q)), 1.0))
             p.drawPath(shape)
+        ci_t = None if still else self._t("c_circuit")
+        if ci_t is not None and ci_t >= 0:                                      # click: circuit comets
+            self._paint_circuit(p, shape, ci_t)
         if self.hasFocus():
             p.setPen(QPen(QColor(T["mint"]), 2.0))
-            p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), radius, radius)
+            if shape is plain_shape:
+                p.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), radius, radius)
+            else:
+                p.drawPath(shape)      # the wave's pinched body: the ring follows it
 
         # content, scaled about the centre by the press spring (3)
         tx = _mix(soft[2], prim[2], tone)
@@ -1478,13 +1544,260 @@ class SyncPill(LabelledAction):
         self._paint_text(p, fm, tx, tx_new, text_new, cy, still)
         p.end()
 
+    def _body_transform(self, w, h):
+        """How the click extra moves the whole pill this frame, or None. Every effect jolts,
+        squashes or leans the body and lets it bounce back; the result is fitted so the pill never
+        leaves its own rect (the sidebar would clip it)."""
+        from PySide6.QtGui import QTransform
+        import random
+        sx = sy = 1.0
+        dx = dy = lean = 0.0
+        t = self._t("c_warp")
+        if t is not None and t >= 0:                   # recoil: flattens and leans like a launch
+            s = t / 1000.0
+            b = math.exp(-7.0 * s) * math.sin(2 * math.pi * 7.5 * s)
+            side = self._fx["c_warp"][2]["side"]
+            lean += 0.32 * b * side
+            sy -= 0.18 * abs(b)
+            sx -= 0.03 * abs(b)
+            dx -= 3.0 * b * side
+        t = self._t("c_circuit")
+        if t is not None and t >= 0:                   # tightens while the comets run, then the impact
+            q = _c01(t / 640.0)
+            charge = _inout3(_c01(q / 0.6))
+            hit = max(0.0, t - 0.6 * 640.0) / 1000.0
+            ring = math.exp(-9.0 * hit) * math.cos(2 * math.pi * 9.0 * hit) if hit > 0 else 1.0
+            sx -= 0.035 * charge * ring
+            sy -= 0.10 * charge * ring
+        t = self._t("c_signal")
+        if t is not None and t >= 0:                   # three quick beats, recoil away from the packets
+            beat = sum(math.exp(-(((t - 75.0 * k - 35.0) / 28.0) ** 2)) for k in range(3))
+            sx -= 0.035 * beat
+            sy -= 0.14 * beat
+            dx -= 3.5 * _hump(_c01((t - 60.0) / 320.0), 0.0, 1.0)
+        t = self._t("c_zap")
+        if t is not None and t >= 0:                   # electric jitter, re-rolled with the arc
+            fade = 1.0 - _in3(_c01(t / 460.0))
+            fr = random.Random(self._fx["c_zap"][2]["seed"] * 7 + int(t // 33))
+            dx += fr.uniform(-1.0, 1.0) * 2.4 * fade
+            dy += fr.uniform(-1.0, 1.0) * 1.3 * fade
+            lean += fr.uniform(-0.07, 0.07) * fade
+            sy -= 0.08 * fr.random() * fade
+        t = self._t("c_wave")
+        if t is not None and t >= 0:                   # a springy kick as the wave sets off
+            s = t / 1000.0
+            b = math.exp(-8.0 * s) * math.sin(2 * math.pi * 6.0 * s)
+            sx -= 0.03 * abs(b)                        # the squash makes room for the shove
+            dx += 2.5 * b
+        if sx == 1.0 and sy == 1.0 and dx == 0.0 and dy == 0.0 and lean == 0.0:
+            return None
+        cx, cy = w / 2.0, h / 2.0
+        tr = QTransform()
+        tr.translate(cx + dx, cy + dy)
+        tr.shear(lean, 0.0)
+        tr.scale(sx, sy)
+        tr.translate(-cx, -cy)
+        room = QRectF(0.0, 0.0, w, h)
+        box = tr.mapRect(QRectF(0.0, 0.0, w, h))
+        f = min(1.0, room.width() / box.width(), room.height() / box.height())
+        fit = QTransform().translate(cx, cy).scale(f, f).translate(-cx, -cy)
+        box = (tr * fit).mapRect(QRectF(0.0, 0.0, w, h))
+        shift_x = max(0.0, room.left() - box.left()) - max(0.0, box.right() - room.right())
+        shift_y = max(0.0, room.top() - box.top()) - max(0.0, box.bottom() - room.bottom())
+        return tr * fit * QTransform.fromTranslate(shift_x, shift_y)
+
+    def _wave_body(self, shape, w, cy, x_text, text_w, n):
+        """wave: the pill pinches into a tube and a bulge runs along it under the letter crest,
+        like a packet pushed through the line. Other effects: the shape unchanged."""
+        t = self._t("c_wave")
+        if t is None or t < 0:
+            return shape
+        total = self._fx["c_wave"][1]
+        env = _out3(_c01(t / 90.0)) * (1.0 - _inout3(_c01((t - (total - 140.0)) / 140.0)))
+        if env <= 0.0:
+            return shape
+        crest = x_text + text_w * (t - 110.0) / (18.0 * max(1, n))
+        squeeze = 0.30 * env
+        pts = []
+        for i in range(220):
+            pt = shape.pointAtPercent(i / 220.0)
+            g = math.exp(-(((pt.x() - crest) / 18.0) ** 2))
+            pts.append(QPointF(pt.x(), cy + (pt.y() - cy) * (1.0 - squeeze * (1.0 - g))))
+        out = QPainterPath()
+        out.addPolygon(QPolygonF(pts))
+        out.closeSubpath()
+        return out
+
+    @staticmethod
+    def _glow_dot(p, at, radius, colour, alpha):
+        """A soft round glow: bright core fading to nothing at `radius`."""
+        from PySide6.QtGui import QRadialGradient
+        if alpha <= 0.0 or radius <= 0.0:
+            return
+        g = QRadialGradient(at, radius)
+        g.setColorAt(0.0, _qcolor(colour, alpha))
+        g.setColorAt(0.35, _qcolor(colour, alpha * 0.45))
+        g.setColorAt(1.0, _qcolor(colour, 0.0))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(g))
+        p.drawEllipse(at, radius, radius)
+
+    @staticmethod
+    def _streak(p, tail, head, colour, alpha, width):
+        """A motion-blurred line: clear at the tail, `colour` at the head, white-hot tip."""
+        from PySide6.QtGui import QLinearGradient
+        if alpha <= 0.0 or (head - tail).manhattanLength() < 0.5:
+            return
+        g = QLinearGradient(tail, head)
+        g.setColorAt(0.0, _qcolor(colour, 0.0))
+        g.setColorAt(0.75, _qcolor(colour, alpha * 0.8))
+        g.setColorAt(1.0, _qcolor(K["white"], alpha))
+        p.setPen(QPen(QBrush(g), width, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(tail, head)
+
+    def _paint_click_fills(self, p, w, h, dot):
+        """The click extras drawn inside the pill (already clipped to its shape), under the content."""
+        cy = h / 2.0
+        t = self._t("c_warp")
+        if t is not None and t >= 0:                                            # warp: speed lines
+            fx = self._fx["c_warp"][2]
+            at = fx["at"]
+            q0 = _c01(t / 170.0)
+            self._glow_dot(p, at, 6.0 + 22.0 * _out3(q0), K["white"], 0.6 * (1.0 - q0))
+            for lane, side, reach, delay, thick in fx["bits"]:
+                q = _c01((t - delay) / 430.0)
+                if not 0.0 < q < 1.0:
+                    continue
+                edge = (w + 24.0 - at.x()) if side > 0 else (at.x() + 24.0)
+                span = edge * reach
+                y = at.y() + (cy + lane - at.y()) * _out3(_c01(q * 3.0))
+                head = QPointF(at.x() + side * span * _outexpo(q), y)
+                tail = QPointF(at.x() + side * span * _outexpo(max(0.0, q - 0.11)), y)
+                self._streak(p, tail, head, T["mint"], (1.0 - q) ** 1.4, thick * (1.0 - 0.4 * q))
+        t = self._t("c_signal")
+        if t is not None and t >= 0:                                            # signal: rings + packets
+            for k in range(3):
+                u = _c01((t - 75 * k) / 380.0)
+                if 0.0 < u < 1.0:
+                    rad = self._DOT / 2.0 + h * 0.95 * _outexpo(u)
+                    p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(_qcolor(T["mint"] if k % 2 == 0 else K["white"], 0.9 * (1.0 - u) ** 1.6),
+                                  0.5 + 2.0 * (1.0 - u)))
+                    p.drawEllipse(dot, rad, rad)
+            self._glow_dot(p, dot, 14.0, T["mint"], 0.55 * (1.0 - _c01(t / 260.0)))
+            x0 = dot.x() + 6.0
+            for lane, delay, speed in self._fx["c_signal"][2]["bits"]:
+                u = _c01((t - delay) / (400.0 / speed))
+                if not 0.0 < u < 1.0:
+                    continue
+                travel = w + 16.0 - x0
+                y = cy + lane * _out3(_c01(u * 2.5))
+                head = QPointF(x0 + travel * u ** 1.7, y)
+                tail = QPointF(x0 + travel * max(0.0, u - 0.17) ** 1.7, y)
+                a = math.sin(math.pi * u) ** 0.5
+                self._streak(p, tail, head, T["mint"], a, 1.5)
+                self._glow_dot(p, head, 3.2, K["white"], 0.9 * a)
+        t = self._t("c_zap")
+        if t is not None and t >= 0:                                            # zap: electric arc
+            self._paint_zap(p, w, h, t)
+
+    def _paint_zap(self, p, w, h, t):
+        import random
+        fx = self._fx["c_zap"][2]
+        at, cy = fx["at"], h / 2.0
+        q = _c01(t / 460.0)
+        reach = _outexpo(_c01(q / 0.3))
+        fade = 1.0 - _in3(_c01((q - 0.35) / 0.65))
+        fr = random.Random(fx["seed"] + int(t // 33))                           # ~30 re-rolls a second
+        flick = 0.6 + 0.4 * fr.random()
+        self._glow_dot(p, at, 9.0 + 6.0 * fr.random(), K["white"], 0.75 * fade)
+        for edge in (3.0, w - 3.0):
+            end_x = at.x() + (edge - at.x()) * reach
+            n = max(2, int(abs(end_x - at.x()) / 7.0))
+            pts = []
+            for i in range(n + 1):
+                f = i / n
+                jitter = fr.uniform(-1.0, 1.0) * h * 0.3 * math.sin(math.pi * f)
+                pts.append(QPointF(at.x() + (end_x - at.x()) * f, at.y() + (cy - at.y()) * f + jitter))
+            line = QPolygonF(pts)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(_qcolor(T["mint"], 0.3 * fade * flick), 4.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPolyline(line)
+            p.setPen(QPen(_qcolor(K["white"], 0.95 * fade * flick), 1.1, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.drawPolyline(line)
+            if n >= 4:                                                          # a short fork
+                k = fr.randrange(1, n - 2)
+                a = pts[k]
+                b = QPointF(a.x() + (pts[k + 1].x() - a.x()) * 1.2, a.y() + fr.choice((-1.0, 1.0)) * h * 0.28)
+                p.setPen(QPen(_qcolor(K["white"], 0.6 * fade * flick), 0.9, Qt.SolidLine, Qt.RoundCap))
+                p.drawLine(a, b)
+            if reach > 0.97:
+                self._glow_dot(p, pts[-1], 7.0, T["mint"], 0.8 * fade * flick)
+
+    def _paint_circuit(self, p, shape, t):
+        """Twin comets run round the border in opposite ways and collide on the far side."""
+        s0 = self._fx["c_circuit"][2]["s0"]
+        q = _c01(t / 640.0)
+        border = shape
+        inset = 3.0                                    # a rail just inside the border, never clipped
+        box = shape.boundingRect().adjusted(inset, inset, -inset, -inset)
+        shape = QPainterPath()
+        shape.addRoundedRect(box, max(1.0, T["r_m"] - inset), max(1.0, T["r_m"] - inset))
+        lap = lambda qq: _inout3(_c01(qq / 0.62))
+        vis = 1.0 - _c01((q - 0.6) / 0.1)
+        if vis > 0.0:
+            for direction, colour in ((1.0, T["info"]), (-1.0, T["purple"])):
+                pts = []
+                for k in range(18):                    # samples back in time: a longer trail at speed
+                    e = lap(q - k * 0.010)
+                    pts.append(shape.pointAtPercent((s0 + direction * 0.5 * e) % 1.0))
+                    if e <= 0.0:
+                        break
+                self._glow_dot(p, pts[0], 10.0, colour, 0.85 * vis)
+                for k in range(len(pts) - 1):
+                    fade = (1.0 - k / 18.0) ** 1.5 * vis
+                    width = 3.2 * (1.0 - k / 20.0)
+                    p.setPen(QPen(_qcolor(colour, 0.45 * fade), width + 2.5, Qt.SolidLine, Qt.RoundCap))
+                    p.drawLine(pts[k], pts[k + 1])
+                    c = _mix(K["white"], colour, min(1.0, k / 5.0))
+                    c.setAlphaF(fade)
+                    p.setPen(QPen(c, width, Qt.SolidLine, Qt.RoundCap))
+                    p.drawLine(pts[k], pts[k + 1])
+                self._glow_dot(p, pts[0], 4.0, K["white"], vis)
+        u = _c01((q - 0.58) / 0.42)
+        if 0.0 < u < 1.0:                                                       # the collision
+            m = shape.pointAtPercent((s0 + 0.5) % 1.0)
+            self._glow_dot(p, m, 6.0 + 26.0 * _out3(u), K["white"], 0.95 * (1.0 - u) ** 1.3)
+            p.setBrush(Qt.NoBrush)
+            p.setPen(QPen(_qcolor(T["mint"], 0.8 * (1.0 - u)), 1.4))
+            rad = 4.0 + 30.0 * _outexpo(u)
+            p.drawEllipse(m, rad, rad)
+            p.setPen(QPen(_qcolor(T["mint"], 0.5 * math.sin(math.pi * u)), 1.0))
+            p.drawPath(border)
+
     def _paint_text(self, p, fm, tx, x_new, text_new, cy, still=False):
         base = cy + (fm.ascent() - fm.descent()) / 2.0
         p.setFont(self.font())
         t = None if still else self._t("text")
         if t is None or not self._old_text:
-            p.setPen(tx)
-            p.drawText(QPointF(x_new, base), text_new)
+            wave_t = None if still else self._t("c_wave")
+            if wave_t is None or wave_t < 0:
+                p.setPen(tx)
+                p.drawText(QPointF(x_new, base), text_new)
+                return
+            n = max(1, len(text_new))                                           # click: fast letter wave
+            text_w = fm.horizontalAdvance(text_new)
+            run = (wave_t - 110.0) / (18.0 * n)                                 # where the crest is, 0..1
+            if -0.2 < run < 1.25:                                               # light streak races under it
+                hx = x_new + text_w * max(-0.15, min(run, 1.0)) + 6.0
+                a = 1.0 - _c01((run - 1.0) / 0.25)
+                self._streak(p, QPointF(hx - 42.0, base + 2.5), QPointF(hx, base + 2.5), T["mint"], 0.9 * a, 1.4)
+                self._glow_dot(p, QPointF(hx, base + 2.5), 5.0, K["white"], 0.7 * a)
+            for i, ch in enumerate(text_new):
+                qi = _c01((wave_t - 18 * i) / 220.0)
+                lift = math.sin(math.pi * qi) if 0.0 < qi < 1.0 else 0.0
+                p.setPen(_mix(tx, K["white"], 0.85 * lift))
+                p.drawText(QPointF(x_new + fm.horizontalAdvance(text_new[:i]), base - 3.5 * lift), ch)
             return
         _d, x_old, text_old = self._layout(self._old_text, fm)
         for i, ch in enumerate(text_old):                                       # 5 old letters drop away

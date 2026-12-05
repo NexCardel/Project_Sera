@@ -140,16 +140,29 @@ engines start, windows other than All Clients are built on first open, SQLite ca
 small. A minute after start-up, and when the window is minimised, the working set is trimmed — but
 never while the window is in use (a trim made the next click page everything back in).
 
-## Settings: two places
+## Settings: three places
 
 - **Office-wide**: the `app_settings` table in `master.db`. It replicates with LWW, so a setting
   changed on one PC applies on every PC (theme, engine switches, SCA mode, Admin PIN hash, …).
+  The admin PC's Settings dialog edits these, and they are the default for every workstation.
+- **Per node, set from the admin PC**: the `node_settings` table (`device_id`, `key`, `value`),
+  replicated admin-signed. In Sera Sync → **Settings** the admin PC lists every office member by
+  device name; the gear opens the Settings dialog for that workstation (node mode: General,
+  Action Buttons, SCA and Tracker only, rows about the PC the dialog runs on hidden). Saving
+  stores only what was changed there; a value equal to the office value removes the override, so
+  the node follows later office changes for everything it does not override. "Reset to admin
+  PC's settings" removes all of a node's overrides. Only keys in `sera_db/node_settings.py`
+  `NODE_KEYS` can be set per node. `get_setting()` / `get_all_settings()` return this PC's own
+  override on top of the office value, so readers need no change; the normal Settings dialog on
+  a PC with overrides shows those controls locked and never writes them office-wide. A node
+  applies a new value when it next reads it (some only at the next start of Sera), as with
+  office-wide changes.
 - **Per-PC**: `settings.ini` (`[Automation] assist_engine`, MCL seed) and `QSettings` (display
   scale, sharp text). These never sync.
 
 ## Coding conventions the code follows
 
-- No PySide6 import in any `sync_*.py` module, `sera_keys.py` or the capture worker modules; Qt
+- No PySide6 import in any `sera_sync/` module, `sera_keys.py` or the capture worker modules; Qt
   lives in `ui/` and `main.py`.
 - Nothing logs a password, PAN, GSTIN, client name or page text (see security-and-privacy.md).
   Logs carry ids, counts, lengths and fixed sentences.

@@ -113,3 +113,44 @@ def test_page_names_the_card_and_keeps_no_values():
     assert "max_page_serial.py pick" in html
     for val in PERIODS[:3] + ["Asha Traders"]:
         assert val not in html, "client values never reach the page"
+
+
+# ---------------------------------------------------------------- only the comp page's main page is drawn
+
+def _node(i, parent, pages, present=None, text=""):
+    return {"id": i, "parent": parent, "depth": 0, "text": text, "pages": pages,
+            "present_pages": pages if present is None else present, "present": True, "node": {}}
+
+
+def test_main_page_is_the_page_with_most_snapshots():
+    rec = {"pages": [{"page": 1, "snapshots": 2}, {"page": 2, "snapshots": 9}, {"page": 3, "snapshots": 9}]}
+    assert mps.main_page(rec) == 2
+    assert mps.main_page({"pages": [{"page": 1, "snapshots": 3}]}) is None
+
+
+def test_main_page_only_keeps_that_page_and_reparents():
+    nodes = [_node(0, -1, [1, 2]),                    # the window, on both pages
+             _node(1, 0, [2]),                        # page 2 only (another screen)
+             _node(2, 1, [1, 2], present=[2]),        # on page 1 too; its parent is not
+             _node(3, 0, [1], text="Fictional value")]
+    rec = {"nodes": nodes, "pages": [{"page": 1, "snapshots": 20}, {"page": 2, "snapshots": 1}]}
+    out = mps.main_page_only(rec)
+    assert [n["text"] for n in out["nodes"]] == ["", "", "Fictional value"]
+    assert [n["parent"] for n in out["nodes"]] == [-1, 0, 0]     # node 2's parent skips the page-2 node
+    assert [n["id"] for n in out["nodes"]] == [0, 1, 2]
+    assert out["nodes"][1]["present"] is False                  # not there at page 1's last snapshot
+    assert out["pages"] == [{"page": 1, "snapshots": 20}] and out["dropped_pages"] == [2]
+    assert len(rec["nodes"]) == 4 and rec["nodes"][2]["parent"] == 1    # the stored record is untouched
+
+
+def test_a_second_screen_is_left_out_of_the_capture():
+    one = _rec(_read("Asha Traders", 3), "s1")
+    plain = mps.SerialCapture(one, "s1", sessions_are_clients=True)
+    n = len(one["nodes"])
+    two = dict(one)
+    two["nodes"] = [dict(e, pages=[1], present_pages=[1]) for e in one["nodes"]] + \
+                   [dict(e, id=e["id"] + n, parent=(e["parent"] + n if e["parent"] >= 0 else -1),
+                         pages=[2], present_pages=[2]) for e in one["nodes"]]
+    two["pages"] = [{"page": 1, "snapshots": 10}, {"page": 2, "snapshots": 1}]
+    both = mps.SerialCapture(two, "s1", sessions_are_clients=True)
+    assert len(both.fl) == len(plain.fl) and both.n_cards == plain.n_cards

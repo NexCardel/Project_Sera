@@ -243,6 +243,11 @@ def _setup_ini(db):
     return {"ini": str(ini)}
 
 
+def _setup_node_override(db):
+    db.set_node_overrides("a1" * 16, {"theme": "invented-node-theme"})
+    return {}
+
+
 def _setup_remove_staff(db):
     db.remove_staff_user("User 6")
     return {}
@@ -256,6 +261,10 @@ WRITE_CASES = {
                     {("app_settings", "upsert")}, set()),
     "set_settings_bulk": (None, lambda db, c: db.set_settings_bulk({"k_one": "1", "k_two": "2"}),
                           {("app_settings", "upsert")}, set()),
+    "set_node_overrides": (None, lambda db, c: db.set_node_overrides("a1" * 16, {"theme": "invented-node"}),
+                           {("node_settings", "upsert")}, {("app_settings", "upsert")}),
+    "clear_node_overrides": (_setup_node_override, lambda db, c: db.clear_node_overrides("a1" * 16),
+                             {("node_settings", "delete")}, set()),
     "assign_or_get_alias": (None, lambda db, c: db.assign_or_get_alias("Desk-9"), {ST}, set()),
     "update_staff_alias": (None, lambda db, c: db.update_staff_alias(1, "Desk-7"), {ST}, set()),
     "reset_staff_matrix": (_setup_alias, lambda db, c: db.reset_staff_matrix(), {ST}, set()),

@@ -33,7 +33,7 @@ import json
 import sys
 import webbrowser
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -51,11 +51,50 @@ KEYED = ("record set", "table rows")                    # repeats whose card num
 
 # ---------------------------------------------------------------- one capture, every card kept and numbered
 
+def main_page(rec: Dict[str, Any]) -> Optional[int]:
+    """The page of a comp page that the visit mostly showed: the one with the most snapshots (the lower
+    page number on a tie). None when the comp page has one page or none."""
+    pages = [p for p in rec.get("pages") or [] if p.get("page") is not None]
+    if len(pages) < 2:
+        return None
+    return min(pages, key=lambda p: (-(p.get("snapshots") or 0), p["page"]))["page"]
+
+
+def main_page_only(rec: Dict[str, Any]) -> Dict[str, Any]:
+    """A comp page cut down to its main page (main_page). snapshot_diff splits a visit into pages when the
+    screen changes (a logout screen, another tab read under this link); drawn together they pile several
+    screens onto one canvas. Each kept node's parent becomes its nearest ancestor on that page, and present
+    means present at that page's last snapshot. A comp page of one page is returned as it is."""
+    pg = main_page(rec)
+    if pg is None:
+        return rec
+    nodes = rec.get("nodes") or []
+    keep = [k for k, e in enumerate(nodes) if pg in (e.get("pages") or [1])]
+    at = {k: n for n, k in enumerate(keep)}
+    out_nodes = []
+    for k in keep:
+        e = dict(nodes[k])
+        p, hops = e.get("parent", -1), 0
+        while p is not None and p >= 0 and p not in at and hops < 256:
+            p, hops = nodes[p].get("parent", -1), hops + 1
+        e["id"], e["parent"] = at[k], at.get(p, -1)
+        e["present"] = pg in (e.get("present_pages") or [])
+        e["pages"], e["present_pages"] = [pg], ([pg] if e["present"] else [])
+        out_nodes.append(e)
+    out = dict(rec)
+    out["nodes"] = out_nodes
+    out["pages"] = [p for p in rec.get("pages") or [] if p.get("page") == pg]
+    out["dropped_pages"] = [p.get("page") for p in rec.get("pages") or [] if p.get("page") != pg]
+    return out
+
+
 class SerialCapture(mpg.Capture):
-    """max_page.Capture without the collapse: every copy of a repeat stays, tagged with its number."""
+    """max_page.Capture without the collapse: every copy of a repeat stays, tagged with its number.
+    Only the comp page's main page is used (main_page_only): other screens of the visit are left out."""
 
     def __init__(self, rec: Dict[str, Any], label: str = "", sessions_are_clients: bool = False,
                  ordinal_keys: bool = True):
+        rec = main_page_only(rec)
         side = cd.Side(rec, "C")
         self.side = side
         self.page = C.page_key(rec)
@@ -132,22 +171,40 @@ def shifts(v: Dict[str, Any], pl: Dict[str, Any], fc: List[Dict[str, Any]]) -> L
     return out
 
 
+def fold_one(mp: Dict[str, Any], c: SerialCapture) -> Dict[str, Any]:
+    """Fold one more capture into a serial maxPage (a fresh build, or an existing maxPage growing by one
+    capture). Front ids already in the maxPage are kept. Returns the fold report (also kept in mp["folds"])."""
+    mp.setdefault("serial", True)
+    mp.setdefault("folds", [])
+    v, pl = mpg.choose(mp, c.fl)
+    sh = shifts(v, pl, c.fl) if v is not None and not pl["screen"] else []
+    r = mpg.fold(mp, c)
+    r["cards"] = c.n_cards
+    r["position shifts"] = len(sh)
+    if sh:
+        r["shifted"] = sh[:10]
+    if not r.get("skipped"):
+        mp["folds"].append(r)
+    return r
+
+
 def build(caps: List[SerialCapture], page: str) -> Dict[str, Any]:
     """A fresh serial maxPage from every capture: the one with the most cards first (it is the base)."""
     mp = mpg.empty(page)
     mp["serial"] = True
     mp["folds"] = []
-    order = sorted(caps, key=lambda c: (-c.n_cards, -len(c.fl), c.label))
-    for c in order:
-        v, pl = mpg.choose(mp, c.fl)
-        sh = shifts(v, pl, c.fl) if v is not None and not pl["screen"] else []
-        r = mpg.fold(mp, c)
-        r["cards"] = c.n_cards
-        r["position shifts"] = len(sh)
-        if sh:
-            r["shifted"] = sh[:10]
-        mp["folds"].append(r)
+    for c in sorted(caps, key=lambda c: (-c.n_cards, -len(c.fl), c.label)):
+        fold_one(mp, c)
     return mp
+
+
+def placed(mp: Dict[str, Any], c: SerialCapture) -> Tuple[Optional[Dict[str, Any]], Dict[int, Dict[str, Any]]]:
+    """Where a capture's nodes sit in the maxPage, after it was folded: (its variant, {capture index: that
+    variant's node}). Empty when the maxPage has no variant."""
+    v, pl = mpg.choose(mp, c.fl)
+    if v is None:
+        return None, {}
+    return v, {j: v["nodes"][i] for i, j in pl["pair"].items()}
 
 
 def chains(v: Dict[str, Any]) -> Dict[str, List[str]]:

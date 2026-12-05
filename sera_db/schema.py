@@ -463,6 +463,27 @@ class SchemaMixin:
             """)
             self._ensure_column(conn, "sdis_fields", "mcl_gid", "TEXT")
 
+            # Sera Insights Part A: when each return first reached each status rank (append-only,
+            # replicated). Written by insert_tracker_dump on a rank-up only (sera_db/insights.py).
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS filing_events (
+                    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                    gid          TEXT,
+                    dataset_key  TEXT NOT NULL,
+                    client_id    INTEGER,
+                    identity     TEXT,
+                    portal       TEXT,
+                    form         TEXT,
+                    period_label TEXT,
+                    rank         INTEGER NOT NULL,
+                    at           TEXT NOT NULL,
+                    at_source    TEXT NOT NULL,
+                    pc           TEXT
+                );
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_filing_events_key ON filing_events(dataset_key, rank);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_filing_events_client ON filing_events(client_id);")
+
             from sera_sync import tables as sync_tables
             sync_tables.ensure_sync_infrastructure(conn, "raw", device_id=self._device_id)
             # rawPayload.db follows master.db's sync mode (P3-3 review): an auto-healed
@@ -517,6 +538,16 @@ class SchemaMixin:
                 CREATE TABLE IF NOT EXISTS app_settings (
                     key   TEXT PRIMARY KEY,
                     value TEXT
+                );
+            """)
+            # 1b. Per-node settings: the admin PC's overrides of app_settings for one workstation
+            # (Sera Sync -> Settings). Replicated admin-signed; see sera_db/node_settings.py.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS node_settings (
+                    device_id TEXT NOT NULL,
+                    key       TEXT NOT NULL,
+                    value     TEXT,
+                    PRIMARY KEY (device_id, key)
                 );
             """)
 
@@ -693,6 +724,20 @@ class SchemaMixin:
                 );
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_recent_act_client ON client_recent_activity(client_id, timestamp);")
+
+            # Sera Insights Part D.3: client x form marked "not applicable" (replicated, LWW)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS insights_not_applicable (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    gid         TEXT,
+                    client_id   INTEGER REFERENCES clients(id) ON DELETE CASCADE,
+                    form        TEXT NOT NULL,
+                    from_period TEXT,
+                    active      INTEGER DEFAULT 1,
+                    set_by      TEXT,
+                    updated_at  TEXT NOT NULL
+                );
+            """)
 
             # 14. Seed default MCL columns and services if fresh database
             cur = conn.execute("SELECT COUNT(*) FROM mcl_columns")

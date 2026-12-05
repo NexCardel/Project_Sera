@@ -3483,6 +3483,12 @@ class TrackerDumpWindow(QWidget):
         dlg.raise_()
         dlg.activateWindow()
 
+    def _open_insights(self):
+        """Sera Insights: accuracy trend, retrain decisions, card settings, "not applicable" marks."""
+        from ui.dialogs.insights_dialog import InsightsDialog
+        dlg = InsightsDialog(self.db, self, actor=getattr(self, "actor", "") or "")
+        dlg.exec()
+
     def _show_preferences_menu(self):
         """Displays a floating Preferences menu for dump utilities, classification, and maintenance."""
         from PySide6.QtWidgets import QMenu
@@ -3512,6 +3518,9 @@ class TrackerDumpWindow(QWidget):
 
         act_distill = menu.addAction(_safe_qta_icon("mdi.flask-outline", T["mint"]), "Distill…")
         act_distill.triggered.connect(self._open_distill)
+
+        act_insights = menu.addAction(_safe_qta_icon("mdi.lightbulb-on-outline", T["mint"]), "Insights…")
+        act_insights.triggered.connect(self._open_insights)
 
         menu.addSeparator()
 

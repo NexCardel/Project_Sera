@@ -1,7 +1,10 @@
 # Sera Insights — attention recommender — blueprint
 
-**Status:** proposed 2026-11-28. Nothing built yet. Written from a design conversation with the
-user the same day. Code lives in a new package `core/insights/`; this document is the plan for it.
+**Status:** proposed 2026-11-28; Parts A–G built 2026-12-05 (Part H, the extension card, later).
+Code: `sera_db/insights.py` (tables, rank-up hook, backfill, "not applicable" marks), `core/insights/`
+(periods, dataset, models, rank, learn, service, hook), `ui/os_assist/insights_card.py` and
+`ui/dialogs/insights_dialog.py` (Tracker Dump → Preferences → Insights…). Tests: `tests/test_insights.py`.
+The §10 questions were not answered before the build; the defaults used are listed under §10.
 
 **In one line:** when staff use any autofill (SMTI, MECP, SCA, …), a compact card slides in under
 the autofill card listing the few clients **on the same portal** that need attention now, worked out
@@ -302,3 +305,16 @@ WP 1 can start at once: every month it runs before WP 4 is one more month of exa
    by a set amount?
 4. **Per-staff view:** should the list ever be filtered to the clients the current staff member
    usually handles (from `audit_log` actors), or stay portal-wide?
+
+**Defaults used in the build (2026-12-05), until the user decides otherwise:**
+
+1. Starting thresholds: open at P ≥ 0.5 or 7 days before the deadline, card size 4. The monthly
+   retrain then tunes threshold (0.3 / 0.5 / 0.7), lead (3 / 5 / 7 / 10 days) and forget weight.
+2. Any staff member can mark "Not applicable" (Insights window). Not yet on the strip's chip menu.
+3. The card shows (`insights_enabled` = `auto`) once the model beats the baseline by any margin
+   on the month it was not trained on (`insights_min_gain`, default 0). It can be forced on or off.
+4. The list stays portal-wide; no per-staff filter.
+
+Measures chosen in the build: the main measure is recall@10 five days before the deadline (§F1);
+a period closes 30 days after its deadline (`insights_grace_days`); a "slip" counts only when most
+of the office filed that period on time.

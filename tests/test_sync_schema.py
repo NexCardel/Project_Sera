@@ -51,12 +51,13 @@ def test_registry_covers_expected_tables():
     expected_master = {
         "clients", "client_values", "mcl_columns", "services", "client_services",
         "cell_formatting", "audit_log", "staff_users", "app_settings",
-        "client_activity_stats", "client_recent_activity",
+        "client_activity_stats", "client_recent_activity", "insights_not_applicable",
+        "node_settings",
     }
     expected_raw = {
         "tracker_dump", "sdc_session_timelines", "client_raw_containers",
         "client_raw_container_light", "client_container_notes",
-        "sdis_fields", "sdis_decisions", "sdis_mcl", "sdis_config",
+        "sdis_fields", "sdis_decisions", "sdis_mcl", "sdis_config", "filing_events",
     }
 
     assert {t.name for t in sync_schema.tables_for(MASTER_DB)} == expected_master

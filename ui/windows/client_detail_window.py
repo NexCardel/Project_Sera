@@ -803,6 +803,7 @@ class ClientDetailWindow(QWidget):
             service_id=service["id"],
             detail=f"Extension autofill triggered for {service['name']}"
         )
+        self._notify_insights("autofill_extension", service)
         self.action_alert_requested.emit("autofill", self._get_identity_label(self.client))
 
         service["_client_name"] = self._get_identity_label(self.client)
@@ -838,6 +839,7 @@ class ClientDetailWindow(QWidget):
             service_id=service["id"],
             detail=f"Autofill triggered for {service['name']}"
         )
+        self._notify_insights("autofill", service)
         self.action_alert_requested.emit("autofill", self._get_identity_label(self.client))
 
         if automation.is_manual_portal(service):
@@ -850,6 +852,15 @@ class ClientDetailWindow(QWidget):
         self.window().showMinimized()
 
 
+
+    def _notify_insights(self, kind: str, service: dict):
+        """Sera Insights (Part G): pick the same-portal list for the card under this autofill's card.
+        Reads a ready cache only; never waits, never raises."""
+        try:
+            from core.insights import hook
+            hook.notify_autofill(kind, self.client["id"], service.get("id"))
+        except Exception:
+            pass
 
     def _suppress_sca_for_client(self):
         # MECP/SMTI hand staff this client's ids to copy; those copies must not arm SCA (#15).
@@ -893,6 +904,7 @@ class ClientDetailWindow(QWidget):
             service_id=service["id"],
             detail=f"MECP manual copy {'with SCC combos ' if scc_mode else ''}triggered for {service['name']}"
         )
+        self._notify_insights("manual_copy", service)
         self.action_alert_requested.emit("manual_copy", self._get_identity_label(self.client))
 
         if not scc_mode:
@@ -913,6 +925,7 @@ class ClientDetailWindow(QWidget):
             self.actor, "manual_assist", client_id=self.client["id"], service_id=service["id"],
             detail=f"Manual assist triggered for {service['name']}"
         )
+        self._notify_insights("manual_assist", service)
         self.action_alert_requested.emit("manual_assist", self._get_identity_label(self.client))
         service["_client_name"] = self._get_identity_label(self.client)
         self._suppress_sca_for_client()

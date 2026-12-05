@@ -513,6 +513,11 @@ class ScaEngine(QObject):
         card.inject_requested.connect(
             lambda arm_id, service_id, h=hwnd, cid=a.get("client_id"): self.on_widget_fill(arm_id, service_id, h, cid))
         card.dismissed.connect(lambda _r, h=hwnd, c=card: self.cards.pop(h, None) if self.cards.get(h) is c else None)
+        try:                                           # Sera Insights' card under it (Part G)
+            from ui.os_assist import insights_card
+            insights_card.show_under(card, a.get("client_id"), service.get("service_id"))
+        except Exception:
+            pass
         if self._warm is not None:
             try:
                 self._submit(self._warm, hwnd, service.get("password_selector") or "")
@@ -626,6 +631,14 @@ class ScaEngine(QObject):
         if outcome != "filled" or a is None or a["arm_id"] != p["arm_id"]:
             return
         self._show_chip(p)
+        card = self.cards.get(p["hwnd"])
+        if card is None or card.is_dismissed:          # an SCA card on the window already has it under it
+            try:                                       # Sera Insights after an ambient fill (Part G)
+                from ui.os_assist import insights_card
+                insights_card.show_for_window(p["hwnd"], _card_service(p["service"]), a.get("client_id"),
+                                              p["service"].get("service_id"))
+            except Exception:
+                pass
         a["fills"] = a.get("fills", 0) + 1
         if a["fills"] >= (a.get("max_uses") or 1):
             self.disarm("CONSUMED")
