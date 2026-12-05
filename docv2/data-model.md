@@ -64,9 +64,11 @@ search, from capture matching and from SCA.
 | Table | Contents | Sync |
 |-------|----------|------|
 | `app_settings (key, value)` | Every office-wide setting (see the settings keys below) | LWW per key |
+| `node_settings (device_id, key, value)` | Per-node settings: the admin PC's value of a setting for one workstation, only where it differs from `app_settings` (keys in `sera_db/node_settings.py` `NODE_KEYS`) | admin-signed LWW |
 | `staff_users (name, alias, gid)` | The staff alias matrix | admin-signed LWW |
 | `audit_log (ts, actor, action, client_id, service_id, detail, gid)` | Who did what; never holds a password | append-only |
 | `cell_formatting (client_id, column_key, bg_color, fg_color)` | Highlight colours in All Clients (`column_key` = MCL id, or `services`) | LWW |
+| `insights_not_applicable (gid, client_id, form, from_period, active, set_by, updated_at)` | Sera Insights: client × form taken out of the recommendations and training from a period (gid derived from the client and form, so one row per pair; unmarking updates `active`) | LWW |
 | `client_activity_stats`, `client_recent_activity` | Per-PC view/action counters ("Active today", "Most viewed") | local only |
 | `_sync_*` | Sera Sync bookkeeping (11 tables, also in rawPayload.db) | — |
 | `_sync_members` | Signed membership and office-admin records | — |
@@ -80,7 +82,11 @@ search, from capture matching and from SCA.
 `vsdc_x_enabled`, `vsdc247_enabled`, `vsdc_hud_enabled`, `capture_worker`, `arn_autofix_enabled`,
 `theme`, `window_mode`, `run_in_background`, `admin_pin_hash`, `sync_manual_peers`,
 `capture_health:<device_id>` (each PC's capture-health record), screentime records, and
-`sgt_live_rollout_done`. Every key is office-wide by design.
+`sgt_live_rollout_done`, and Sera Insights' `insights_enabled` (`auto` / `1` / `0`), `insights_card_max`,
+`insights_grace_days`, `insights_min_gain`, `insights_model` (the champion model, JSON),
+`insights_model_history` (retrain decisions) and `insights_backfill_done`. Every key is office-wide by design;
+the admin PC can give one workstation its own value for the keys in `NODE_KEYS` through
+`node_settings` (Sera Sync → Settings, see [architecture.md](architecture.md#settings-three-places)).
 
 ## rawPayload.db
 
@@ -160,6 +166,18 @@ replicate. These back the Tracker Dump's grouped view and "Inspect Client Contai
 
 After a change, every PC rewrites `sdis_fields.json` (SGT's third spec file) and
 `sdis_containers.json` from these rows.
+
+### `filing_events` — when each return reached each status (Sera Insights)
+
+Append-only and replicated like `audit_log`. One row the first time a return (`dataset_key`)
+reaches a rank of the ladder: 0 (first seen), 2, 3, 4, 5. Written by `insert_tracker_dump` on a
+rank-up only (a repeat capture at the same rank writes nothing; a return first seen verified also
+gets its rank-2 row); never for `SGT_sdis_info`, `VSDC247_verify`, `SCK_Login` or SGT shadow rows.
+Columns: `gid, dataset_key, client_id` (as matched at capture), `identity, portal, form,
+period_label, rank, at, at_source, pc`. `at_source` says how good the date is: `portal` (the date
+the portal showed), `ack` (an ITR acknowledgement's DDMMYY tail), `capture` (capture time), or a
+`backfill_*` source from the one-time backfill of older rows (`sera_db/insights.py`). The portal
+and ack dates are submission dates, so they only date rank 2.
 
 ### `sdc_session_timelines`
 

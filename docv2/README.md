@@ -55,7 +55,9 @@ there; once a feature is built, the chapter it belongs to describes it as it is.
 
 | File | Feature | Status |
 |------|---------|--------|
-| [Blueprint/attention-recommender-blueprint.md](Blueprint/attention-recommender-blueprint.md) | Sera Insights: the "needs attention" card under autofill cards, and the learning analytics behind it | Proposed 2026-11-28 |
+| [Blueprint/attention-recommender-blueprint.md](Blueprint/attention-recommender-blueprint.md) | Sera Insights: the "needs attention" card under autofill cards, and the learning analytics behind it | Parts A–G built 2026-12-05 (H later) |
+| [Blueprint/node-settings-blueprint.md](Blueprint/node-settings-blueprint.md) | Per-node settings: the admin PC sets settings for each workstation from Sera Sync → Settings | Built 2026-12-05 |
+| [Blueprint/sdis-v2-production-blueprint.md](Blueprint/sdis-v2-production-blueprint.md) | SDISv2 in production: the maxPage field reader on every PC, recorder changelogs, catalog + ledger on the admin PC, picking and publishing, retiring SDISv1 | Proposed 2026-12-05 |
 | [Blueprint/sync-cpu-blueprint.md](Blueprint/sync-cpu-blueprint.md) | Sera Sync low-CPU redesign: sync only when something changed, send each change once, no change-log scans | A–E built 2026-12-02 (C4 not needed yet) |
 | [Blueprint/sync-low-resource-architecture.md](Blueprint/sync-low-resource-architecture.md) | Sera Sync low-resource architecture report: single DB gatekeeper, dynamic star hub, compressed/split `rawPayload.db`, event-driven sync; review notes and extra recommendations (§6–7) | Proposed 2026-12-04 |
 

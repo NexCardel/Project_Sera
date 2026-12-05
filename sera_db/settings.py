@@ -8,22 +8,54 @@ import re
 
 import sync_schema
 
+from sera_db.node_settings import NODE_KEYS
+
+
+def _node_row(conn, device_id, key):
+    """This PC's override row for one key, None when there is none (or no node_settings table
+    yet: a database opened before this version's schema ran)."""
+    try:
+        return conn.execute("SELECT value FROM node_settings WHERE device_id = ? AND key = ?",
+                            (device_id, key)).fetchone()
+    except Exception:
+        return None
+
+
+def _node_rows(conn, device_id):
+    try:
+        return conn.execute("SELECT key, value FROM node_settings WHERE device_id = ?",
+                            (device_id,)).fetchall()
+    except Exception:
+        return []
+
 
 class SettingsMixin:
 
 
     # ---------------- App settings ----------------
 
+    # Reads give this PC's effective value: its own node override (set by the admin PC, see
+    # sera_db/node_settings.py) when it has one, else the office-wide app_settings value.
+
     def get_setting(self, key: str, default=None):
+        device_id = getattr(self, "_device_id", None)
         with self._connect() as conn:
+            if device_id and key in NODE_KEYS:
+                row = _node_row(conn, device_id, key)
+                if row:
+                    return row[0]
             cur = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,))
             row = cur.fetchone()
             return row[0] if row else default
 
     def get_all_settings(self) -> dict:
+        device_id = getattr(self, "_device_id", None)
         with self._connect() as conn:
             cur = conn.execute("SELECT key, value FROM app_settings")
-            return {r[0]: r[1] for r in cur.fetchall()}
+            settings = {r[0]: r[1] for r in cur.fetchall()}
+            if device_id:
+                settings.update({k: v for k, v in _node_rows(conn, device_id) if k in NODE_KEYS})
+            return settings
 
     def set_setting(self, key: str, value: str):
         with self._connect() as conn:

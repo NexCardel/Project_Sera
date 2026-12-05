@@ -651,6 +651,13 @@ class TrackerDumpMixin:
                 (valid_id, unassigned_identity, service_id, portal, period_label, arn_number, capture_method, status, raw_payload_json, captured_by, now, final_dataset_key)
             )
             dump_id = cur.lastrowid
+            # Sera Insights Part A: the first time this return reaches a status rank. Never raises.
+            self._record_filing_event(
+                r_conn, dataset_key=final_dataset_key, client_id=valid_id,
+                identity=taxpayer_id or unassigned_identity, portal=portal, period_label=period_label,
+                status=status, arn=arn_number, capture_method=capture_method,
+                raw_payload_json=raw_payload_json, filing_type=incoming_form or filing_type or "",
+                captured_at=now)
 
             if (preserved_raw_notes is not None or preserved_raw_screenshot is not None
                     or preserved_raw_screenshot_2 is not None):

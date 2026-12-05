@@ -67,9 +67,9 @@ dialled. Frames: 4-byte big-endian length + UTF-8 JSON with a `"t"` type, ≤ 16
 
 | Mode | Tables | Rule |
 |------|--------|------|
-| `lww` | clients, client_values, mcl_columns, services, cell_formatting, app_settings, tracker_dump, sdis_*, sdc_session_timelines, client_container_notes | Per column, the highest `(hlc, origin)` wins |
-| `admin_lww` | staff_users | LWW, accepted only with a valid admin signature |
-| `append` | audit_log | Insert-only, union by gid, never conflicts |
+| `lww` | clients, client_values, mcl_columns, services, cell_formatting, app_settings, tracker_dump, sdis_*, sdc_session_timelines, client_container_notes, insights_not_applicable | Per column, the highest `(hlc, origin)` wins |
+| `admin_lww` | staff_users, node_settings | LWW, accepted only with a valid admin signature |
+| `append` | audit_log, filing_events | Insert-only, union by gid, never conflicts |
 | `set` | client_services | Add/remove per membership pair |
 | `local` | client_activity_stats, client_recent_activity, client_raw_containers, client_raw_container_light, `_local_*` | Never replicated |
 

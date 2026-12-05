@@ -192,6 +192,7 @@ class SeraApp:
         "sdc_session_timelines": ("detail_win",),
         "staff_users": ("admin_win",),
         "app_settings": ("admin_win",),
+        "node_settings": ("admin_win",),
         "tracker_dump": ("tracker_dump_win",),
     }
 
@@ -723,6 +724,13 @@ class SeraApp:
                 on_done=lambda n: self.sync_bridge.arn_autofix_done_signal.emit(n))
         except Exception as exc:
             print(f"[ARN fixer] not started: {exc}")
+        # Sera Insights (core/insights): scores the same-portal attention lists into a cache in the
+        # background on every PC; the admin PC also backfills filing_events and retrains monthly.
+        try:
+            from core.insights import service as insights_service
+            insights_service.start(self.db, self.app_dir)
+        except Exception as exc:
+            print(f"[Insights] not started: {exc}")
 
         # Memory over the working day (~/AmanAssociates_Sera/logs/memory.log): once a minute after
         # start-up, then every 10 minutes - steady growth here is a leak, a jump is a feature

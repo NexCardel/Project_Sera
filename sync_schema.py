@@ -146,6 +146,23 @@ app_settings = _register(TableSpec(
           "leftover value from before that release may still replicate harmlessly.",
 ))
 
+node_settings = _register(TableSpec(
+    "node_settings", MASTER_DB, ADMIN_LWW, row_key=("device_id", "key"),
+    notes="Per-node settings (2026-12-05): the admin PC's overrides of app_settings for one "
+          "workstation, keyed by that PC's device_id. Only keys in sera_db.node_settings.NODE_KEYS "
+          "are written, and only where they differ from app_settings. admin_lww: only the admin "
+          "PC's signed changes are accepted, so a node cannot change its own overrides. Each PC "
+          "reads only its own device_id's rows; app_settings stays office-wide (D7).",
+))
+
+insights_not_applicable = _register(TableSpec(
+    "insights_not_applicable", MASTER_DB, LWW, row_key=("gid",),
+    fk={"client_id": "clients"},
+    notes="Sera Insights Part D.3: client x form marked not applicable from a period. The gid is "
+          "derived from the client's gid and the form, so two PCs marking the same pair write one row. "
+          "Unmarking is an UPDATE of active, never a DELETE.",
+))
+
 client_activity_stats = _register(TableSpec(
     "client_activity_stats", MASTER_DB, LOCAL,
     notes="Per-PC view/action counters, not shared state.",
@@ -191,6 +208,14 @@ sdis_config = _register(TableSpec(
     notes="Sera Distill Part S.3: ONE row (name 'containers') holding the whole "
           "containers document + its version. Every PC writes it to "
           "<Sera data>/sdis_containers.json.",
+))
+
+filing_events = _register(TableSpec(
+    "filing_events", RAW_DB, APPEND, row_key=("gid",),
+    fk={"client_id": "clients"},
+    notes="Sera Insights Part A: when a return (dataset_key) first reached each status rank. "
+          "Insert-only like audit_log; client_id is the client as matched at capture time (a later "
+          "re-link is read from tracker_dump by dataset_key, never written back here).",
 ))
 
 sdc_session_timelines = _register(TableSpec(

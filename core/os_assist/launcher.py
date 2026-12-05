@@ -169,6 +169,15 @@ def _default_card_factory(kind: str, service, user_id: str, password: str, clien
                     clear_seconds=clear_s, timeout_ms=MECP_TIMEOUT_MS)
 
 
+def _show_insights(card, client_id, service) -> None:
+    """Sera Insights' card under this autofill card (Part G). Never stops the autofill card."""
+    try:
+        from ui.os_assist import insights_card
+        insights_card.show_under(card, client_id, _get(service, "id"))
+    except Exception:
+        pass
+
+
 class Launcher:
     def __init__(self, opener: Callable[[str, Optional[str]], None] = None,
                  finder: Callable[[str], int] = None, card_factory=None,
@@ -344,6 +353,7 @@ class Launcher:
                 on_error("Sera could not show the card over the browser window.")
             return
         card.present()
+        _show_insights(card, client_id, service)
 
     def dismiss(self, kind: str, reason: str = "close") -> None:
         """Qt thread: dismiss the live card of that kind (its secrets are cleared by the card)."""
@@ -373,6 +383,7 @@ class Launcher:
         self._cards[kind] = card
         card.dismissed.connect(lambda _reason, c=card, k=kind: self._forget(k, c))
         card.present()
+        _show_insights(card, client_id, service)
 
     def _forget(self, kind: str, card) -> None:
         if self._cards.get(kind) is card:

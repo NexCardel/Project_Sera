@@ -55,6 +55,22 @@ def test_an_empty_read_is_dropped(tmp_path):
     assert rec.stats["empty"] == 1 and _records(tmp_path) == []
 
 
+def test_a_read_after_a_tab_switch_is_dropped(tmp_path):
+    captions = iter(["Fictional GST tab - Browser", "Another tab - Browser"])
+    rec = SdisRecorder(tmp_path, read_nodes=lambda h: {"docs": DOCS}, browser_of=lambda h: "chrome",
+                       window_title=lambda h: next(captions))
+    rec.offer(7, "s1", "GST Portal", URL, "t")       # caption at offer: the GST tab; after the read: another
+    assert _wait(lambda: rec.stats["moved"] == 1)
+    assert rec.stats["written"] == 0 and _records(tmp_path) == []
+
+
+def test_a_read_with_the_same_caption_is_written(tmp_path):
+    rec = SdisRecorder(tmp_path, read_nodes=lambda h: {"docs": DOCS}, browser_of=lambda h: "chrome",
+                       window_title=lambda h: "Fictional GST tab - Browser")
+    assert rec._take(7, "s1", "GST Portal", URL, "t", "Fictional GST tab - Browser") is not None
+    assert rec.stats["moved"] == 0 and len(_records(tmp_path)) == 1
+
+
 def test_a_fast_read_is_written_with_every_field(tmp_path):
     rec = SdisRecorder(tmp_path, read_nodes=lambda h: {"docs": DOCS}, browser_of=lambda h: "msedge")
     rec.offer(7, "abc123", "GST Portal", URL, "Fictional title")

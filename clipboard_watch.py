@@ -627,6 +627,11 @@ class ClipboardWatchService(QObject):
                         service_id=service_id,
                         detail=detail
                     )
+                    try:
+                        from core.insights import hook as insights_hook
+                        insights_hook.notify_autofill(action, client_id, service_id)
+                    except Exception:
+                        pass
                 except Exception as e:
                     print(f"[SCA] Audit log error: {e}")
                     try:

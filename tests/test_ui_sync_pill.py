@@ -97,6 +97,61 @@ def test_click_ripples_squishes_and_still_clicks(pill):
     assert seen == [1] and pill._press.target == 1.0
 
 
+def test_click_adds_one_random_extra_never_twice_running(pill):
+    kit.MOTION = True
+    seen, last = set(), None
+    for _ in range(40):
+        QTest.mousePress(pill, Qt.LeftButton)
+        extras = [n for n in kit.SyncPill.CLICK_FX if "c_" + n in pill._fx]
+        assert len(extras) == 1 and extras[0] != last
+        last = extras[0]
+        seen.add(last)
+        QTest.mouseRelease(pill, Qt.LeftButton)
+    assert seen == set(kit.SyncPill.CLICK_FX)
+
+
+def test_every_click_extra_paints_through(pill):
+    kit.MOTION = True
+    for name in kit.SyncPill.CLICK_FX:
+        pill._last_click_fx = None
+        pill._rng.choice = lambda options, n=name: n
+        QTest.mousePress(pill, Qt.LeftButton)
+        QTest.mouseRelease(pill, Qt.LeftButton)
+        assert "c_" + name in pill._fx
+        for _ in range(4):
+            QTest.qWait(120)
+            assert not pill.grab().isNull()
+
+
+def test_click_extras_move_the_whole_pill_but_keep_it_in_its_rect(pill):
+    from PySide6.QtCore import QRectF
+    kit.MOTION = True
+    full = QRectF(0, 0, pill.width(), pill.height())
+    for name in kit.SyncPill.CLICK_FX:
+        pill._fx.clear()
+        pill._last_click_fx = None
+        pill._rng.choice = lambda options, n=name: n
+        QTest.mousePress(pill, Qt.LeftButton)
+        QTest.mouseRelease(pill, Qt.LeftButton)
+        moved = False
+        for _ in range(8):
+            QTest.qWait(40)
+            body = pill._body_transform(pill.width(), pill.height())
+            if body is not None and not body.isIdentity():
+                moved = True
+                box = body.mapRect(full)
+                assert box.left() >= -0.01 and box.top() >= -0.01
+                assert box.right() <= full.right() + 0.01 and box.bottom() <= full.bottom() + 0.01
+        assert moved, name
+
+
+def test_motion_off_click_adds_no_extra(pill):
+    kit.MOTION = False
+    QTest.mousePress(pill, Qt.LeftButton)
+    assert not any(k.startswith("c_") for k in pill._fx)
+    QTest.mouseRelease(pill, Qt.LeftButton)
+
+
 def test_received_thumps_the_dot(pill):
     kit.MOTION = True
     pill.set_state("received", "Live sync · 14:06")

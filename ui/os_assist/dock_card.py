@@ -388,6 +388,8 @@ class DockCard(QWidget):
         self._watch = None            # win_events.WindowWatch while presented
         self._event_pending = False   # a queued _window_event not run yet (coalesces a drag's events)
         self._probe_now = False       # a title changed: probe at the next follow, whatever the gap
+        self._anchor: Optional["DockCard"] = None   # dock_below(): follow that card, not the page corner
+        self._anchor_gap = 10
 
         self._build(badge or self.BADGE, timeout_ms)
 
@@ -548,6 +550,31 @@ class DockCard(QWidget):
         self.service = service
         self._apply_native()
 
+    def dock_below(self, anchor: "DockCard", gap_css: int = 10) -> None:
+        """Dock directly under `anchor` (another card) instead of a page corner: same browser window,
+        right edges aligned, `gap_css` CSS px below it. Hidden while the anchor is hidden; dismissed
+        with it. Used by the Insights card under the autofill card it belongs to."""
+        self._anchor = anchor
+        self._anchor_gap = gap_css
+        self.attach(anchor.browser_hwnd, anchor.service)
+        anchor.dismissed.connect(lambda _reason: self.dismiss("anchor"))
+
+    def _follow_anchor(self) -> None:
+        a = self._anchor
+        if a.is_dismissed:
+            self.dismiss("anchor")
+            return
+        if a.hidden_reason or not a.isVisible():
+            self._set_hidden(a.hidden_reason or "anchor")
+            return
+        pos = QPoint(a.x() + a.width() - self.width(), a.y() + a.height() + css_px(self._anchor_gap))
+        wr = self._win.window_rect(self.browser_hwnd) if self.browser_hwnd else None
+        if wr is not None:
+            pos = self._clamp(pos, wr)
+        if pos != self.pos():
+            self.move(pos)
+        self._set_hidden("")
+
     def _native_hwnd(self) -> int:
         if QGuiApplication.platformName() != "windows":
             return 0
@@ -622,6 +649,9 @@ class DockCard(QWidget):
 
     def _follow(self) -> None:
         if self._dismissed:
+            return
+        if self._anchor is not None:
+            self._follow_anchor()
             return
         h = self.browser_hwnd
         if not self._win.is_window(h):

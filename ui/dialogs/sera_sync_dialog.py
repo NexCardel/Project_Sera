@@ -20,9 +20,11 @@ from PySide6.QtWidgets import (
 
 from ui.components.kit import (
     MessageBox,
+    ROLE_ACTIONS,
     ROLE_PILL,
     Banner,
     Card,
+    CellAction,
     DarkListTable,
     DialogFrame,
     EmptyState,
@@ -58,6 +60,15 @@ _MEMBER_COLUMNS = (
     ("Last Successful Sync (this PC)", dict(kind="num", minimum=120, stretch=1)),
     ("This PC", dict(width=84, stretch=0)),
 )
+# Settings tab: one row per office member; the gear opens the Settings dialog for that workstation.
+_NODE_SETTINGS_COLUMNS = (
+    ("Device name", dict(kind="strong", minimum=110, stretch=2)),
+    ("Name", dict(minimum=96, stretch=1)),
+    ("Settings", dict(minimum=150, stretch=2)),
+    ("", dict(width=56, stretch=0)),
+)
+_NODE_COL_EDIT = 3
+_TAB_SETTINGS = 3
 _CONFLICT_COLUMNS = (
     ("Table", dict(minimum=70, stretch=1)),
     ("Column", dict(minimum=80, stretch=1)),
@@ -183,14 +194,14 @@ class SeraSyncDialog(QDialog):
         left_col.setContentsMargins(0, 0, 0, 0)
         left_col.setSpacing(TOKENS["s_3"])
         # underline tabs (the mockup .tabs2); owner decision 6
-        self.tabs = Tabs(["Devices", "Office members", "Sync status"])
+        self.tabs = Tabs(["Devices", "Office members", "Sync status", "Settings"])
         self.tabs.setVisible(office_mode)
         left_col.addWidget(self.tabs, 0, Qt.AlignLeft)
         self.tab_stack = QStackedWidget()
         # Each tab scrolls on its own when taller than the window, so the tallest tab (Sync
         # status) does not stretch the others.
         for page in (self._build_devices_tab(), self._build_members_tab(office_mode),
-                     self._build_sync_status_tab(office_mode)):
+                     self._build_sync_status_tab(office_mode), self._build_node_settings_tab(office_mode)):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.NoFrame)
@@ -198,6 +209,8 @@ class SeraSyncDialog(QDialog):
             scroll.setWidget(page)
             self.tab_stack.addWidget(scroll)
         self.tabs.currentChanged.connect(self.tab_stack.setCurrentIndex)
+        self.tabs.currentChanged.connect(
+            lambda i: self._refresh_node_settings() if i == _TAB_SETTINGS else None)
         self.tabs.set_current(2 if office_mode else 0)
         left_col.addWidget(self.tab_stack, 1)
         body_row.addWidget(left, 2)
@@ -384,6 +397,137 @@ class SeraSyncDialog(QDialog):
         self.members_group.setVisible(office_mode)
         page_lay.addWidget(self.members_group, 1)
         return page
+
+    def _build_node_settings_tab(self, office_mode):
+        # Settings tab (per-node settings, 2026-12-05): every office member by its device name, with
+        # a gear that opens the Settings dialog for that workstation. The admin PC's own settings
+        # are the default every workstation follows (sera_db/node_settings.py).
+        page = QWidget()
+        page_lay = QVBoxLayout(page)
+        page_lay.setContentsMargins(0, 0, 0, 0)
+        self.node_settings_group = QWidget(page)
+        lay = QVBoxLayout(self.node_settings_group)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(TOKENS["s_3"])
+
+        card = Card("Workstation settings")
+        hint = QLabel("Every workstation uses the admin PC's settings. Press the gear on a workstation "
+                      "to give it its own: only the settings you change there are kept for it, the "
+                      "rest keep following the admin PC. Some apply the next time Sera starts there.")
+        hint.setProperty("class", "HintText")
+        hint.setWordWrap(True)
+        card.add_widget(hint)
+        self.node_settings_table = DarkListTable(0, len(_NODE_SETTINGS_COLUMNS))
+        self.node_settings_table.setHorizontalHeaderLabels([c[0] for c in _NODE_SETTINGS_COLUMNS])
+        for col, (_, spec) in enumerate(_NODE_SETTINGS_COLUMNS):
+            self.node_settings_table.set_column(col, **spec)
+        self.node_settings_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.node_settings_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.node_settings_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.node_settings_table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.node_settings_table.setMinimumHeight(110)
+        self.node_settings_table.actionTriggered.connect(self._on_node_settings_action)
+        card.add_widget(self.node_settings_table, 1)
+        self.node_settings_note = QLabel("")
+        self.node_settings_note.setProperty("class", "HintText")
+        self.node_settings_note.setWordWrap(True)
+        self.node_settings_note.setVisible(False)
+        card.add_widget(self.node_settings_note)
+        lay.addWidget(card, 1)
+
+        self.node_settings_group.setVisible(office_mode)
+        page_lay.addWidget(self.node_settings_group, 1)
+        self._node_rows = []
+        return page
+
+    def _refresh_node_settings(self):
+        if not getattr(self, "node_settings_group", None) or not self._panel_on(self.node_settings_group) \
+                or self.db is None:
+            return
+        try:
+            import sync_admin
+            import sync_discovery
+            admin_pubkey = self._office_admin_pubkey()
+            if not admin_pubkey:
+                return
+            own_device_id, _ = self._own_identity()
+            with self.db._connect() as conn:
+                members = sync_admin.list_members(conn, admin_pubkey, include_revoked=False)
+                office_admin = sync_admin.get_office_admin(conn, admin_pubkey)
+                try:
+                    hostnames = sync_discovery.get_hostnames(conn)
+                except Exception:
+                    hostnames = {}
+            if own_device_id:
+                import socket
+                hostnames[own_device_id] = socket.gethostname()
+            counts = self.db.node_override_counts()
+        except Exception as exc:
+            print(f"[Sera Sync] could not refresh workstation settings: {exc}")
+            return
+
+        admin_device_id = office_admin["device_id"] if office_admin else None
+        is_admin = own_device_id is not None and own_device_id == admin_device_id
+        rows = []
+        for m in members:
+            dev_id = m.get("device_id")
+            rows.append({"device_id": dev_id, "name": m.get("name") or "",
+                         "host": hostnames.get(dev_id) or m.get("name") or dev_id,
+                         "admin": dev_id == admin_device_id, "count": counts.get(dev_id, 0)})
+        # admin PC first (the default), then the workstations by device name
+        rows.sort(key=lambda r: (not r["admin"], str(r["host"]).lower()))
+        self._node_rows = rows
+
+        table = self.node_settings_table
+        table.setUpdatesEnabled(False)
+        table.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            host = QTableWidgetItem(row["host"])
+            host.setData(Qt.UserRole, row["device_id"])
+            if row["device_id"] == own_device_id:
+                host.setToolTip("This PC")
+            table.setItem(r, 0, host)
+            table.setItem(r, 1, QTableWidgetItem(row["name"]))
+            edit = QTableWidgetItem("")
+            if row["admin"]:
+                status = QTableWidgetItem("Default for every workstation")
+                status.setData(ROLE_PILL, ("Default (admin PC)", "emerald"))
+                status.setToolTip("The admin PC's own settings (Options \u2192 Settings) are what every "
+                                  "workstation uses unless it has its own.")
+            else:
+                n = row["count"]
+                text = f"{n} own setting{'s' if n != 1 else ''}" if n else "Follows the admin PC"
+                status = QTableWidgetItem(text)
+                status.setData(ROLE_PILL, (text, "blue" if n else "neutral"))
+                tip = (f"Settings for {row['host']}" if is_admin
+                       else "Only the office's admin PC can change a workstation's settings")
+                edit.setData(ROLE_ACTIONS, [CellAction("edit", "mdi.cog-outline", tip, enabled=is_admin)])
+            table.setItem(r, 2, status)
+            table.setItem(r, _NODE_COL_EDIT, edit)
+        table.setUpdatesEnabled(True)
+
+        if not is_admin:
+            self.node_settings_note.setText("Only the office's admin PC can change a workstation's settings.")
+            self.node_settings_note.setVisible(True)
+        else:
+            self.node_settings_note.setVisible(False)
+        self._node_settings_is_admin = is_admin
+
+    def _on_node_settings_action(self, row: int, col: int, key: str):
+        if key != "edit" or not (0 <= row < len(self._node_rows)):
+            return
+        target = self._node_rows[row]
+        if target["admin"]:
+            return
+        if not getattr(self, "_node_settings_is_admin", False):
+            MessageBox.information(self, "Workstation settings",
+                                   "Only the office's admin PC can change a workstation's settings.")
+            return
+        from ui.dialogs.unified_settings_dialog import UnifiedSettingsDialog
+        dlg = UnifiedSettingsDialog(self.db, actor=self.actor, parent=self,
+                                    node={"device_id": target["device_id"], "name": target["host"]})
+        dlg.exec()
+        self._refresh_node_settings()
 
     def _build_sync_status_tab(self, office_mode):
         # Sync Status panel (P3-8): pending outgoing count, parked changes, conflicts (with

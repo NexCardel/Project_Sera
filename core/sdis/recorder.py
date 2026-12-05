@@ -7,7 +7,10 @@ once; it never blocks and never raises. A daemon thread takes the job and reads 
 node tree (parents, screen boxes) with its OWN UIA object, never vsdc_uia_text's shared worker, so
 SGT's reads can neither wait for it nor see it as a hung read.
 
-A read over the budget (D13: 1.5 s) or with no nodes is dropped, never retried. Else one JSON line
+A read over the budget (D13: 1.5 s) or with no nodes is dropped, never retried. So is a read whose window
+caption changed between offer() and the end of the read: the user switched tabs (or the page moved on) in
+the meantime, so the nodes read are not the page SGT offered, and writing them under its url would mix
+another screen into that link (16 Nov: a local Shape map tab recorded as GSTR-1). Else one JSON line
 
     {v: 1, ts, started, session, portal, url, link, title, browser, docs}
 
@@ -63,24 +66,44 @@ def browser_of(hwnd: int) -> str:
     return name[:-4] if name.endswith(".exe") else name
 
 
+def window_title(hwnd: int) -> str:
+    """The window's caption (a browser's shows the active tab's title); '' when it cannot be read.
+    GetWindowTextW on another process's window returns its cached caption without sending it a message,
+    so it never waits on a hung window."""
+    import ctypes
+    try:
+        user32 = ctypes.windll.user32
+        n = user32.GetWindowTextLengthW(hwnd)
+        if n <= 0:
+            return ""
+        buff = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(hwnd, buff, n + 1)
+        return buff.value
+    except Exception:
+        return ""
+
+
 class SdisRecorder:
     def __init__(self, directory: Optional[Path] = None, enabled: bool = True, budget_s: float = BUDGET_S,
                  cap_bytes: int = CAP_BYTES, read_nodes: Optional[Callable[[int], Dict[str, Any]]] = None,
-                 browser_of: Optional[Callable[[int], str]] = None) -> None:
+                 browser_of: Optional[Callable[[int], str]] = None,
+                 window_title: Optional[Callable[[int], str]] = None) -> None:
         self.enabled = bool(enabled)
         self.budget_s = float(budget_s)
         self.cap_bytes = int(cap_bytes)
         self._directory = Path(directory) if directory is not None else None
         self._read_nodes = read_nodes           # None = this module's own UIA read (_own_read)
         self._browser_of = browser_of or globals()["browser_of"]
+        self._window_title = window_title or globals()["window_title"]
         self._uia: Optional[Tuple[Any, Any]] = None
         self._slot: Optional[Tuple[Any, ...]] = None
         # session -> its first record's time: session names sort by time (identity._by_time)
         self._started: Dict[str, str] = {}
         self._cond = threading.Condition()
         self._thread: Optional[threading.Thread] = None
-        # counts only: written, dropped as slow, dropped as empty, replaced in the slot, failed
-        self.stats = {"written": 0, "slow": 0, "empty": 0, "replaced": 0, "failed": 0}
+        # counts only: written, dropped as slow, dropped as empty, dropped as moved (the window's caption
+        # changed during the read), replaced in the slot, failed
+        self.stats = {"written": 0, "slow": 0, "empty": 0, "moved": 0, "replaced": 0, "failed": 0}
 
     def set_reader(self, read_nodes: Optional[Callable[[int], Dict[str, Any]]]) -> None:
         """UCW WP5: read pages through the capture worker (RemoteReader.read_raw: the same raw-view read,
@@ -98,7 +121,7 @@ class SdisRecorder:
         try:
             if not self.enabled:
                 return
-            job = (hwnd, session, portal, url, title)
+            job = (hwnd, session, portal, url, title, self._caption(hwnd))
             with self._cond:
                 if self._slot is not None:
                     self.stats["replaced"] += 1
@@ -108,6 +131,12 @@ class SdisRecorder:
                 self._cond.notify()
         except Exception:
             pass
+
+    def _caption(self, hwnd: int) -> str:
+        try:
+            return self._window_title(hwnd) or ""
+        except Exception:
+            return ""
 
     def _start(self) -> None:
         if self._read_nodes is None:
@@ -143,7 +172,9 @@ class SdisRecorder:
         from core.capture.uia_nodes import read_page_nodes_here
         return read_page_nodes_here(self._uia[0], self._uia[1], hwnd, raw_view=True)
 
-    def _take(self, hwnd: int, session: str, portal: str, url: str, title: str) -> Optional[Path]:
+    def _take(self, hwnd: int, session: str, portal: str, url: str, title: str,
+              caption: str = "") -> Optional[Path]:
+        """caption: the window's caption when the page was offered ('' = unknown, not checked)."""
         t0 = time.perf_counter()
         try:
             read = self._read_nodes(hwnd) if self._read_nodes is not None else self._own_read(hwnd)
@@ -159,6 +190,9 @@ class SdisRecorder:
         docs = (read or {}).get("docs") or []
         if not any(docs):
             self.stats["empty"] += 1
+            return None
+        if caption and self._caption(hwnd) != caption:
+            self.stats["moved"] += 1                 # another tab or screen was read: not this url's page
             return None
         from core.sdis.keys import page_link
         now = datetime.now()
