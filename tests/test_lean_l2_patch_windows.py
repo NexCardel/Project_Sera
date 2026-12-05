@@ -1,5 +1,5 @@
 """
-Lean Sync L2 (docv2/Blueprint/sync-lean-blueprint.md, section 2): after a sync the open tracker window
+Lean Sync L2 (docs/Blueprint/sync-lean-blueprint.md, section 2): after a sync the open tracker window
 updates only the containers (or rows) the incremental rebuild changed, and reloads everything when it
 cannot tell (full rebuild, nothing loaded yet, too many changes).
 """

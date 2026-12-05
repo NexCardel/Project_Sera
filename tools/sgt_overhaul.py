@@ -1,7 +1,7 @@
 """
 tools/sgt_overhaul.py
 ---------------------
-Tracker and dispatcher for the SGT overhaul (docs/sgt-blueprint.md section 14).
+Tracker and dispatcher for the SGT overhaul (docs/design/sgt-blueprint.md section 14).
 
 Nothing here is an AI. The dispatcher picks the next work package (WP) whose dependencies are
 Done, starts ONE fresh Claude Code CLI session for it with the WP's model (a fresh session per
@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 REPO = Path(__file__).resolve().parent.parent
-DOCS = REPO / "docs"
+DOCS = REPO / "docs" / "design"
 LOG_DIR = REPO / "logs" / "sgt-overhaul"
 LOCK = REPO / ".sgt-overhaul.lock"
 # Which project this dispatcher runs. Other projects reuse this module through use_project()

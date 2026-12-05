@@ -1,5 +1,5 @@
 """
-Lean Sync H3 (docv2/Blueprint/sync-lean-blueprint.md, section 5): the Sera Sync panel's
+Lean Sync H3 (docs/Blueprint/sync-lean-blueprint.md, section 5): the Sera Sync panel's
 "Route sync through one hub PC" switch stores the office setting sync_topology and applies it
 on this PC at once (HubPolicy.reload), without a restart.
 """
@@ -23,7 +23,7 @@ class _Elector:
 
 def _dialog(tmp_path, monkeypatch, answer, hub="f" * 32):
     _app()
-    import sync_hub
+    from sera_sync import hub as sync_hub
     from PySide6.QtWidgets import QMessageBox
     from ui.dialogs import sera_sync_dialog
     db = _office_db(tmp_path)
@@ -39,7 +39,7 @@ def _dialog(tmp_path, monkeypatch, answer, hub="f" * 32):
 
 
 def test_the_switch_starts_off_and_turning_it_on_applies_at_once(tmp_path, monkeypatch):
-    import sync_hub
+    from sera_sync import hub as sync_hub
     dlg, db, policy = _dialog(tmp_path, monkeypatch, answer=True)
     assert not dlg.hub_switch.isChecked() and policy.mode() == sync_hub.MESH
     assert "mesh" in dlg.hub_label.text()
@@ -52,7 +52,7 @@ def test_the_switch_starts_off_and_turning_it_on_applies_at_once(tmp_path, monke
 
 
 def test_answering_no_leaves_the_setting_and_the_switch_alone(tmp_path, monkeypatch):
-    import sync_hub
+    from sera_sync import hub as sync_hub
     dlg, db, policy = _dialog(tmp_path, monkeypatch, answer=False)
     dlg.hub_switch.setChecked(True)
     assert not dlg.hub_switch.isChecked()
@@ -61,7 +61,7 @@ def test_answering_no_leaves_the_setting_and_the_switch_alone(tmp_path, monkeypa
 
 
 def test_a_setting_synced_in_from_another_pc_shows_after_reload(tmp_path, monkeypatch):
-    import sync_hub
+    from sera_sync import hub as sync_hub
     dlg, db, policy = _dialog(tmp_path, monkeypatch, answer=True, hub="e" * 32)
     db.set_setting(sync_hub.TOPOLOGY_SETTING, sync_hub.HUB)   # as if it arrived by sync
     assert policy.mode() == sync_hub.MESH                     # cached until the app reloads it

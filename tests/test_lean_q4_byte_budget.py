@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-import sync_engine
+from sera_sync import engine as sync_engine
 from tests.test_sync_cpu_part_d import _add_clients, _all_batches, _changes, cluster  # noqa: F401
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")

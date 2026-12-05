@@ -1,5 +1,5 @@
 """
-Lean Sync H2/H3 on the multi-PC sync harness (docv2/Blueprint/sync-lean-blueprint.md, section 5,
+Lean Sync H2/H3 on the multi-PC sync harness (docs/Blueprint/sync-lean-blueprint.md, section 5,
 "Harness cases"): real SyncEngines over mutual TLS, each with a HubPolicy, driven round by round
 through ``engine.round_targets`` (what the engine's own timer round dials). The beacons are
 simulated (an ``Air`` every PC hears), so time can be moved on.
@@ -14,9 +14,8 @@ import time
 
 import pytest
 
-import sync_hub
-import sync_hub_score
-
+from sera_sync import hub as sync_hub
+from sera_sync import hub_score as sync_hub_score
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 
 

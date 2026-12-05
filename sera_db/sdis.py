@@ -2,7 +2,7 @@
 sera_db/sdis.py - Sera Distill (SDIS Parts Q, U, S.3): registered datapoints, the user's
 decisions, the field library (sdis_mcl) and the containers document (sdis_config).
 
-Every table lives in rawPayload.db and replicates like tracker_dump (sync_schema.py), so every PC
+Every table lives in rawPayload.db and replicates like tracker_dump (sera_sync/schema.py), so every PC
 has them. A field is never deleted: retiring it is an UPDATE of status, so the retire reaches
 every PC. After a local change of sdis_fields this PC rewrites <Sera data>/sdis_fields.json
 (core/sdis/register.py), the spec file SGT loads third; after a put of the containers document it

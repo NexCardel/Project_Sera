@@ -1,7 +1,7 @@
 """
 core/capture/reader.py - Reader v2: page reads are tickets, one read lane per browser window
 ================================================================================================
-SGT never-miss blueprint (docs/sgt-never-miss-blueprint.md) sections 4.2, 4.3, 4.5, 4.6 with the
+SGT never-miss blueprint (docs/design/sgt-never-miss-blueprint.md) sections 4.2, 4.3, 4.5, 4.6 with the
 review corrections R2, R3, R9.
 
 Before: one UIA worker thread did everything for every window, a read that took longer than 3 s

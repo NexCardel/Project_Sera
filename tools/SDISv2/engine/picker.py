@@ -47,7 +47,7 @@ REPO = HERE.parents[2]
 SGT_SPECS = REPO / "core" / "sgt" / "specs" / "sgt_fields.json"
 FIELDS_VERSION = 1
 
-# The tracker_dump columns a dataset row is keyed and shown by (docv2/data-model.md, core/dataset_key).
+# The tracker_dump columns a dataset row is keyed and shown by (docs/data-model.md, core/dataset_key).
 TRACKER_COLUMNS = [
     ("identifier", "PAN / GSTIN / TAN - the dataset key's IDENTIFIER (client matching)"),
     ("form", "form_type - the dataset key's FORM (ITR4, GSTR1, ...)"),

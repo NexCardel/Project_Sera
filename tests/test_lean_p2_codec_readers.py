@@ -1,5 +1,5 @@
 """
-Lean Sync P2/P3 (docv2/Blueprint/sync-lean-blueprint.md, section 6): every SQL read of
+Lean Sync P2/P3 (docs/Blueprint/sync-lean-blueprint.md, section 6): every SQL read of
 tracker_dump.raw_payload_json goes through sera_payload() (sera_db/payload_codec.decode), so a row
 packed in the SZ1 format reads exactly like plain text - SELECT lists, LIKE searches and
 json_extract alike. Nothing writes the packed form yet (P4); this keeps the readers ready.

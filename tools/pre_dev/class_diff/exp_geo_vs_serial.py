@@ -27,7 +27,7 @@ Each truth pair is also tagged:
   in-repeat it sits inside a record set / sibling group / table row (client_diff.Side.member_of) on side A
 so the score can be read for the fixed and the dynamic part of a page separately (concept 2).
 
-Inputs: every comp page in output/ and docs/sdis_experiments/captures/, plus a comp page rebuilt from each
+Inputs: every comp page in output/ and docs/design/sdis_experiments/captures/, plus a comp page rebuilt from each
 reads_*.jsonl whose session has none. Every two pages of one link from different sessions, both directions.
 Prints counts and milliseconds only (no page text). Deterministic: same files, same numbers.
 
@@ -56,7 +56,7 @@ import core.sdis.align as A                           # noqa: E402
 import exp_anchor_y                                   # noqa: E402
 
 OUT = HERE / "output"
-CAPS = REPO / "docs" / "sdis_experiments" / "captures"
+CAPS = REPO / "docs" / "design" / "sdis_experiments" / "captures"
 TOL = 4                                               # shape_map.TOL, kept here so a missing shape_map never stops the run
 METHODS = ("serial", "serial+col", "serial+y", "geo-abs", "geo-shape", "geo-anchor", "serial+rescue")
 

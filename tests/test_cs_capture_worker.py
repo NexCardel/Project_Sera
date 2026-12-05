@@ -3,7 +3,7 @@ back to ReadContext / ReadResult, and the real exe answering Sera's messages. No
 read of a window that does not exist must come back as "no-window", with Sera's own ReadContext.
 
 Page reads themselves (lines and nodes identical to the Python worker on the same pages) need a browser
-and are compared by hand; see docs/ucw/ucw-plan.md, "C# worker".
+and are compared by hand; see docs/design/ucw/ucw-plan.md, "C# worker".
 """
 
 import io

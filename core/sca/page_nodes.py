@@ -136,7 +136,7 @@ class UiaReader:
             return []
 
     def find_fast(self, hwnd: int, automation_id: str) -> Optional[Dict[str, Any]]:
-        """The SCA watcher's fast path (docs/sca-uid-node-plan.md WP4): ONE provider-side search for the
+        """The SCA watcher's fast path (docs/design/sca-uid-node-plan.md WP4): ONE provider-side search for the
         elements whose HTML id is automation_id, or that are a password box - no subtree cache, no walk.
         {"hits": [{ctype, name, value}], "pw": number of password boxes}, both on-screen only. "pw" counts
         the FLAGGED boxes (an unflagged one elsewhere is found by its label only in a full read, so with

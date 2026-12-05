@@ -1,5 +1,5 @@
 """
-Dataset gating (docs/sgt-dataset-gating-plan.md): identity first (form + period), then evidence bound to it;
+Dataset gating (docs/design/sgt-dataset-gating-plan.md): identity first (form + period), then evidence bound to it;
 a value follows the page that supplied it; no link dependence; view-only returns are never datasets.
 Identifiers are fictional.
 """

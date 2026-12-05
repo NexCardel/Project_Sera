@@ -1,5 +1,5 @@
 """tests/test_insights.py - Sera Insights, the attention recommender
-(docv2/Blueprint/attention-recommender-blueprint.md, work packages 1-5)."""
+(docs/Blueprint/attention-recommender-blueprint.md, work packages 1-5)."""
 import json
 import os
 import time
@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 import security
-import sync_schema
+from sera_sync import schema as sync_schema
 from core.insights import hook, learn, service
 from core.insights import periods as P
 from core.insights.dataset import (LATE, MISSED, NOT_APPLICABLE, ON_TIME, UNKNOWN, History, Snapshot, build)

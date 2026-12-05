@@ -21,9 +21,9 @@ from pathlib import Path
 
 import pytest
 
-import sync_capture
-import sync_schema
-from sync_capture import HLC, ClockAhead, observe, tick
+from sera_sync import capture as sync_capture
+from sera_sync import schema as sync_schema
+from sera_sync.capture import HLC, ClockAhead, observe, tick
 
 ROOT = Path(__file__).resolve().parent.parent
 PAN_A = "ABCDE1234F"
@@ -731,7 +731,7 @@ def test_fk_columns_hold_gids(db):
 
 
 def test_admin_scoped_changes_are_signed_and_verify(db, admin_key):
-    from sync_admin import public_key_b64
+    from sera_sync.admin import public_key_b64
     before = _mark(db)
     db.update_staff_alias(1, "Desk-3")
     got = [c for c in _changes(db, after=before) if c["tbl"] == "staff_users"]
@@ -804,7 +804,7 @@ def test_triggers_exist_for_every_replicated_table_and_survive_reinit(tmp_path):
 
 
 def test_no_pyside6_import():
-    tree = ast.parse((ROOT / "sync_capture.py").read_text(encoding="utf-8"))
+    tree = ast.parse((ROOT / "sera_sync" / "capture.py").read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             assert not any("PySide6" in a.name for a in node.names)
@@ -815,8 +815,8 @@ def test_no_pyside6_import():
 # ---------------------------------------------------------------- review fixes
 
 def test_change_signature_is_domain_separated_from_admin_records(db, admin_key):
-    from sync_admin import public_key_b64
-    import sync_admin
+    from sera_sync.admin import public_key_b64
+    from sera_sync import admin as sync_admin
     before = _mark(db)
     db.update_staff_alias(1, "Desk-8")
     change = [c for c in _changes(db, after=before) if c["tbl"] == "staff_users"][0]

@@ -1,4 +1,4 @@
-"""Sync CPU blueprint Part C (docv2/Blueprint/sync-cpu-blueprint.md): send and apply each change
+"""Sync CPU blueprint Part C (docs/Blueprint/sync-cpu-blueprint.md): send and apply each change
 once. The sender narrows what it still sends by every ACK's vectors (C1); the receiver drops
 changes at or below its own vector without opening a transaction (C2); a batch or the vector
 store that hits a locked database waits and retries in the same session (C3); parked changes
@@ -11,7 +11,7 @@ import sys
 
 import pytest
 
-import sync_engine
+from sera_sync import engine as sync_engine
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 

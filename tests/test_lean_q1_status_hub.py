@@ -1,5 +1,5 @@
 """
-Lean Sync Q1 (docv2/Blueprint/sync-lean-blueprint.md, section 3): on an office-mode PC the legacy
+Lean Sync Q1 (docs/Blueprint/sync-lean-blueprint.md, section 3): on an office-mode PC the legacy
 SyncPeerService is replaced by sync_status.SyncStatusHub; discovery listens on the beacon port
 itself and the manual peer IPs become its unicast destinations.
 """
@@ -8,10 +8,8 @@ import types
 
 import pytest
 
-import sync_discovery
-import sync_status
-
-
+from sera_sync import discovery as sync_discovery
+from sera_sync import status as sync_status
 class _Db:
     def __init__(self, peers):
         self.settings = {"sync_manual_peers": json.dumps(peers)}

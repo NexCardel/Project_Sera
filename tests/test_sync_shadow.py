@@ -19,8 +19,8 @@ import pytest
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 
-import sync_capture  # noqa: E402
-import sync_shadow  # noqa: E402
+from sera_sync import capture as sync_capture  # noqa: E402
+from sera_sync import shadow as sync_shadow  # noqa: E402
 from tests.sync_harness import SyncHarness  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -418,7 +418,7 @@ def test_seal_timing_log_contains_no_row_contents(tmp_path):
 # ---------------------------------------------------------------- hygiene
 
 def test_no_pyside6_in_sync_shadow():
-    src = (ROOT / "sync_shadow.py").read_text(encoding="utf-8")
+    src = (ROOT / "sera_sync" / "shadow.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):

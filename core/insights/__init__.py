@@ -1,6 +1,6 @@
 """core/insights - Sera Insights, the attention recommender.
 
-Plan: docv2/Blueprint/attention-recommender-blueprint.md. Pieces:
+Plan: docs/Blueprint/attention-recommender-blueprint.md. Pieces:
 
   periods.py   model forms, cadence and deadlines (from the LTT rules; Insights keeps no due dates)
   dataset.py   Part B: one row per client x form x period, features computed AS OF a day

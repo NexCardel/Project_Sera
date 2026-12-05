@@ -4,7 +4,7 @@ audit_log_dialog.py
 Redesigned wide SSAL (Sera-Sync Audit Log) window for Project Sera.
 Displays the audit log, which now replicates from every workstation under Sera
 Sync v3 (the legacy per-workstation "peer_logs/" viewer was removed in P4-1 --
-see docs/sera-sync-v3-blueprint.md §5 -- since audit_log itself carries every
+see docs/design/sera-sync-v3-blueprint.md §5 -- since audit_log itself carries every
 PC's entries now).
 Includes date presets, custom date range, full-text live search, action filter,
 local timezone timestamp conversion, service name resolution, token-safe CSV export,
@@ -166,7 +166,7 @@ class AuditLogDialog(WidthAware, QDialog):
         # "local" is the only workstation entry since P4-1: audit_log itself now replicates
         # under Sera Sync v3, so this PC's audit_log already carries every PC's entries
         # (the legacy peer_logs/ per-workstation viewer was removed; see database.py's
-        # _migrate_legacy_peer_logs and docs/sera-sync-v3-blueprint.md §5).
+        # _migrate_legacy_peer_logs and docs/design/sera-sync-v3-blueprint.md §5).
         self.selected_host = "local"
         self._raw_logs_cache = []
 

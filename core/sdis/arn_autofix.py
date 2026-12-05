@@ -12,7 +12,7 @@ every run that changes anything first writes the full report (mr_fixer/auto_repo
 client names, local only) and an undo file, so `python tools/mr_fixer.py undo <that report>` puts
 everything back; creating a file named `disabled` in the mr_fixer folder turns the whole thing off.
 Logs and the sync panel line print counts only. Engine: core/sdis/arn_fixer.py (plan:
-docs/gst_arn_recovery/mr-fixer-plan.md).
+docs/design/gst_arn_recovery/mr-fixer-plan.md).
 """
 
 import json
@@ -133,7 +133,7 @@ def start_background(db: Any, app_dir: Path, on_event: Optional[Callable[[str, s
         log("ARN fixer: switched off in Settings")
         return None
     try:
-        import sync_admin
+        from sera_sync import admin as sync_admin
         if not sync_admin.is_admin_pc(app_dir):
             return None
     except Exception as e:

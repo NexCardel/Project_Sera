@@ -1,7 +1,7 @@
 """
 sera_db/payload_codec.py
 ------------------------
-Lean Sync P1 (docv2/Blueprint/sync-lean-blueprint.md, section 6): one place that packs and unpacks
+Lean Sync P1 (docs/Blueprint/sync-lean-blueprint.md, section 6): one place that packs and unpacks
 portal page payloads (``tracker_dump.raw_payload_json`` and friends).
 
 Two formats live side by side for as long as needed:

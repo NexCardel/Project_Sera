@@ -1,6 +1,6 @@
-"""Tests for sync_discovery.py (Sera Sync v3, WP P2-5): Discovery v3, address book, gossip.
+"""Tests for sera_sync/discovery.py (Sera Sync v3, WP P2-5): Discovery v3, address book, gossip.
 
-Accept requirements from docs/sera-sync-v3-blueprint.md §5 P2-5 and review resolutions:
+Accept requirements from docs/design/sera-sync-v3-blueprint.md §5 P2-5 and review resolutions:
 - Tests for the address ordering (local_ok comes first, other known newest first, beacon last)
 - Tests for gossip merge (7-day filter, future-date clamp, never touches local_ok_at)
 - Localhost test: discovery with broadcast disabled
@@ -24,8 +24,8 @@ from pathlib import Path
 
 import pytest
 
-import sync_discovery
-from sync_discovery import (
+from sera_sync import discovery as sync_discovery
+from sera_sync.discovery import (
     ADDRESS_BOOK_TABLE,
     BEACON_INTERVAL_SECONDS,
     BEACON_PORT,
@@ -567,7 +567,7 @@ def test_discovery_with_broadcast_disabled_localhost():
 
 def test_sync_peer_dispatches_v3_beacon(tmp_path):
     """Review Finding 3: sync_peer listener dispatches sera-sync-v3 datagrams to on_v3_beacon."""
-    import sync_peer
+    from sera_sync import peer as sync_peer
     received_v3 = []
 
     service = sync_peer.SyncPeerService(

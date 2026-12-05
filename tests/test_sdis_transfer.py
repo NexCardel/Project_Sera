@@ -11,10 +11,10 @@ from pathlib import Path
 
 import pytest
 
-import sync_admin
-import sync_identity
-import sync_office
-from sync_transport import MemberSet, SyncTransport, TransportError
+from sera_sync import admin as sync_admin
+from sera_sync import identity as sync_identity
+from sera_sync import office as sync_office
+from sera_sync.transport import MemberSet, SyncTransport, TransportError
 
 from core.sdis import excavator, transfer
 

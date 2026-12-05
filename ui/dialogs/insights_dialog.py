@@ -199,7 +199,7 @@ class InsightsDialog(QDialog):
                               P.display_form(m["form"]), m.get("from_period") or "always", m.get("set_by") or "")
                              for m in self._marks])
 
-        import sync_admin
+        from sera_sync import admin as sync_admin
         try:
             self.btn_retrain.setEnabled(bool(sync_admin.is_admin_pc(self.db.app_dir)))
             self.btn_retrain.setToolTip("Retraining runs on the admin PC")

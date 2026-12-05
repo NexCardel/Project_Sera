@@ -1,7 +1,7 @@
 """
 core/sca/uid_picker.py - Settings -> SCA -> "Pick UID": register the node that shows a client's UID
 ===================================================================================================
-docs/sca-uid-node-plan.md WP2-3. No Qt here (the dialog drives it from a worker thread):
+docs/design/sca-uid-node-plan.md WP2-3. No Qt here (the dialog drives it from a worker thread):
 
   1. wait_for_page: staff open the service's UID page (its own link, not the login link) with a UID set.
      When the browser in front shows that page AND an on-screen password box, it is read once by UIA

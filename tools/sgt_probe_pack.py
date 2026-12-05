@@ -2,7 +2,7 @@
 tools/sgt_probe_pack.py - the measurements only a Windows PC with a real browser can take
 ==========================================================================================
 Standalone diagnostic. NOT wired into the app. Blueprint:
-docs/sgt-never-miss-blueprint.md section 9 (WP0), section 12 (the table these numbers fill),
+docs/design/sgt-never-miss-blueprint.md section 9 (WP0), section 12 (the table these numbers fill),
 and review rules R9 and R10 in section 10a.
 
 Strictly passive: it only reads (UI Automation properties, a screenshot of the window in front).

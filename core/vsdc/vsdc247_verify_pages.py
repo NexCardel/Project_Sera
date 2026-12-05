@@ -1,7 +1,7 @@
 """
 core/vsdc/vsdc247_verify_pages.py - VSDC247-V: the GST page registry and the login-username reader.
 
-The verifier knows exactly three GST page kinds (docs/vsdc247-sgt-verifier-plan.md, section 2):
+The verifier knows exactly three GST page kinds (docs/design/vsdc247-sgt-verifier-plan.md, section 2):
   1. the GST login page        -> read the Username field
   2. the GSTR-1 filing page    -> read the ARN
   3. the GSTR-3B filing page   -> read the ARN

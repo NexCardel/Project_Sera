@@ -33,12 +33,12 @@ def _svc(tmp_path):
 
 def _office_db(tmp_path):
     import sera_keys
-    import sync_office
+    from sera_sync import office as sync_office
     from database import SeraDatabase
     sync_office.create_new_office(tmp_path, "Aman Associates", "OfficeMaster#2026", "Admin PC")
     hex_key = sera_keys.dek_hex(sera_keys.load_dek(tmp_path))
     db = SeraDatabase(str(tmp_path / "master.db"), hex_key, defer_startup_maintenance=True)
-    # create_new_office starts a new office "live" (sync_office.py); these tests start from "off".
+    # create_new_office starts a new office "live" (sera_sync/office.py); these tests start from "off".
     db.set_sync_mode("off")
     return db
 
@@ -78,7 +78,7 @@ def test_go_live_enabled_only_in_shadow_mode(tmp_path, monkeypatch):
 
 def test_go_live_stops_sync_stages_and_restarts(tmp_path, monkeypatch):
     _app()
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     dlg, db, engine, asked, restarts = _dialog(tmp_path, monkeypatch)
     _start_shadow(dlg)
     dlg._on_go_live()
@@ -97,7 +97,7 @@ def test_go_live_stops_sync_stages_and_restarts(tmp_path, monkeypatch):
 
 def test_go_live_needs_the_pin(tmp_path, monkeypatch):
     _app()
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     dlg, db, engine, _, restarts = _dialog(tmp_path, monkeypatch)
     _start_shadow(dlg)                                # PIN given for the start
     monkeypatch.setattr(type(dlg), "_confirm_admin_pin", lambda self: False)
@@ -110,7 +110,7 @@ def test_go_live_needs_the_pin(tmp_path, monkeypatch):
 
 def test_go_live_cancelled_changes_nothing(tmp_path, monkeypatch):
     _app()
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     dlg, db, engine, _, restarts = _dialog(tmp_path, monkeypatch)
     _start_shadow(dlg)
     from PySide6.QtWidgets import QMessageBox
@@ -124,8 +124,8 @@ def test_go_live_cancelled_changes_nothing(tmp_path, monkeypatch):
 def test_failed_go_live_restarts_sync_and_says_so(tmp_path, monkeypatch):
     """open-problems S2: a failed staging must not leave sync stopped."""
     _app()
-    import sync_backup
-    import sync_shadow
+    from sera_sync import backup as sync_backup
+    from sera_sync import shadow as sync_shadow
     dlg, db, engine, asked, restarts = _dialog(tmp_path, monkeypatch)
     _start_shadow(dlg)
     monkeypatch.setattr(sync_backup, "export_database",
@@ -146,7 +146,7 @@ def test_failed_go_live_restarts_sync_and_says_so(tmp_path, monkeypatch):
 
 def test_live_pc_shows_live_and_no_shadow_buttons(tmp_path, monkeypatch):
     _app()
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     dlg, db, *_ = _dialog(tmp_path, monkeypatch)
     _start_shadow(dlg)
     dlg._on_go_live()

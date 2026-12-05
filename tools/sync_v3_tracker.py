@@ -4,12 +4,12 @@ tools/sync_v3_tracker.py
 Records Sera Sync v3 progress. Agents use this instead of editing anything by hand.
 
 Status lives in two small text files that the viewer workbook
-(docs/sera-sync-v3-agents.xlsx) reads with Power Query, so the workbook can stay
+(docs/design/sera-sync-v3-agents.xlsx) reads with Power Query, so the workbook can stay
 open in Excel while agents work:
 
-  docs/sera-sync-v3-status.csv   one row per WP
-  docs/sera-sync-v3-checks.csv   one row per hands-on phase check
-  docs/sera-sync-v3-plan.json    fixed data (tiers, dependencies, models); built by tools/build_sync_v3_tracker.py
+  docs/design/sera-sync-v3-status.csv   one row per WP
+  docs/design/sera-sync-v3-checks.csv   one row per hands-on phase check
+  docs/design/sera-sync-v3-plan.json    fixed data (tiers, dependencies, models); built by tools/build_sync_v3_tracker.py
 
   venv\\Scripts\\python tools\\sync_v3_tracker.py show
   venv\\Scripts\\python tools\\sync_v3_tracker.py show P0-1
@@ -36,7 +36,7 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-DEFAULT_DOCS = REPO / "docs"
+DEFAULT_DOCS = REPO / "docs" / "design"
 STATUSES = ["Not started", "In progress", "In review", "Done", "Blocked"]
 RESULTS = ["Not run", "Pass", "Fail"]
 STATUS_FIELDS = ["WP", "Status", "Model used", "Reviewed by", "Commit", "Notes", "Updated"]

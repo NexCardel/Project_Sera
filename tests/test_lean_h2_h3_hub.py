@@ -1,12 +1,10 @@
 """
-Lean Sync H2/H3 (docv2/Blueprint/sync-lean-blueprint.md, section 5): every PC elects the same hub
+Lean Sync H2/H3 (docs/Blueprint/sync-lean-blueprint.md, section 5): every PC elects the same hub
 from the same beacons, the hub is sticky, spokes dial only the hub (plus old builds and another
 hub), and a spoke whose hub fails falls back to mesh.
 """
-import sync_discovery
-import sync_hub
-
-
+from sera_sync import discovery as sync_discovery
+from sera_sync import hub as sync_hub
 class Clock:
     def __init__(self):
         self.t = 1000.0

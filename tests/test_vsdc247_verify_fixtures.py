@@ -1,7 +1,7 @@
 """
 tests/test_vsdc247_verify_fixtures.py - VSDC247-V on SYNTHETIC fixtures shaped like the owner's real GST pages.
 
-The fixtures in tests/fixtures/vsdc247_verify are placeholders (see docs/vsdc247-verify-wp0-fixtures.md).
+The fixtures in tests/fixtures/vsdc247_verify are placeholders (see docs/design/vsdc247-verify-wp0-fixtures.md).
 The first group pins what the SHARED ARN reader (vsdc247.analyze_frame) does with them, so a change to the
 shared engine shows up here. The second group checks what the verifier does with them.
 """

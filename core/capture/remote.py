@@ -1,7 +1,7 @@
 """
 core/capture/remote.py - Sera's side of the capture worker: RemoteReader and its supervisor (UCW)
 =================================================================================================
-docs/ucw/ucw-plan.md, WP2 (with WP3, WP5-WP8). RemoteReader is the translation layer: it offers exactly
+docs/design/ucw/ucw-plan.md, WP2 (with WP3, WP5-WP8). RemoteReader is the translation layer: it offers exactly
 the PageReader methods the capture loop uses (request, results, inflight, abandon_slow_content, page_ms,
 paused, close_lane, stats, close) and hands back the same ReadContext / ReadResult objects, so SGT's
 engine and the capture loop do not change. The reads themselves run in the capture worker process

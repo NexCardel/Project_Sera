@@ -3,9 +3,9 @@ from datetime import datetime
 
 import pytest
 
-import sync_discovery
-import sync_hub_score as hs
-from sync_hub_score import compute_score, expected_hours
+from sera_sync import discovery as sync_discovery
+from sera_sync import hub_score as hs
+from sera_sync.hub_score import compute_score, expected_hours
 
 NOW = datetime(2026, 12, 4, 15, 0, 0)            # a Friday
 

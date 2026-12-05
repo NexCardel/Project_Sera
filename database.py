@@ -45,7 +45,7 @@ _WRITE_GENERATION_LOCK = threading.Lock()
 # and the same for both databases.
 _SQLITE_TIMEOUT_SEC = 10.0
 
-# Lean Sync G (docv2/Blueprint/sync-lean-g0-gatekeeper-design.md): sealing and sync apply run on
+# Lean Sync G (docs/Blueprint/sync-lean-g0-gatekeeper-design.md): sealing and sync apply run on
 # one writer thread per database (sera_db/gatekeeper.py), and the after-commit seal is queued
 # there instead of running on the committing thread with a 0.25 s lock wait. False: as before.
 LEAN_GATEKEEPER = True
@@ -97,7 +97,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         self._gate_lock = threading.Lock()
         self._writer_event_callback = None
         try:
-            import sync_identity
+            from sera_sync import identity as sync_identity
             self._device_id = sync_identity.load_device_id_cheap(self.app_dir)
         except Exception:
             self._device_id = None
@@ -113,12 +113,12 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
 
     def is_admin_pc(self, conn=None) -> bool:
         """True if this PC is the office admin PC, or True in legacy mode (blueprint §5 P3-6)."""
-        import sync_admin
+        from sera_sync import admin as sync_admin
         return sync_admin.is_admin_pc(self.app_dir, conn=conn, device_id=self._device_id)
 
     def get_token_letter(self, conn=None) -> Optional[str]:
         """Returns this PC's token letter (e.g. 'A', 'B') from its member record, or None in legacy mode."""
-        import sync_admin
+        from sera_sync import admin as sync_admin
         return sync_admin.get_token_letter(self.app_dir, conn=conn, device_id=self._device_id)
 
     def get_sync_device_id(self) -> Optional[str]:
@@ -126,7 +126,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
 
     def set_sync_device_id(self, device_id: str):
         self._device_id = device_id
-        import sync_tables
+        from sera_sync import tables as sync_tables
         with self._connect() as conn:
             sync_tables.set_sync_device_id(conn, "master", device_id)
         with self._connect_raw() as conn:
@@ -336,7 +336,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
     def _open_writer_conn(self, which: str):
         """A writer's long-lived connection: autocommit (jobs run their own transactions),
         foreign keys on, a 2 MB page cache."""
-        import sync_capture
+        from sera_sync import capture as sync_capture
         path = self.db_path if which == "master" else self.raw_db_path
         conn = sync_capture._open(path, self.hex_key, _SQLITE_TIMEOUT_SEC)
         conn.execute("PRAGMA foreign_keys = ON;")
@@ -434,7 +434,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
     def _admin_signer(self):
         """The office admin private key if this PC holds it, else None (P3-3 admin_lww sealing)."""
         try:
-            import sync_admin
+            from sera_sync import admin as sync_admin
             return sync_admin.load_admin_key(os.path.dirname(os.path.abspath(self.db_path)))
         except Exception:
             return None
@@ -459,7 +459,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         return results
 
     def _seal_one(self, which: str, timeout: float, conn=None):
-        import sync_capture
+        from sera_sync import capture as sync_capture
         seq_state = sync_capture.seq_state_path(self.db_path)
         if which == "master":
             return sync_capture.seal(self.db_path, self.hex_key, "master", get_signer=self._admin_signer,
@@ -515,8 +515,8 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         ``retry_parked=False`` (sync CPU blueprint C5) applies the batch only: parked changes are
         not retried and re-pointing runs only when this batch queued a job. The caller then runs
         ``retry_parked_changes()`` once, e.g. at the end of a sync session."""
-        import sync_apply
-        import sync_capture
+        from sera_sync import apply as sync_apply
+        from sera_sync import capture as sync_capture
         if which not in ("master", "raw"):
             raise ValueError(f"unknown database {which!r}")
         if admin_pubkey is None:
@@ -538,7 +538,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
             # debounced to at most once per 10 minutes.
             inserted_clients = any(c.get("op") == "upsert" for c in changes if isinstance(c, dict) and c.get("tbl") == "clients") if isinstance(changes, list) else False
             if (inserted_clients or self._resequence_pending) and self._is_office_mode():
-                import sync_admin
+                from sera_sync import admin as sync_admin
                 if sync_admin.has_admin_key(self.app_dir) and self.is_admin_pc():
                     now_ts = time.time()
                     if now_ts - self._last_resequence_ts >= 600.0:
@@ -560,7 +560,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         """sync_apply.apply_batch on that database's writer (Lean Sync G), or on a private
         connection with LEAN_GATEKEEPER off. A raw batch reads master.db through its own
         read-only connection, as before."""
-        import sync_apply
+        from sera_sync import apply as sync_apply
         path = self.db_path if which == "master" else self.raw_db_path
         if which == "raw":
             kw["master_path"] = self.db_path
@@ -573,7 +573,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
     def _run_raw_repoints(self) -> int:
         """sync_apply.run_raw_repoints, each step on its database's writer (Lean Sync G):
         read the jobs (master), re-point (raw), mark them done (master) -- never nested."""
-        import sync_apply
+        from sera_sync import apply as sync_apply
         gate = self._gatekeeper()
         if gate is None:
             return sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
@@ -589,8 +589,8 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         re-pointing (sync CPU blueprint C5): what ``apply_changes`` does after every batch,
         run once after a sync session that applied batches with ``retry_parked=False``.
         Returns a sync_apply.ApplyResult (``unparked``, ``tables``)."""
-        import sync_apply
-        import sync_capture
+        from sera_sync import apply as sync_apply
+        from sera_sync import capture as sync_capture
         if admin_pubkey is None:
             admin_pubkey = self._office_admin_pubkey()
         kw = dict(admin_pubkey=admin_pubkey, get_signer=self._admin_signer,
@@ -611,7 +611,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         pending changes); with sync_capture.LEAN_EVENT_SEAL off, a plain seal every 5 s."""
         if self._seal_timer is not None:
             return
-        import sync_capture
+        from sera_sync import capture as sync_capture
         if sync_capture.LEAN_EVENT_SEAL:
             self._seal_timer = sync_capture.DataVersionWatcher(
                 {"master": self.db_path, "raw": self.raw_db_path}, self.hex_key,
@@ -760,7 +760,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         """Scans the database directory for unresolved sync conflict files:
         both legacy Syncthing markers (master.db.sync-conflict-*) for any
         machine mid-migration, and the built-in LAN sync's own markers
-        (master.db.conflict-*) written by sync_peer.py when two machines
+        (master.db.conflict-*) written by sera_sync/peer.py when two machines
         genuinely diverge. Does NOT flag master.db.pre-sync-* or
         master.db.pre-restore-* files, since those are routine safety
         copies made on every clean sync/restore, not conflict evidence."""

@@ -1,5 +1,5 @@
 """
-Lean Sync Q3 (docv2/Blueprint/sync-lean-blueprint.md, section 3): writes by other processes are
+Lean Sync Q3 (docs/Blueprint/sync-lean-blueprint.md, section 3): writes by other processes are
 sealed by a data_version watcher on kept-open connections instead of opening both databases every
 5 s, and the engine refreshes its fingerprint on events (60 s safety check) instead of every 5 s.
 """
@@ -8,8 +8,8 @@ import os
 import pytest
 
 import security
-import sync_capture
-import sync_engine
+from sera_sync import capture as sync_capture
+from sera_sync import engine as sync_engine
 from database import SeraDatabase
 
 

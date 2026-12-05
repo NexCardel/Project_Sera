@@ -1,4 +1,4 @@
-"""SCA UID node (docs/sca-uid-node-plan.md): cleanup rules, fingerprint + find, the picker server, the
+"""SCA UID node (docs/design/sca-uid-node-plan.md): cleanup rules, fingerprint + find, the picker server, the
 watcher, and the per-service arm. Fictional data only: every page is built in this file."""
 
 import json

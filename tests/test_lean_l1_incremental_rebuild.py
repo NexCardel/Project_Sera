@@ -1,5 +1,5 @@
 """
-Lean Sync L1 (docv2/Blueprint/sync-lean-blueprint.md, section 2): the incremental container rebuild
+Lean Sync L1 (docs/Blueprint/sync-lean-blueprint.md, section 2): the incremental container rebuild
 gives exactly what the full rebuild gives. Each scenario is played twice on two fresh databases from
 the same seed: one finishes with re_resolve_tracker_dumps(), the other with
 re_resolve_all_tracker_dumps(), and the containers, light rows, tracker identities and notes must

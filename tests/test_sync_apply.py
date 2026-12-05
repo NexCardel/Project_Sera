@@ -21,9 +21,9 @@ from pathlib import Path
 
 import pytest
 
-import sync_apply
-import sync_capture
-import sync_schema
+from sera_sync import apply as sync_apply
+from sera_sync import capture as sync_capture
+from sera_sync import schema as sync_schema
 from tests.sync_harness import digest
 from tests.test_sync_capture import PAN_A, PAN_B, _add_tracker, _col, _make_db, _service, _values
 
@@ -41,7 +41,7 @@ def admin_key():
 
 @pytest.fixture
 def admin_pub(admin_key):
-    import sync_admin
+    from sera_sync import admin as sync_admin
     return sync_admin.public_key_b64(admin_key)
 
 
@@ -165,7 +165,7 @@ def _set_time(monkeypatch, t):
 # ---------------------------------------------------------------- basics
 
 def test_no_pyside6_import():
-    tree = ast.parse((ROOT / "sync_apply.py").read_text(encoding="utf-8"))
+    tree = ast.parse((ROOT / "sera_sync" / "apply.py").read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             assert not any("PySide6" in a.name for a in node.names)

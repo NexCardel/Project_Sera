@@ -50,7 +50,7 @@ def _office_sync_service(tmp_path, key_id="somekeyid"):
 
 def _office_db(tmp_path):
     import sera_keys
-    import sync_office
+    from sera_sync import office as sync_office
     from database import SeraDatabase
     sync_office.create_new_office(tmp_path, "Aman Associates", "OfficeMaster#2026", "Admin PC")
     dek = sera_keys.load_dek(tmp_path)
@@ -199,10 +199,10 @@ def test_use_discarded_value_missing_row_shows_status_and_does_not_crash(tmp_pat
 
 
 def test_use_discarded_value_failure_message_names_the_deleted_row_reason(tmp_path):
-    """The two reasons sync_apply.py actually writes (P3-4 log note 10) get a specific
+    """The two reasons sera_sync/apply.py actually writes (P3-4 log note 10) get a specific
     explanation; anything else falls back to the generic message (P3-8 review, item 1)."""
     _app()
-    import sync_panel
+    from sera_sync import panel as sync_panel
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog
 
     db = _office_db(tmp_path)
@@ -223,7 +223,7 @@ def test_use_discarded_value_failure_message_names_the_deleted_row_reason(tmp_pa
 
 
 def test_conflicts_table_shows_deleted_placeholder_for_kept_none(tmp_path):
-    """Every conflict sync_apply.py writes has kept=None (the delete that won left nothing) --
+    """Every conflict sera_sync/apply.py writes has kept=None (the delete that won left nothing) --
     the literal text "None" would be confusing (P3-8 review, minor)."""
     _app()
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog
@@ -241,7 +241,7 @@ def test_conflicts_table_shows_deleted_placeholder_for_kept_none(tmp_path):
 
 def test_needs_update_banner_from_peer_status(tmp_path):
     """peer_status()[dev]['needs_update'] is set by the engine itself the instant a session
-    sees a schema mismatch (sync_engine.py's _needs_update) -- the panel just has to read it
+    sees a schema mismatch (sera_sync/engine.py's _needs_update) -- the panel just has to read it
     and word the two 'who' cases per the P3-5 note (P3-8 review, item 4)."""
     _app()
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog
@@ -318,7 +318,7 @@ def test_run_shadow_check_calls_run_shadow_checks_and_refreshes(tmp_path, monkey
     """Same as the 30-minute timer in main.py: "Run now" only does anything in mode shadow
     (P3-8b fix a)."""
     _app()
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog
 
     db = _office_db(tmp_path)
@@ -367,7 +367,7 @@ def test_run_shadow_check_is_a_noop_outside_shadow_mode(tmp_path, monkeypatch):
     """Clicking "Run now" while not in mode shadow (e.g. a stale click queued just as the mode
     changed) must not call sync_shadow.run_shadow_checks at all (P3-8b fix a)."""
     _app()
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog
 
     db = _office_db(tmp_path)
@@ -445,8 +445,8 @@ def test_online_status_without_engine_still_uses_beacon(tmp_path):
 def test_summary_label_reads_from_replica_in_shadow_mode(tmp_path, monkeypatch):
     _app()
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog
-    import sync_shadow
-    import sync_capture
+    from sera_sync import shadow as sync_shadow
+    from sera_sync import capture as sync_capture
     import datetime
 
     db = _office_db(tmp_path)
@@ -464,7 +464,7 @@ def test_summary_label_reads_from_replica_in_shadow_mode(tmp_path, monkeypatch):
 
     # Freeze now at 2 hours later
     fixed_now = datetime.datetime(2026, 9, 25, 2, 0, 0, tzinfo=datetime.timezone.utc)
-    import sync_panel
+    from sera_sync import panel as sync_panel
     monkeypatch.setattr(sync_panel, "_now_utc", lambda: fixed_now)
 
     svc = _office_sync_service(tmp_path)
@@ -478,8 +478,8 @@ def test_summary_label_reads_from_replica_in_shadow_mode(tmp_path, monkeypatch):
 def test_parked_warning_amber_above_1_hour_in_shadow_mode(tmp_path, monkeypatch):
     _app()
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog
-    import sync_shadow
-    import sync_capture
+    from sera_sync import shadow as sync_shadow
+    from sera_sync import capture as sync_capture
     import datetime
 
     db = _office_db(tmp_path)
@@ -496,7 +496,7 @@ def test_parked_warning_amber_above_1_hour_in_shadow_mode(tmp_path, monkeypatch)
 
     # Freeze now at 2 hours later
     fixed_now = datetime.datetime(2026, 9, 25, 2, 0, 0, tzinfo=datetime.timezone.utc)
-    import sync_panel
+    from sera_sync import panel as sync_panel
     monkeypatch.setattr(sync_panel, "_now_utc", lambda: fixed_now)
 
     svc = _office_sync_service(tmp_path)
@@ -520,7 +520,7 @@ def test_parked_warning_red_above_7_days(tmp_path, monkeypatch):
 
     # Freeze now at 8 days later
     fixed_now = datetime.datetime(2026, 10, 3, 0, 0, 0, tzinfo=datetime.timezone.utc)
-    import sync_panel
+    from sera_sync import panel as sync_panel
     monkeypatch.setattr(sync_panel, "_now_utc", lambda: fixed_now)
 
     svc = _office_sync_service(tmp_path)
@@ -651,7 +651,7 @@ def test_last_successful_sync_stamps_use_the_same_format_for_engine_and_address_
     produce the same format."""
     _app()
     import re
-    import sync_discovery
+    from sera_sync import discovery as sync_discovery
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog
 
     stamp_re = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")      # local time, via _local_stamp
@@ -682,7 +682,7 @@ def test_run_shadow_check_worker_does_not_emit_after_dialog_closed(tmp_path, mon
     """P3-8b fix (d): the background worker must not emit shadow_check_finished_signal on a
     dialog that was closed while the check was running."""
     _app()
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog
 
     db = _office_db(tmp_path)

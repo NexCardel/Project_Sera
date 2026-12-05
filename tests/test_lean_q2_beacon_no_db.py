@@ -1,8 +1,8 @@
 """Lean Sync Q2: beacons never open the database unless the address book changed."""
 import sqlite3
 
-import sync_discovery
-from sync_discovery import DiscoveryService, ensure_address_book_table, record_successful_session
+from sera_sync import discovery as sync_discovery
+from sera_sync.discovery import DiscoveryService, ensure_address_book_table, record_successful_session
 
 DEV_A = "a" * 32
 DEV_B = "b" * 32

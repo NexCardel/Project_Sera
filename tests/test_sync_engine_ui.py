@@ -283,7 +283,7 @@ def test_peer_status_clears_clock_ahead_after_one_hour():
     non-blocking review item)."""
     import threading
     import time
-    import sync_engine
+    from sera_sync import engine as sync_engine
 
     engine = sync_engine.SyncEngine.__new__(sync_engine.SyncEngine)
     engine._lock = threading.Lock()
@@ -309,7 +309,7 @@ def test_peer_status_keeps_clock_ahead_within_one_hour():
     """A clock-ahead entry seen less than 1 hour ago is still surfaced by peer_status()."""
     import threading
     import time
-    import sync_engine
+    from sera_sync import engine as sync_engine
 
     engine = sync_engine.SyncEngine.__new__(sync_engine.SyncEngine)
     engine._lock = threading.Lock()
@@ -340,7 +340,7 @@ def test_seal_timing_cb_only_records_in_shadow_mode():
     app_dir = "some/dir"
 
     # Build the closure exactly as main.py does it.
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     def _seal_timing_cb(dur_ms, _db=db, _dir=app_dir):
         if _db.get_sync_mode() == "shadow":
             sync_shadow.record_seal_timing(dur_ms, _dir)
@@ -363,7 +363,7 @@ def test_flush_seal_timing_called_on_quit():
     """The lambda wired to app.aboutToQuit must call sync_shadow.flush_seal_timing with app_dir
     (P3-8a non-blocking review item)."""
     from unittest.mock import patch
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
 
     app_dir = "some/dir"
     # The lambda wired in main.py:

@@ -19,8 +19,8 @@ from pathlib import Path
 
 import pytest
 
-import sync_schema
-from sync_schema import MASTER_DB, RAW_DB, SERA_NS, seed_gid
+from sera_sync import schema as sync_schema
+from sera_sync.schema import MASTER_DB, RAW_DB, SERA_NS, seed_gid
 
 HEX32_PATTERN = re.compile(r"^[0-9a-f]{32}$")
 
@@ -41,8 +41,8 @@ def _scratch_db(tmp_path, name="master.db", raw_name="rawPayload.db"):
 
 
 def test_no_pyside6_import():
-    """Verify sync_tables.py does not import PySide6 (blueprint §0 rule 7)."""
-    import sync_tables as mod
+    """Verify sera_sync/tables.py does not import PySide6 (blueprint §0 rule 7)."""
+    from sera_sync import tables as mod
 
     with open(mod.__file__, "r", encoding="utf-8") as f:
         tree = ast.parse(f.read())
@@ -111,7 +111,7 @@ def test_seeded_rows_have_identical_gids_on_two_fresh_dbs(tmp_path):
 
 def test_migration_runs_twice_without_error(tmp_path):
     """Acceptance criterion: migration runs twice without error (idempotent)."""
-    import sync_tables
+    from sera_sync import tables as sync_tables
 
     db_path = tmp_path / "legacy.db"
     conn = sqlite3.connect(str(db_path))
@@ -304,7 +304,7 @@ def test_trigger_preserves_explicit_gid(tmp_path):
 
 def test_sync_tables_created_in_both_databases(tmp_path):
     """Verify all 11 _sync_* tables exist with expected schema in master.db and rawPayload.db."""
-    import sync_tables
+    from sera_sync import tables as sync_tables
 
     db = _scratch_db(tmp_path)
     expected_tables = {
@@ -347,7 +347,7 @@ def test_sync_tables_created_in_both_databases(tmp_path):
 
 def test_stream_id_and_device_id_in_sync_meta(tmp_path):
     """Verify origin stream id is f'{device_id}:m' for master and f'{device_id}:r' for raw."""
-    import sync_tables
+    from sera_sync import tables as sync_tables
 
     device_id = "abcd1234abcd1234abcd1234abcd1234"
     assert sync_tables.stream_id_for(device_id, MASTER_DB) == f"{device_id}:m"
@@ -386,7 +386,7 @@ def test_backfill_duplicate_labels_and_names_does_not_crash(tmp_path):
     must not violate the unique index on gid during back-fill. The lowest-id row gets seed_gid,
     and subsequent duplicate rows get unique random gids.
     """
-    import sync_tables
+    from sera_sync import tables as sync_tables
     db_file = tmp_path / "test_dup.db"
     conn = sqlite3.connect(str(db_file))
 
@@ -467,7 +467,7 @@ def test_backfill_duplicate_labels_and_names_does_not_crash(tmp_path):
 
 def test_load_device_id_cheap(tmp_path):
     """Verify load_device_id_cheap reads device_id from office.json and device_cert.pem."""
-    import sync_identity
+    from sera_sync import identity as sync_identity
     import sera_keys
 
     # 1. Non-existent returns None

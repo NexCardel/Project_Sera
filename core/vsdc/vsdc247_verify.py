@@ -6,7 +6,7 @@ login page to the browser window it was read in, and keeps a ledger of the ARNs 
 filing pages. It never decides what is in the tracker and never touches SGT: reconciling the ledger
 against SGT is WP3.
 
-Rules inherited from the scanner (docs/vsdc247-sgt-verifier-plan.md, section 5.4):
+Rules inherited from the scanner (docs/design/vsdc247-sgt-verifier-plan.md, section 5.4):
   * Only a CERTAIN reading enters the ledger. PROBABLE and VETOED readings are logged, not saved.
   * A CERTAIN reading below SINGLE_FRAME_SCORE needs the same ARN on a second, different frame.
   * A labelled ARN on a page the page kind does not file for is not saved (form conflict).

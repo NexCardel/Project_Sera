@@ -16,7 +16,7 @@ import sqlcipher3.dbapi2 as sqlite3
 
 import security
 import sera_keys
-from sync_peer import SyncPeerService, _send_framed, _recv_framed
+from sera_sync.peer import SyncPeerService, _send_framed, _recv_framed
 
 
 def _init_test_db(db_path: Path, hex_key: str):
@@ -180,7 +180,7 @@ def test_dialog_shows_different_office_key(tmp_path):
 
     # Inject mock peers into service
     with service._peers_lock:
-        from sync_peer import PeerInfo
+        from sera_sync.peer import PeerInfo
         service._peers["HostMatch"] = PeerInfo(
             username="MatchUser",
             host="HostMatch",
@@ -227,7 +227,7 @@ def test_office_refuses_legacy_fetch_snapshot(tmp_path):
     """
     import socket
     import json
-    from sync_peer import SyncPeerService, _send_framed, _recv_framed
+    from sera_sync.peer import SyncPeerService, _send_framed, _recv_framed
 
     office_dek = sera_keys.new_dek()
     key_id = sera_keys.key_id(office_dek)
@@ -282,7 +282,7 @@ def test_apply_pending_swap_preserves_stray_salt_as_stale_backup(tmp_path):
     When a swap has no salt (office mode), any stray sera.salt* files in incoming/
     must not be unlinked; they are renamed to <name>.stale-<ts> to prevent data loss.
     """
-    from sync_peer import apply_pending_swap
+    from sera_sync.peer import apply_pending_swap
 
     app_dir = tmp_path / "app_node"
     app_dir.mkdir()

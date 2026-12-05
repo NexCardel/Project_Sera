@@ -67,7 +67,7 @@ _IDLE_FUNCS = frozenset({
 })
 
 _REPO = Path(__file__).resolve().parents[1]
-_SERA_DIRS = frozenset({"core", "ui", "sera_db", "tracker_dump_parser", "tools", "build_tools"})
+_SERA_DIRS = frozenset({"core", "ui", "sera_db", "sera_sync", "tracker_dump_parser", "tools", "build_tools"})
 _STDLIB = frozenset(getattr(sys, "stdlib_module_names", ()))
 
 _meter: Optional["UiLagMeter"] = None

@@ -1,7 +1,7 @@
 """
 core/sdis/arn_fixer.py - find, report and fix failed GST ARN rows (CLI: tools/mr_fixer.py; unattended: arn_autofix.py)
 =============================================================
-Plan: docs/gst_arn_recovery/mr-fixer-plan.md. SGT can write a GST filing as a row holding only an
+Plan: docs/design/gst_arn_recovery/mr-fixer-plan.md. SGT can write a GST filing as a row holding only an
 ARN (no client, form or period). This tool finds those rows, looks their client, form and period up
 in the SDIS corpus, and fixes them the way SGT does when it learns the client.
 

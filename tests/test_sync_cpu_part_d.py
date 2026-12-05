@@ -1,4 +1,4 @@
-"""Sync CPU blueprint Part D (docv2/Blueprint/sync-cpu-blueprint.md): know what a PC lacks
+"""Sync CPU blueprint Part D (docs/Blueprint/sync-cpu-blueprint.md): know what a PC lacks
 without scanning the change log. Only streams where this PC holds more than the peer's vector
 are read at all (D1, ``held_tops``); those are read with range reads on ``(origin, origin_seq)``
 and merged across streams in HLC order (D2). Changes held past a gap are still sent.
@@ -11,7 +11,7 @@ import sys
 
 import pytest
 
-import sync_engine
+from sera_sync import engine as sync_engine
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 

@@ -1,4 +1,4 @@
-"""core/sgt/repair.py: the plan from a PC's SGT log, and putting false rows back (docs/sgt-gst-fixes-plan.md WP7)."""
+"""core/sgt/repair.py: the plan from a PC's SGT log, and putting false rows back (docs/design/sgt-gst-fixes-plan.md WP7)."""
 import json
 import sqlite3
 from contextlib import contextmanager

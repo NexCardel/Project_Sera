@@ -191,7 +191,7 @@ class FirstRunDialog(QDialog):
         self.office_new_error_label.show()
 
     def _handle_create_office_v3(self):
-        import sync_office
+        from sera_sync import office as sync_office
         office_name = self.office_name_input.text()
         pwd = self.office_new_pwd_input.text()
         pwd_confirm = self.office_new_pwd_confirm.text()
@@ -302,7 +302,7 @@ class FirstRunDialog(QDialog):
 
         def _worker():
             import uuid
-            import sync_discovery
+            from sera_sync import discovery as sync_discovery
             svc = sync_discovery.DiscoveryService(
                 device_id=uuid.uuid4().hex, device_name=self.actor_alias,
                 enable_broadcast=True, listen=True,
@@ -338,7 +338,7 @@ class FirstRunDialog(QDialog):
                 f"Found {self.office_peers_table.rowCount()} open pairing window(s).")
 
     def _handle_office_join(self):
-        import sync_pairing
+        from sera_sync import pairing as sync_pairing
         target_ip = self.office_manual_ip_input.text().strip()
         target_port = sync_pairing.PAIRING_PORT
         if not target_ip:
@@ -367,8 +367,8 @@ class FirstRunDialog(QDialog):
         self.office_join_status_label.setText(f"Pairing with {target_ip}:{target_port}...")
 
         def _worker():
-            import sync_office
-            import sync_pairing
+            from sera_sync import office as sync_office
+            from sera_sync import pairing as sync_pairing
 
             def _on_prog(fname, received, size):
                 self.office_join_progress_signal.emit(fname, received, size)

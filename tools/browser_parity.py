@@ -21,7 +21,7 @@ Opening the browsers takes focus for about half a minute per browser.
 Usage:
     python tools/browser_parity.py                        # every installed browser
     python tools/browser_parity.py --browsers firefox     # only some (chrome, msedge, firefox)
-    python tools/browser_parity.py --md docs/sdis/firefox-parity.md --no-fixtures
+    python tools/browser_parity.py --md docs/design/sdis/firefox-parity.md --no-fixtures
 """
 
 import argparse

@@ -2,7 +2,7 @@
 tools/mr_fixer.py - find, report and fix failed GST ARN rows (command line)
 ===========================================================================
 The engine is core/sdis/arn_fixer.py (the app runs it on its own at start-up on the admin PC:
-core/sdis/arn_autofix.py). Plan: docs/gst_arn_recovery/mr-fixer-plan.md.
+core/sdis/arn_autofix.py). Plan: docs/design/gst_arn_recovery/mr-fixer-plan.md.
 
     python tools/mr_fixer.py scan   [--from D] [--to D] [--corpus DIR]...
     python tools/mr_fixer.py report [--from D] [--to D] [--corpus DIR]... [--expected expected.json]

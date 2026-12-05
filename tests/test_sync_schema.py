@@ -1,4 +1,4 @@
-"""Tests for sync_schema.py (Sera Sync v3, WP P3-1): table/setting classification registry.
+"""Tests for sera_sync/schema.py (Sera Sync v3, WP P3-1): table/setting classification registry.
 
 Everything lives under pytest's tmp_path; the real data folder is never touched (§0 rule 2).
 """
@@ -7,8 +7,8 @@ import sqlite3
 
 import pytest
 
-import sync_schema
-from sync_schema import (
+from sera_sync import schema as sync_schema
+from sera_sync.schema import (
     ADMIN_LWW,
     APPEND,
     LOCAL,
@@ -35,7 +35,7 @@ def _scratch_db(tmp_path, name="test_master.db"):
 
 def test_no_pyside6_import():
     import ast
-    import sync_schema as mod
+    from sera_sync import schema as mod
 
     with open(mod.__file__, "r", encoding="utf-8") as f:
         tree = ast.parse(f.read())

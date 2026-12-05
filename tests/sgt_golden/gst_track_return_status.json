@@ -1,5 +1,5 @@
 {
- "about": "GST Track Return Status lists five filed returns (fictional): only the latest period is taken (R5), as one row born on the list page (recovered). Runs with the shipped-but-disabled record enabled, because its labels still wait for the owner's corpus (docs/sgt-recovery-spec-notes.md).",
+ "about": "GST Track Return Status lists five filed returns (fictional): only the latest period is taken (R5), as one row born on the list page (recovered). Runs with the shipped-but-disabled record enabled, because its labels still wait for the owner's corpus (docs/design/sgt-recovery-spec-notes.md).",
  "enable": ["gst_track_return_status"],
  "pages": [
   {

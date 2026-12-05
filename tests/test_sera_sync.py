@@ -3,7 +3,7 @@ import tempfile
 import shutil
 import time
 import unittest
-from sync_peer import SyncPeerService, PeerInfo, SERA_SYNC_MAGIC, prune_pre_sync_backups
+from sera_sync.peer import SyncPeerService, PeerInfo, SERA_SYNC_MAGIC, prune_pre_sync_backups
 
 
 class TestSeraSync(unittest.TestCase):

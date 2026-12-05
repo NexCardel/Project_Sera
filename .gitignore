@@ -70,36 +70,36 @@ seraRawPayload*.txt
 Raw_Payload_Dump/
 Vsdc_Captures/
 *.xlsx
-!docs/sera-sync-v3-agents.xlsx
+!docs/design/sera-sync-v3-agents.xlsx
 .obsidian/
 backups/
 *.csv
 # Sera Sync v3 tracker status (task status only, no client data)
-!docs/sera-sync-v3-status.csv
-!docs/sera-sync-v3-checks.csv
-docs/.sera-sync-v3-tracker.lock
+!docs/design/sera-sync-v3-status.csv
+!docs/design/sera-sync-v3-checks.csv
+docs/design/.sera-sync-v3-tracker.lock
 # SGT overhaul tracker (task status only, no client data)
-!docs/sgt-overhaul-status.csv
-!docs/sgt-overhaul-runs.csv
-!docs/sgt-overhaul-decisions.csv
-!docs/sgt-overhaul-checks.csv
-!docs/sgt-overhaul-questions.csv
+!docs/design/sgt-overhaul-status.csv
+!docs/design/sgt-overhaul-runs.csv
+!docs/design/sgt-overhaul-decisions.csv
+!docs/design/sgt-overhaul-checks.csv
+!docs/design/sgt-overhaul-questions.csv
 .sgt-overhaul.lock
 logs/sgt-overhaul/
 # Autofill tweaks tracker (same machinery, task status only, no client data)
-!docs/autofill_tweaks/autofill-tweaks-status.csv
-!docs/autofill_tweaks/autofill-tweaks-runs.csv
-!docs/autofill_tweaks/autofill-tweaks-decisions.csv
-!docs/autofill_tweaks/autofill-tweaks-checks.csv
-!docs/autofill_tweaks/autofill-tweaks-questions.csv
+!docs/design/autofill_tweaks/autofill-tweaks-status.csv
+!docs/design/autofill_tweaks/autofill-tweaks-runs.csv
+!docs/design/autofill_tweaks/autofill-tweaks-decisions.csv
+!docs/design/autofill_tweaks/autofill-tweaks-checks.csv
+!docs/design/autofill_tweaks/autofill-tweaks-questions.csv
 .autofill-tweaks.lock
 logs/autofill-tweaks/
 # Sera Distill tracker (same machinery, task status only, no client data)
-!docs/sdis/sdis-status.csv
-!docs/sdis/sdis-runs.csv
-!docs/sdis/sdis-decisions.csv
-!docs/sdis/sdis-checks.csv
-!docs/sdis/sdis-questions.csv
+!docs/design/sdis/sdis-status.csv
+!docs/design/sdis/sdis-runs.csv
+!docs/design/sdis/sdis-decisions.csv
+!docs/design/sdis/sdis-checks.csv
+!docs/design/sdis/sdis-questions.csv
 .sdis.lock
 logs/sdis/
 *.tmp
@@ -119,23 +119,33 @@ ltt_feed.csv
 ltt_tracker.xlsx
 ltt_rules.json
 # UI overhaul tracker (same machinery, task status only, no client data)
-Mockups/overhaul/.ui-overhaul.lock
-Mockups/overhaul/logs/
-!Mockups/overhaul/ui-overhaul-status.csv
-!Mockups/overhaul/ui-overhaul-runs.csv
-!Mockups/overhaul/ui-overhaul-decisions.csv
-!Mockups/overhaul/ui-overhaul-checks.csv
-!Mockups/overhaul/ui-overhaul-questions.csv
+docs/mockups/overhaul/.ui-overhaul.lock
+docs/mockups/overhaul/logs/
+!docs/mockups/overhaul/ui-overhaul-status.csv
+!docs/mockups/overhaul/ui-overhaul-runs.csv
+!docs/mockups/overhaul/ui-overhaul-decisions.csv
+!docs/mockups/overhaul/ui-overhaul-checks.csv
+!docs/mockups/overhaul/ui-overhaul-questions.csv
 # Worker pytest --basetemp paths whose backslashes got stripped (land in the repo root)
 /Users*AppDataLocalTemp*/
 tmp_pytest/
 # SGT never-miss tracker (same machinery, task status only, no client data)
-!docs/sgt_never_miss/sgt-never-miss-status.csv
-!docs/sgt_never_miss/sgt-never-miss-runs.csv
-!docs/sgt_never_miss/sgt-never-miss-decisions.csv
-!docs/sgt_never_miss/sgt-never-miss-checks.csv
-!docs/sgt_never_miss/sgt-never-miss-questions.csv
+!docs/design/sgt_never_miss/sgt-never-miss-status.csv
+!docs/design/sgt_never_miss/sgt-never-miss-runs.csv
+!docs/design/sgt_never_miss/sgt-never-miss-decisions.csv
+!docs/design/sgt_never_miss/sgt-never-miss-checks.csv
+!docs/design/sgt_never_miss/sgt-never-miss-questions.csv
 .sgt-never-miss.lock
 logs/sgt-never-miss/
 .os-assist.lock
 logs/os-assist/
+
+# Local-only folders (snapshots, sync markers, build output) — git history covers old versions
+.restore_points/
+.stfolder/
+.stfolder
+artifacts/
+.claude/worktrees/
+logs/
+# OS Assist tracker (same machinery, task status only, no client data)
+!docs/design/os_assist/os-assist-*.csv

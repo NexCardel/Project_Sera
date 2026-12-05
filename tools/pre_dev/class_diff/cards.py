@@ -1,7 +1,7 @@
 """
 tools/pre_dev/class_diff/cards.py - PRE-DEV: the repeating parts of a page (cards, list rows, table rows)
 =========================================================================================================
-Plan: docs/cards_rows/plan.md. Pre-dev only; nothing in core/ changes (align.py, keys.py and tables.py
+Plan: docs/design/cards_rows/plan.md. Pre-dev only; nothing in core/ changes (align.py, keys.py and tables.py
 are shared with production and are only imported here).
 
 What it does, in order (plan sections 3-6):
@@ -214,7 +214,7 @@ def find_groups(fl: List[Dict[str, Any]], docs: Optional[List[List[Dict[str, Any
     """Plan 3: the groups of one page, deepest first in the list order of their parents."""
     theta = THETA if theta is None else theta
     if theta is None:
-        raise ValueError("THETA is not measured yet (docs/cards_rows/plan.md section 8)")
+        raise ValueError("THETA is not measured yet (docs/design/cards_rows/plan.md section 8)")
     kids = _children(fl)
     info: Dict[int, Tuple[str, frozenset, bool]] = {}
     groups: List[Dict[str, Any]] = []
@@ -444,7 +444,7 @@ def classify(captures: List[tuple], rho: Optional[float] = None) -> None:
                 g["kind"] = "unknown"
                 continue
             if rho is None:
-                raise ValueError("RHO is not measured yet (docs/cards_rows/plan.md section 8)")
+                raise ValueError("RHO is not measured yet (docs/design/cards_rows/plan.md section 8)")
             rs = recurrence(g, fl, others)
             best = max(sorted(rs.items()), key=lambda kv: kv[1], default=None)
             if best is not None and best[1] >= rho:
@@ -621,7 +621,7 @@ def _histogram(paths: List[Path]) -> int:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    ap = argparse.ArgumentParser(description="Repeating parts of a page (plan: docs/cards_rows/plan.md).")
+    ap = argparse.ArgumentParser(description="Repeating parts of a page (plan: docs/design/cards_rows/plan.md).")
     ap.add_argument("files", nargs="*", help="a key_probe read or comp page (.json, globs ok); default: the newest key_probe read in output/")
     ap.add_argument("--theta", type=float, default=None, help="similarity cut-off (plan section 8)")
     ap.add_argument("--histogram", action="store_true", help="print the sibling-similarity histogram instead")
@@ -641,7 +641,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
     theta = args.theta if args.theta is not None else THETA
     if theta is None:
-        print("THETA is not measured yet: run --histogram, then write it in docs/cards_rows/plan.md section 9.")
+        print("THETA is not measured yet: run --histogram, then write it in docs/design/cards_rows/plan.md section 9.")
         return 2
     return sum(_report(p, theta) for p in paths)
 

@@ -121,8 +121,8 @@ def test_next_manual_value_steps_and_clamps():
 
 
 def test_the_scale_is_never_written_to_the_synced_settings_table():
-    """app_settings syncs to every PC (sync_schema.py), so a per-PC scale must never land there."""
-    checked = [ROOT / "database.py", ROOT / "sync_schema.py"] + list((ROOT / "sera_db").glob("*.py"))
+    """app_settings syncs to every PC (sera_sync/schema.py), so a per-PC scale must never land there."""
+    checked = [ROOT / "database.py", ROOT / "sera_sync" / "schema.py"] + list((ROOT / "sera_db").glob("*.py"))
     for path in checked:
         if path.exists():
             assert "ui_scale" not in path.read_text(encoding="utf-8"), path.name

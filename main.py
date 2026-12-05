@@ -303,7 +303,7 @@ class SeraApp:
 
         # Apply any pending staged sync database swap before opening database
         self._pending_swap_error = None
-        from sync_peer import apply_pending_swap
+        from sera_sync.peer import apply_pending_swap
         try:
             apply_pending_swap(APP_DIR)
         except Exception as e:
@@ -327,7 +327,7 @@ class SeraApp:
 
         # In office mode, check whether master.db exists; prevent silent empty DB initialization (P1-6)
         if self.key_mode == "office" and not os.path.exists(self.db_path):
-            import sync_snapshot
+            from sera_sync import snapshot as sync_snapshot
             if sync_snapshot.has_pending_join(self.app_dir):
                 from PySide6.QtWidgets import QMessageBox
                 reply = MessageBox.question(
@@ -393,7 +393,7 @@ class SeraApp:
 
             # Sera Sync v3 (P4-3a): scheduled daily backup at first idle after 13:00 (keep 14)
             # and retire legacy pre-sync backups
-            from sync_backup import DailyBackupScheduler, retire_pre_sync_backups
+            from sera_sync.backup import DailyBackupScheduler, retire_pre_sync_backups
             retire_pre_sync_backups(self.app_dir)
             self._backup_scheduler = DailyBackupScheduler(
                 self.app_dir,
@@ -453,10 +453,10 @@ class SeraApp:
         self.discovery_service = None
         if self.key_mode == "office":
             try:
-                import sync_discovery
-                import sync_identity
+                from sera_sync import discovery as sync_discovery
+                from sera_sync import identity as sync_identity
                 import socket
-                import sync_office
+                from sera_sync import office as sync_office
                 # Creates the identity (and, on the admin PC, the first member records) if a
                 # "Convert to office key" PC doesn't have them yet; loads them otherwise.
                 with self.db._connect() as _conn:
@@ -482,7 +482,7 @@ class SeraApp:
                     if self.sync_service is not None:
                         self.sync_service.on_v3_beacon = self.discovery_service.handle_datagram
                     else:
-                        import sync_status
+                        from sera_sync import status as sync_status
                         self.sync_service = sync_status.SyncStatusHub(
                             db=self.db, db_path=self.db_path, key_id=self.key_id,
                             discovery=self.discovery_service)
@@ -508,10 +508,10 @@ class SeraApp:
         if self.key_mode == "office" and self.discovery_service is not None and own_identity is not None:
             try:
                 import sera_keys
-                import sync_engine
-                import sync_office
-                import sync_shadow
-                from sync_transport import MemberSet, SyncTransport
+                from sera_sync import engine as sync_engine
+                from sera_sync import office as sync_office
+                from sera_sync import shadow as sync_shadow
+                from sera_sync.transport import MemberSet, SyncTransport
 
                 office = sera_keys.load_office(self.app_dir)
                 own_cert_pem = own_identity.cert_pem.decode("ascii")
@@ -539,7 +539,7 @@ class SeraApp:
                 # Lean Sync H1: this PC's hub score and tier travel in its beacon (nothing elects a
                 # hub yet; that is H2). The score comes from hardware, screen-time history and load.
                 try:
-                    import sync_hub_score
+                    from sera_sync import hub_score as sync_hub_score
                     from core import screentime as _screentime
 
                     def _own_screentime_rows(_db=self.db, _app_dir=self.app_dir):
@@ -555,7 +555,7 @@ class SeraApp:
                     _disc.tier_fn = self.hub_scorer.tier
                     # Lean Sync H2/H3: hub election from the beacons; the office setting
                     # sync_topology (mesh | hub, default mesh) decides whether it routes traffic.
-                    import sync_hub
+                    from sera_sync import hub as sync_hub
                     # The policy caches the setting; reload() re-reads it (settings synced in, or
                     # the Sera Sync panel's switch).
                     _elector = sync_hub.HubElector(
@@ -617,7 +617,7 @@ class SeraApp:
             def _run_shadow_check_bg(_db=self.db, _app_dir=self.app_dir):
                 if _db.get_sync_mode() != "shadow":
                     return
-                import sync_shadow
+                from sera_sync import shadow as sync_shadow
                 try:
                     sync_shadow.run_shadow_checks(_db, _app_dir)
                 except Exception as exc:
@@ -1000,7 +1000,7 @@ class SeraApp:
         """HealthMonitor's writer, called on the capture thread: the record goes into the capture queue
         as its own item, so the database is only ever written from the worker thread."""
         from core import fleet_health
-        from sync_identity import load_device_id_cheap
+        from sera_sync.identity import load_device_id_cheap
         device_id = load_device_id_cheap(APP_DIR) or rec.device
         self._capture_queue.put(fleet_health.HealthWrite(fleet_health.key_for(device_id), rec.to_json()))
 
@@ -1021,7 +1021,7 @@ class SeraApp:
         from core.sgt import digest
 
         def is_admin():
-            import sync_admin
+            from sera_sync import admin as sync_admin
             return sync_admin.is_admin_pc(APP_DIR)
 
         def unverified():
@@ -2002,7 +2002,7 @@ class SeraApp:
 
         Runs before any database is opened. Cheap when there is nothing to do.
         """
-        import sync_rejoin
+        from sera_sync import rejoin as sync_rejoin
         app_dir = Path(self.app_dir)
         requested = sync_rejoin.read_rejoin_request(app_dir) is not None
         if not requested and not sync_rejoin.state_path(app_dir).exists():
@@ -2022,7 +2022,7 @@ class SeraApp:
 
         Runs before any database is opened. Cheap when there is nothing to do.
         """
-        import sync_shadow
+        from sera_sync import shadow as sync_shadow
         app_dir = Path(self.app_dir)
         if not sync_shadow.has_pending_shadow_start(app_dir) and sync_shadow.pending_shadow_salvage(app_dir) is None:
             return
@@ -2033,7 +2033,7 @@ class SeraApp:
         """P3-9: install a staged go-live (the shadow replicas become the live databases, mode
         live). Runs before any database is opened. The outcome is shown as a start-up alert,
         so a failed go-live isn't mistaken for a successful one."""
-        import sync_shadow
+        from sera_sync import shadow as sync_shadow
         app_dir = Path(self.app_dir)
         if not sync_shadow.has_pending_go_live(app_dir):
             return
@@ -2057,7 +2057,7 @@ class SeraApp:
     def _run_pending_restore(self) -> None:
         """P4-3b: a backup restore staged on the admin PC is done now, before any database is
         opened; it then replicates to every PC. The outcome is a start-up alert."""
-        import sync_restore
+        from sera_sync import restore as sync_restore
         app_dir = Path(self.app_dir)
         if not sync_restore.has_pending_restore(app_dir):
             return
@@ -2083,7 +2083,7 @@ class SeraApp:
     def _run_pending_catch_up(self) -> None:
         """P4-4: a snapshot downloaded because this PC was below another PC's compaction floor
         is installed now, before any database is opened."""
-        import sync_compaction
+        from sera_sync import compaction as sync_compaction
         app_dir = Path(self.app_dir)
         if not sync_compaction.has_pending_catch_up(app_dir):
             return
@@ -3264,7 +3264,7 @@ class SeraApp:
 
     def _read_sync_topology(self) -> str:
         """Office setting sync_topology (Lean Sync H3): "hub" or "mesh" (default)."""
-        import sync_hub
+        from sera_sync import hub as sync_hub
         try:
             value = (self.db.get_setting(sync_hub.TOPOLOGY_SETTING, sync_hub.DEFAULT_TOPOLOGY) or "").strip().lower()
         except Exception:
@@ -3272,7 +3272,7 @@ class SeraApp:
         return sync_hub.HUB if value == sync_hub.HUB else sync_hub.MESH
 
     def _start_legacy_peer_service(self, hex_key) -> None:
-        from sync_peer import SyncPeerService
+        from sera_sync.peer import SyncPeerService
         self.sync_service = SyncPeerService(
             db_path=self.db_path,
             salt_path=self.salt_path,

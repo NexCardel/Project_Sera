@@ -1,7 +1,7 @@
 """
 sera_db/gatekeeper.py
 ---------------------
-Lean Sync G (docv2/Blueprint/sync-lean-g0-gatekeeper-design.md): inside the main app, writes to
+Lean Sync G (docs/Blueprint/sync-lean-g0-gatekeeper-design.md): inside the main app, writes to
 master.db / rawPayload.db go through ONE writer thread per database, each owning one long-lived
 connection, instead of every caller opening a fresh SQLCipher connection and fighting the others
 for the write lock.

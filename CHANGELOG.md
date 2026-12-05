@@ -28,7 +28,7 @@ All notable changes to **Project Sera** are documented in this file.
 Patch release: 2.12.7 was built before the GST ARN recovery work was merged, so its installer does not carry it. 2.12.8 is the first build that does.
 
 ### Added
-- **Unattended ARN-row fixer on the admin PC** (`core/sdis/arn_autofix.py`, `core/sdis/arn_fixer.py`) and the `tools/mr_fixer.py` command-line tool (plans in `docs/gst_arn_recovery/`).
+- **Unattended ARN-row fixer on the admin PC** (`core/sdis/arn_autofix.py`, `core/sdis/arn_fixer.py`) and the `tools/mr_fixer.py` command-line tool (plans in `docs/design/gst_arn_recovery/`).
 - `tools/inject_unknown_gst_arn.py` injector and shared `tools/sera_tool_common.py`.
 - Tracker dump marks recovered rows.
 - Tests: `tests/test_mr_fixer.py`, `tests/test_arn_autofix.py`, `tests/test_inject_unknown_gst_arn.py`.

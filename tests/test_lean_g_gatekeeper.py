@@ -1,5 +1,5 @@
 """
-Lean Sync G, rollout steps 1-2 (docv2/Blueprint/sync-lean-g0-gatekeeper-design.md): one writer
+Lean Sync G, rollout steps 1-2 (docs/Blueprint/sync-lean-g0-gatekeeper-design.md): one writer
 thread per database; callers block and get the result or the job's own exception; nesting runs
 inline; master -> raw order only; a dead writer thread is restarted and the in-flight job fails;
 after three restarts in five minutes the writer stops. Sealing and sync apply run on it.
@@ -143,7 +143,7 @@ def _office_db(tmp_path):
 
 
 def _live(db):
-    import sync_identity
+    from sera_sync import identity as sync_identity
     dev = "c" * 32
     for opener in (db._connect, db._connect_raw):
         with opener() as conn:

@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, os.path.dirname(__file__))
 import ui_lock_support as S  # noqa: E402
 
-import sync_schema  # noqa: E402
+from sera_sync import schema as sync_schema  # noqa: E402
 from sera_db.node_settings import NODE_KEYS, NodeSettingsView  # noqa: E402
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
@@ -190,7 +190,7 @@ def test_normal_dialog_locks_keys_set_for_this_pc_and_never_saves_them_office_wi
 def _office_dialog(tmp_path):
     from unittest.mock import MagicMock
     import sera_keys
-    import sync_office
+    from sera_sync import office as sync_office
     from database import SeraDatabase
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog
     office = sync_office.create_new_office(tmp_path, "Fictional Office", "OfficeMaster#2026", "Admin PC")

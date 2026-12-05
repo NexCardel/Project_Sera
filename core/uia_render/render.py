@@ -1,10 +1,10 @@
 """
 core/uia_render/render.py - a raw UIA read as an HTML page that looks like the page the browser showed
 =====================================================================================================
-Plan: docs/uia_render/plan.md. Engine only: no Qt, no UIA, no network, no portal knowledge. It uses
+Plan: docs/design/uia_render/plan.md. Engine only: no Qt, no UIA, no network, no portal knowledge. It uses
 what the read holds: control type, screen box, name, value, class names, ids, aria.
 
-Moved here from tools/pre_dev/class_diff/render.py (2026-11-07, docs/sca-uid-node-plan.md WP1) because
+Moved here from tools/pre_dev/class_diff/render.py (2026-11-07, docs/design/sca-uid-node-plan.md WP1) because
 the SCA UID picker ships in the installer and tools/ does not. The old path is an alias that runs the
 same CLI. The --groups / --outline / --cards views still need the pre-dev cards.py / shape_map.py.
 
@@ -497,10 +497,10 @@ def _pick_docs(docs, doc):
 def build(docs, meta, doc="auto", comp_view="present", groups=False, outline=False, pick=None,
           cards=False):
     """(html, summary). The summary has counts only: the caller may print it. groups=True draws the
-    repeating groups of cards.py on top (plan docs/cards_rows/plan.md section 7); outline=True outlines
+    repeating groups of cards.py on top (plan docs/design/cards_rows/plan.md section 7); outline=True outlines
     every container and highlights same-shape containers on hover.
 
-    pick (the SCA UID picker, docs/sca-uid-node-plan.md WP3): {"service", "post", "token",
+    pick (the SCA UID picker, docs/design/sca-uid-node-plan.md WP3): {"service", "post", "token",
     "cands": {"<doc>:<node>": {"text", "rules": {rule: uid}, "auto"}}}. The candidate nodes become
     clickable and a bar sends {token, doc, i, rule} to pick["post"]. Without pick the page is unchanged.
 
@@ -559,7 +559,7 @@ def write_html(out, html):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Render a raw UIA read as an HTML page (plan: docs/uia_render/plan.md).")
+    ap = argparse.ArgumentParser(description="Render a raw UIA read as an HTML page (plan: docs/design/uia_render/plan.md).")
     ap.add_argument("src", help="a key_probe capture or single read (.json), a comp page, or a record file (.jsonl)")
     ap.add_argument("--snapshot", type=int, help="capture: snapshot index (default: last)")
     ap.add_argument("--doc", default="auto", help="doc index, 'all', or 'auto' (default)")

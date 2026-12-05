@@ -27,7 +27,7 @@ import security
 import sera_keys
 from database import SeraDatabase
 from main import SeraApp
-from sync_peer import SyncPeerService
+from sera_sync.peer import SyncPeerService
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 

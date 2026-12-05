@@ -1,7 +1,7 @@
 """
 ui_scale.py
 -----------
-Per-PC UI scale for small screens (plan: docs/ui-scale-adaptive-layout-plan.md).
+Per-PC UI scale for small screens (plan: docs/design/ui-scale-adaptive-layout-plan.md).
 
 The scale is decided before QApplication exists, because Qt reads QT_SCALE_FACTOR when it starts.
 

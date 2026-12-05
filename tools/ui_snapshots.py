@@ -38,7 +38,7 @@ if ARGS.size:
 from PySide6.QtWidgets import QApplication
 from PySide6.QtCore import QTimer
 
-OUT = Path(ARGS.out_dir) if ARGS.out_dir else ROOT / "Mockups" / "current"
+OUT = Path(ARGS.out_dir) if ARGS.out_dir else ROOT / "docs" / "mockups" / "current"
 OUT.mkdir(parents=True, exist_ok=True)
 
 app = QApplication.instance() or QApplication(sys.argv)

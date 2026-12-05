@@ -1,4 +1,4 @@
-"""Tests for sync_snapshot.py (Sera Sync v3, WP P2-6): Snapshot service and joiner install.
+"""Tests for sera_sync/snapshot.py (Sera Sync v3, WP P2-6): Snapshot service and joiner install.
 
 Everything runs on 127.0.0.1 with PCs under pytest's tmp_path; the real data folder is
 never touched (§0 rule 2). Databases use SQLCipher encryption with the office DEK.
@@ -20,12 +20,12 @@ import pytest
 import sqlcipher3.dbapi2 as sqlite3
 
 import sera_keys
-import sync_admin
-import sync_identity
-import sync_pairing
-import sync_snapshot
-import sync_transport
-from sync_snapshot import (
+from sera_sync import admin as sync_admin
+from sera_sync import identity as sync_identity
+from sera_sync import pairing as sync_pairing
+from sera_sync import snapshot as sync_snapshot
+from sera_sync import transport as sync_transport
+from sera_sync.snapshot import (
     SnapshotError,
     SnapshotVerificationError,
     download_snapshot,

@@ -306,7 +306,7 @@ class TestRawPayloadDbAndSRPF(unittest.TestCase):
         self.assertEqual(rebuilt["pan"], pan)
 
     def test_re_resolve_logs_when_a_note_cannot_be_carried_over(self):
-        """Known limitation (documented in sync_schema.py's client_raw_containers
+        """Known limitation (documented in sera_sync/schema.py's client_raw_containers
         TableSpec, not fixed by this WP): if a container's identity_key changes
         between two rebuilds (e.g. an unassigned capture gets matched to a client
         after the client is registered), the notes-preservation fix has no way to

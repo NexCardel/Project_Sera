@@ -61,7 +61,7 @@ def _dialog(made, svc, db=None):
 
 def _office(tmp_path):
     import sera_keys
-    import sync_office
+    from sera_sync import office as sync_office
     from database import SeraDatabase
     office = sync_office.create_new_office(tmp_path, "Fictional Office", "OfficeMaster#2026", "Admin PC")
     hex_key = sera_keys.dek_hex(sera_keys.load_dek(tmp_path))

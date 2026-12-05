@@ -6,7 +6,7 @@ colour, radius or size literal here). A screen imports from here and from tokens
 never restyles (no setStyleSheet with a literal), subclasses a kit widget to change its look, or
 adds a widget class of its own: if the kit lacks something, add it here first with a gallery state
 and a test. The API is frozen after K-R except for additive changes (a new variant or an optional
-argument). Look at tools/ui_gallery.py output (Mockups/built/kit/*.png, 100 % and 125 %) before
+argument). Look at tools/ui_gallery.py output (docs/mockups/built/kit/*.png, 100 % and 125 %) before
 guessing how a component looks; tests/test_ui_kit*.py show how each one is driven.
 
 Conventions every component follows:

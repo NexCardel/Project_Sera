@@ -3,7 +3,7 @@
 The engine's modules fix their data folder when they are imported, so SDISV2_DATA_DIR is pointed at a
 throw-away folder HERE, before any of them is imported: no test ever writes to the PC's real SDISv2 data.
 
-Real pages: the two ITR itrStatus captures in docs/sdis_experiments/captures (tracked in git). Synthetic
+Real pages: the two ITR itrStatus captures in docs/design/sdis_experiments/captures (tracked in git). Synthetic
 pages: page() builds a small list page of cards in the production read's shape (UCW read_raw nodes).
 """
 from __future__ import annotations

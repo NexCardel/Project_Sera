@@ -22,7 +22,7 @@ def test_master_and_raw_connections_cap_wal(tmp_path):
 
 
 def test_sealer_connection_caps_wal(tmp_path):
-    import sync_capture
+    from sera_sync import capture as sync_capture
     db = _db(tmp_path)
     conn = sync_capture._open(db.db_path, db.hex_key, 5.0)
     try:

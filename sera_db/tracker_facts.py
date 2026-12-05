@@ -1,7 +1,7 @@
 """
 sera_db/tracker_facts.py
 ------------------------
-Lean Sync L1 (docv2/Blueprint/sync-lean-blueprint.md, section 2): the small per-row facts the tracker
+Lean Sync L1 (docs/Blueprint/sync-lean-blueprint.md, section 2): the small per-row facts the tracker
 container rebuild needs, kept beside ``tracker_dump`` in rawPayload.db so an incremental rebuild never
 has to parse every portal page.
 

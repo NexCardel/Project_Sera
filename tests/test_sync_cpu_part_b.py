@@ -1,4 +1,4 @@
-"""Sync CPU blueprint Part B (docv2/Blueprint/sync-cpu-blueprint.md): sync only when something
+"""Sync CPU blueprint Part B (docs/Blueprint/sync-cpu-blueprint.md): sync only when something
 changed. The v3 beacon carries a fingerprint ``vh`` of this PC's sync data (B1); the timer round
 skips a PC whose fresh beacon shows the same fingerprint (B2); pokes are unchanged (B3); a full
 session still runs with every PC at least every SAFETY_NET_SECONDS (B4); a changed fingerprint
@@ -14,9 +14,9 @@ import time
 
 import pytest
 
-import sync_discovery
-import sync_engine
-from sync_discovery import DiscoveryService, encode_beacon, make_beacon_payload, parse_beacon
+from sera_sync import discovery as sync_discovery
+from sera_sync import engine as sync_engine
+from sera_sync.discovery import DiscoveryService, encode_beacon, make_beacon_payload, parse_beacon
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 

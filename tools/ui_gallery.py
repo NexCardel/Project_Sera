@@ -3,7 +3,7 @@ tools/ui_gallery.py — render the UI kit (ui/components/kit.py) to PNGs
 =======================================================================
     python tools/ui_gallery.py [out_dir] [--scale F]
 
-Writes one PNG per kit section to out_dir (default Mockups/built/kit/), named
+Writes one PNG per kit section to out_dir (default docs/mockups/built/kit/), named
 <section>@<scale>.png. --scale sets QT_SCALE_FACTOR before the app starts, so run one process
 per scale. Offscreen; nothing opens on screen. Sections: primitives, inputs, containers, bars,
 grid, frames, and states (normal / hover / focus / disabled of every interactive component).
@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 _ap = argparse.ArgumentParser()
-_ap.add_argument("out_dir", nargs="?", default=str(ROOT / "Mockups" / "built" / "kit"))
+_ap.add_argument("out_dir", nargs="?", default=str(ROOT / "docs" / "mockups" / "built" / "kit"))
 _ap.add_argument("--scale", type=float, default=1.0)
 ARGS = _ap.parse_args()
 os.environ["QT_SCALE_FACTOR"] = f"{ARGS.scale:.2f}"
@@ -386,7 +386,7 @@ def bars_page():
 
 
 _SVC = {"GST": "#ff6a3d", "Income Tax": "#4d8dff", "Email": "#a77bff", "TRACES": "#e3b341", "EPFO": "#35c4a0"}
-_PEOPLE = [   # fictional clients, as in Mockups/fleet/index.html
+_PEOPLE = [   # fictional clients, as in docs/mockups/fleet/index.html
     ("Sharma Traders Pvt Ltd", "Rohan Sharma", "19ABCDE1000F1Z5", "ABCDE1000F", "98000 00001", ["GST", "Income Tax"]),
     ("Gupta & Sons", "Meera Gupta", "19ABCDE1001F1Z3", "ABCDE1001F", "98000 00002", ["GST", "Income Tax", "Email"]),
     ("Mehta Textiles LLP", "Kiran Mehta", "", "ABCDE1002F", "", ["GST"]),

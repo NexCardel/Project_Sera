@@ -1,7 +1,7 @@
 """
 tools/SDISv2 - SDIS v2: one maxPage per page link, fields picked on it, a structural reader on every PC
 =======================================================================================================
-Plan: docv2/Blueprint/sdis-v2-production-blueprint.md. Nothing here imports SDISv1 (core/sdis): the
+Plan: docs/Blueprint/sdis-v2-production-blueprint.md. Nothing here imports SDISv1 (core/sdis): the
 engine's helpers that came from it (keys, align, labels, identity, tables, paths) are SDISv2's own copies.
 
   engine/            the pre-dev pieces (tools/pre_dev/class_diff), ported as one package: comp pages,

@@ -415,7 +415,7 @@ class TestRecords:
         ]
 
     def test_the_recovery_specs_ship_disabled_and_stay_out_of_the_live_registry(self):
-        """WP11: their labels wait for the owner's corpus (docs/sgt-recovery-spec-notes.md)."""
+        """WP11: their labels wait for the owner's corpus (docs/design/sgt-recovery-spec-notes.md)."""
         shipped = {r["name"]: r for r in json.loads(BUILTIN_FIELDS_PATH.read_text(encoding="utf-8"))["records"]}
         for name in ("gst_track_return_status", "itr_filed_returns_history"):
             assert shipped[name].get("disabled") is True and shipped[name].get("note")

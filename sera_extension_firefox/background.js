@@ -7,7 +7,7 @@ const SERA_DEBUG = false;
 // inside Windows' own dynamic port range, so another program could already be using it at
 // random, and stalled every request ~2s). One WebSocket, tried on a short list of fixed ports
 // below that range - nothing to install, nothing to register. See
-// docs/app-extension-communication-report.md for the full comparison.
+// docs/design/app-extension-communication-report.md for the full comparison.
 const WS_PORTS = [48765, 48766, 48767, 48768];
 let ws = null;
 let wsConnecting = false;

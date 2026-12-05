@@ -513,7 +513,7 @@ def test_recovery_kit_button_opens_the_export_flow(make_dialog, real_db, monkeyp
 
 
 def test_rejoin_asks_first_then_schedules_and_restarts(make_dialog, monkeypatch, boxes, tmp_path):
-    import sync_rejoin
+    from sera_sync import rejoin as sync_rejoin
     import version
     written, restarted = [], []
     monkeypatch.setattr(sync_rejoin, "write_rejoin_request",
@@ -529,7 +529,7 @@ def test_rejoin_asks_first_then_schedules_and_restarts(make_dialog, monkeypatch,
 
 def test_rejoin_declined_changes_nothing(make_dialog, monkeypatch, boxes):
     from PySide6.QtWidgets import QMessageBox
-    import sync_rejoin
+    from sera_sync import rejoin as sync_rejoin
     import version
     written, restarted = [], []
     monkeypatch.setattr(sync_rejoin, "write_rejoin_request", lambda *a, **k: written.append(1))

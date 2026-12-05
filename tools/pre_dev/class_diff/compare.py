@@ -454,9 +454,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help="experiment 1: each link's latest comp page (snapshot_diff.py) vs another client's")
     ap.add_argument("--rho", type=float, default=None,
                     help="with --cards: try a recurrence cut-off before it is measured (an experiment knob; "
-                         "the measured value goes in cards.RHO, plan docs/cards_rows/plan.md section 9)")
+                         "the measured value goes in cards.RHO, plan docs/design/cards_rows/plan.md section 9)")
     ap.add_argument("--cards", action="store_true",
-                    help="with --comp: compare the cards and rows of each page (plan docs/cards_rows/plan.md section 6)")
+                    help="with --comp: compare the cards and rows of each page (plan docs/design/cards_rows/plan.md section 6)")
     ap.add_argument("--latest", help="a key_probe_*.json - compare two single reads instead of client maps")
     ap.add_argument("--previous", help="a key_probe_*.json (default with --latest: the newest earlier read of that page)")
     ap.add_argument("--view", choices=("raw", "sgt"), default="raw",

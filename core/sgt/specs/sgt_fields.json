@@ -765,7 +765,7 @@
       "name": "gst_track_return_status",
       "portals": ["GST Portal"],
       "disabled": true,
-      "note": "DISABLED until the owner confirms the labels (docs/sgt-recovery-spec-notes.md, owner check on WP11). Recovery: the Track Return Status result list gives each filed return its ARN, so a return whose confirmation page was missed is still recorded; only the latest period's card is kept (latest_period_only). Every label below is a GUESS shaped like the portal, not taken from the owner's corpus. To enable: replace the guessed labels with the confirmed ones and delete the 'disabled' line.",
+      "note": "DISABLED until the owner confirms the labels (docs/design/sgt-recovery-spec-notes.md, owner check on WP11). Recovery: the Track Return Status result list gives each filed return its ARN, so a return whose confirmation page was missed is still recorded; only the latest period's card is kept (latest_period_only). Every label below is a GUESS shaped like the portal, not taken from the owner's corpus. To enable: replace the guessed labels with the confirmed ones and delete the 'disabled' line.",
       "start": "^Return Type$",
       "max_lines": 20,
       "require": ["form", "period", "arn"],

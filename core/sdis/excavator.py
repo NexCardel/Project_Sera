@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from sync_transport import TransportError
+from sera_sync.transport import TransportError
 
 from core.sdis import transfer
 
@@ -158,7 +158,7 @@ class Excavator:
             self._last_pass = time.monotonic()
             self.stats["passes"] += 1
             try:
-                import sync_admin
+                from sera_sync import admin as sync_admin
                 if sync_admin.is_admin_pc(self.engine.app_dir):
                     self._fails = 0
                     self._inspect_received()
@@ -176,7 +176,7 @@ class Excavator:
 
     def _admin_target(self) -> Tuple[Optional[str], str]:
         """(admin device id, '') or (None, why not)."""
-        import sync_admin
+        from sera_sync import admin as sync_admin
         engine = self.engine
         with engine._conn("master") as conn:
             record = sync_admin.get_office_admin(conn, engine.admin_pubkey)

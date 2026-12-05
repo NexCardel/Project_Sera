@@ -1,4 +1,4 @@
-"""Tests for sync_admin.py (Sera Sync v3, WP P2-2): office admin key and signed records.
+"""Tests for sera_sync/admin.py (Sera Sync v3, WP P2-2): office admin key and signed records.
 
 Everything lives under pytest's tmp_path; the real data folder is never touched (§0 rule 2).
 Membership records are stored with a plain sqlite3 connection: sync_admin only needs a
@@ -16,8 +16,8 @@ from pathlib import Path
 import pytest
 
 import sera_keys
-import sync_admin
-from sync_admin import InvalidRecord, MembershipError, NotAdmin
+from sera_sync import admin as sync_admin
+from sera_sync.admin import InvalidRecord, MembershipError, NotAdmin
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 
@@ -98,7 +98,7 @@ def _signed(record: dict, private_key) -> dict:
 
 def _raw_signed(record: dict, private_key) -> dict:
     """Sign without sync_admin's checks (sign_record refuses malformed records), to test verify_record."""
-    import sync_peer
+    from sera_sync import peer as sync_peer
     body = {k: v for k, v in record.items() if k != "sig"}
     return dict(body, sig=base64.b64encode(private_key.sign(sync_peer.canonical_json(body))).decode())
 
@@ -134,7 +134,7 @@ def test_valid_signed_record_verifies(signing_key):
     rec = _signed(_member_record(device_id, cert_pem), key)
     assert sync_admin.verify_record(rec, pub) == rec
     # The signature covers canonical_json(record without "sig") (P0-7's canonical_json).
-    import sync_peer
+    from sera_sync import peer as sync_peer
     body = {k: v for k, v in rec.items() if k != "sig"}
     key.public_key().verify(base64.b64decode(rec["sig"]), sync_peer.canonical_json(body))
 
@@ -346,7 +346,7 @@ def test_revoke_wins_equal_rev_race_in_either_order(tmp_path, signing_key, order
 
     Every PC must end with X removed, whatever order the two records arrive in.
     """
-    import sync_peer
+    from sera_sync import peer as sync_peer
     key, pub = signing_key
     cert_pem, device_id = _new_cert_pem()
     revoked = _signed(_member_record(device_id, cert_pem, rev=2, revoked_at=REVOKED_AT), key)

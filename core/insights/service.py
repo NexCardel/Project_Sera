@@ -116,7 +116,7 @@ class InsightsService:
         if self._is_admin is not None:
             return bool(self._is_admin())
         try:
-            import sync_admin
+            from sera_sync import admin as sync_admin
             return bool(sync_admin.is_admin_pc(self.app_dir))
         except Exception:
             return False

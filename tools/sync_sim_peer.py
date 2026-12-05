@@ -132,11 +132,11 @@ def _pct(vals, q):
 # ------------------------------------------------------------------ run one PC
 
 def cmd_run(args) -> None:
-    import sync_engine
-    import sync_discovery
-    import sync_identity
+    from sera_sync import engine as sync_engine
+    from sera_sync import discovery as sync_discovery
+    from sera_sync import identity as sync_identity
     from database import SeraDatabase
-    from sync_transport import MemberSet, SyncTransport
+    from sera_sync.transport import MemberSet, SyncTransport
 
     base = Path(args.dir)
     meta = json.loads((base / "cluster.json").read_text())
@@ -162,7 +162,7 @@ def cmd_run(args) -> None:
     def on_event(kind, info):
         stats["events"][kind] = stats["events"].get(kind, 0) + 1
 
-    import sync_office
+    from sera_sync import office as sync_office
     engine_box = {}
     server = transport.serve(lambda s: sync_office.dispatch_session(s, app_dir, engine_box["e"]),
                              host="127.0.0.1", port=0)

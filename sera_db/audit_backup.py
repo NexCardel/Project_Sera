@@ -168,7 +168,7 @@ class AuditBackupMixin:
         now_str = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
         target_folder = os.path.join(dest_dir, f"sera_backup_{now_str}")
         try:
-            import sync_backup
+            from sera_sync import backup as sync_backup
             sync_backup.create_backup(
                 os.path.dirname(self.db_path),
                 dest_dir=target_folder,

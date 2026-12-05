@@ -1,5 +1,5 @@
 """
-sera_db/insights.py - Sera Insights storage (docv2/Blueprint/attention-recommender-blueprint.md).
+sera_db/insights.py - Sera Insights storage (docs/Blueprint/attention-recommender-blueprint.md).
 
   filing_events            rawPayload.db, append-only, replicated (Part A). One row the first time a
                            return (dataset_key) reaches a rank of the status ladder (0, 2, 3, 4, 5).

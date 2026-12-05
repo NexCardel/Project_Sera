@@ -547,8 +547,8 @@ def _age_peer(node, peer, days):
         conn.execute("UPDATE _sync_peer_vectors SET seen_at = ? WHERE device_id = ?", (stamp, peer.device_id))
     with node.open_raw_db() as conn:
         conn.execute("UPDATE _sync_peer_vectors SET seen_at = ? WHERE device_id = ?", (stamp, peer.device_id))
-    import sync_capture
-    import sync_compaction
+    from sera_sync import capture as sync_capture
+    from sera_sync import compaction as sync_compaction
     conn = sync_capture._open(str(node.db_path), node.hex_key, 5.0)
     try:
         sync_compaction.note_peer_seen(conn, peer.device_id, stamp)
@@ -566,7 +566,7 @@ def test_convergence_offline_node_snapshot_recovery(tmp_path):
     converges without losing its own unsent edits.
     """
     import time as _time
-    import sync_compaction
+    from sera_sync import compaction as sync_compaction
 
     with SyncHarness(num_nodes=3, base_dir=tmp_path / "conv_g") as harness:
         n0, n1, n2 = harness.nodes
