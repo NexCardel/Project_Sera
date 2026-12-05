@@ -1,5 +1,5 @@
 """
-sync_office.py
+sera_sync/office.py
 ---------------
 First-run office-mode wiring for Sera Sync v3 (WP P2-7).
 
@@ -25,12 +25,12 @@ from pathlib import Path
 from typing import Callable
 
 import sera_keys
-import sync_admin
-import sync_identity
-import sync_pairing
-import sync_snapshot
-import sync_transport
-from sync_transport import MemberSet, SyncTransport
+from sera_sync import admin as sync_admin
+from sera_sync import identity as sync_identity
+from sera_sync import pairing as sync_pairing
+from sera_sync import snapshot as sync_snapshot
+from sera_sync import transport as sync_transport
+from sera_sync.transport import MemberSet, SyncTransport
 
 _log = logging.getLogger("sera.sync_office")
 
@@ -155,12 +155,12 @@ def dispatch_session(session, app_dir, engine) -> None:
     PC downloading the admin PC's shadow replica to turn shadow mode on) goes to
     ``sync_shadow.handle_shadow_snapshot_session``. ``{"t": "sdis_push"}`` (SDIS Part P) goes
     to ``core.sdis.transfer.handle_push``."""
-    import sync_snapshot
+    from sera_sync import snapshot as sync_snapshot
     t = session.peek_type()
     if t == sync_snapshot.FRAME_SNAPSHOT:
         sync_snapshot.handle_snapshot_session(session, app_dir)
     elif t == "shadow_snapshot":
-        import sync_shadow
+        from sera_sync import shadow as sync_shadow
         sync_shadow.handle_shadow_snapshot_session(session, engine.db, app_dir)
     elif t == "sdis_push":
         # SDIS Part P: a staff PC's finished capture files (core.sdis.transfer.FRAME_PUSH).

@@ -137,7 +137,7 @@ def eligible_members(master_conn, raw_conn, admin_pubkey: str, own_device_id: st
     members). "Seen" = its last completed session (``note_peer_seen``) or the newest ``seen_at``
     of its peer vectors in either DB file, else its member record's ``added_at``. An unreadable
     time counts as seen (never compact on a guess)."""
-    import sync_admin
+    from sera_sync import admin as sync_admin
     now = now or _now_utc()
     cutoff = now - datetime.timedelta(days=STALE_MEMBER_DAYS)
     members = [m for m in sync_admin.list_members(master_conn, admin_pubkey, include_revoked=False)
@@ -214,7 +214,7 @@ def compact(master_path: str, raw_path: Optional[str], hex_key: str, *, admin_pu
             own_device_id: str, now: Optional[datetime.datetime] = None, timeout: float = 5.0) -> dict:
     """Compacts both DB files (see the module docstring). Returns
     ``{"skipped": reason | None, "master": {...}, "raw": {...}}``."""
-    import sync_capture
+    from sera_sync import capture as sync_capture
     now = now or _now_utc()
     master = sync_capture._open(master_path, hex_key, timeout)
     raw = None
@@ -252,7 +252,7 @@ def has_pending_catch_up(app_dir) -> bool:
 
 
 def _file_vector(path: Path, hex_key: str, origin: str) -> int:
-    import sync_capture
+    from sera_sync import capture as sync_capture
     conn = sync_capture._open(str(path), hex_key, 5.0)
     try:
         row = conn.execute("SELECT max_seq FROM _sync_vector WHERE origin = ?", (origin,)).fetchone()
@@ -269,9 +269,9 @@ def download_catch_up(app_dir, hex_key: str, open_session: Callable[[], object],
     otherwise be lost by the install). Returns the path of ``incoming/catchup/pending.json``.
     Raises ``CatchUpError``; nothing is staged then."""
     import sera_keys
-    import sync_shadow
-    import sync_snapshot
-    import sync_transport
+    from sera_sync import shadow as sync_shadow
+    from sera_sync import snapshot as sync_snapshot
+    from sera_sync import transport as sync_transport
     app = Path(app_dir)
     office = sera_keys.load_office(app)
     if office is None:
@@ -317,7 +317,7 @@ def download_catch_up(app_dir, hex_key: str, open_session: Callable[[], object],
         for s in staged:
             sync_snapshot._verify_downloaded_db(new_dir / s["name"], hex_key)
         for stream, seq in need_own.items():
-            import sync_engine
+            from sera_sync import engine as sync_engine
             which = sync_engine.stream_db(stream)
             name = MASTER_DB_NAME if which == "master" else RAW_DB_NAME
             if _file_vector(new_dir / name, hex_key, stream) < seq:
@@ -368,7 +368,7 @@ def journaled_swap(app: Path, journal_path: Path, pre_dir: Path, prepared: dict,
     """Moves the live DBs (and sidecars) to ``pre_dir`` and the ``prepared`` files
     (``{file name: path}``) into place, with a journal so a crash is finished or put back at the
     next start (``recover_swap``). A failure puts everything back and re-raises."""
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     moves = _live_moves(app, pre_dir)
     moves += [(str(path), str(app / name)) for name, path in prepared.items()]
     pre_dir.mkdir(parents=True, exist_ok=True)
@@ -390,7 +390,7 @@ def journaled_swap(app: Path, journal_path: Path, pre_dir: Path, prepared: dict,
 def recover_swap(journal: dict) -> bool:
     """After a crash during ``journaled_swap``: True if every move had finished (the caller
     completes the install), else puts the moves back and returns False."""
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     moves = journal.get("moves") or []
     last = moves[-1] if moves else None
     if last and Path(last[1]).exists() and not Path(last[0]).exists():
@@ -402,8 +402,8 @@ def recover_swap(journal: dict) -> bool:
 def seal_live(app: Path, hex_key: str) -> None:
     """Seals what the previous run captured but didn't seal yet (it stopped mid-way), so those
     changes are numbered in the old DB and can be carried over."""
-    import sync_admin
-    import sync_capture
+    from sera_sync import admin as sync_admin
+    from sera_sync import capture as sync_capture
     master, raw = app / MASTER_DB_NAME, app / RAW_DB_NAME
 
     def signer():
@@ -419,7 +419,7 @@ def seal_live(app: Path, hex_key: str) -> None:
 
 def checkpoint(path: Path, hex_key: str) -> None:
     """Folds a prepared file's WAL back into it, so the file moved into place is complete."""
-    import sync_capture
+    from sera_sync import capture as sync_capture
     conn = sync_capture._open(str(path), hex_key, 10.0)
     try:
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
@@ -435,9 +435,9 @@ def _prepare_file(path: Path, old_live: Path, hex_key: str, which: str, device_i
     """The downloaded snapshot as this PC's: device id and stream; the old DB's sequence state,
     peer vectors and conflicts list; mode live; the other PC's unsealed pending rows dropped;
     local-mode tables from the old DB with client ids translated by gid."""
-    import sync_capture
-    import sync_shadow
-    import sync_tables
+    from sera_sync import capture as sync_capture
+    from sera_sync import shadow as sync_shadow
+    from sera_sync import tables as sync_tables
     conn = sync_capture._open(str(path), hex_key, 10.0)
     attached = []
     try:
@@ -526,8 +526,8 @@ def apply_pending_catch_up(app_dir, hex_key: Optional[str] = None, *,
     retried; the next ``need_snapshot`` stages a new one). A key that can't be loaded propagates
     without touching anything, so it is retried at the next start."""
     import sera_keys
-    import sync_shadow
-    import sync_snapshot
+    from sera_sync import shadow as sync_shadow
+    from sera_sync import snapshot as sync_snapshot
     app = Path(app_dir)
     stage = _stage_dir(app)
     journal = sync_shadow._read_json(stage / CATCHUP_JOURNAL_FILE)

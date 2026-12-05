@@ -1,5 +1,5 @@
 """
-sync_engine.py
+sera_sync/engine.py
 --------------
 Sera Sync v3 session protocol and scheduler (blueprint §5, WP P3-5).
 
@@ -98,8 +98,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
-import sync_transport
-from sync_transport import Session, TransportError
+from sera_sync import transport as sync_transport
+from sera_sync.transport import Session, TransportError
 
 _log = logging.getLogger("sera.sync.engine")
 
@@ -318,8 +318,8 @@ class SyncEngine:
                  interval: float = SYNC_INTERVAL_SECONDS, jitter: float = SYNC_JITTER_SECONDS,
                  poke_debounce: float = POKE_DEBOUNCE_SECONDS, rng: Optional[random.Random] = None):
         import sera_keys
-        import sync_admin
-        import sync_discovery
+        from sera_sync import admin as sync_admin
+        from sera_sync import discovery as sync_discovery
         self.db = db
         self.transport = transport
         self.app_dir = str(app_dir or os.path.dirname(os.path.abspath(db.db_path)))
@@ -415,7 +415,7 @@ class SyncEngine:
         if busy is None:
             busy = self._local.busy = set()
         if which in busy or not self._keeping():
-            import sync_capture
+            from sera_sync import capture as sync_capture
             conn = sync_capture._open(self._db_path(which), self.db.hex_key, 5.0)
             try:
                 yield conn
@@ -459,7 +459,7 @@ class SyncEngine:
         return self.db.db_path if which == "master" else self.db.raw_db_path
 
     def _thread_conn(self, which: str):
-        import sync_capture
+        from sera_sync import capture as sync_capture
         local = self._local
         if getattr(local, "gen", None) != self._conn_gen:
             self._close_thread_conns()
@@ -505,7 +505,7 @@ class SyncEngine:
         return self._mode() in ("shadow", "live")
 
     def _schema_version(self) -> int:
-        import sync_capture
+        from sera_sync import capture as sync_capture
         with self._conn("master") as conn:
             value = sync_capture._meta(conn, "schema_version")
         try:
@@ -612,7 +612,7 @@ class SyncEngine:
         return True
 
     def _member_records(self) -> list:
-        import sync_admin
+        from sera_sync import admin as sync_admin
         with self._conn("master") as conn:
             records = sync_admin.list_members(conn, self.admin_pubkey, include_revoked=True)
             admin = sync_admin.get_office_admin(conn, self.admin_pubkey)
@@ -631,7 +631,7 @@ class SyncEngine:
         return device_id in self.transport.members.device_ids
 
     def _member_name(self, device_id: str) -> str:
-        import sync_admin
+        from sera_sync import admin as sync_admin
         try:
             with self._conn("master") as conn:
                 rec = sync_admin.get_member(conn, device_id, self.admin_pubkey)
@@ -641,7 +641,7 @@ class SyncEngine:
 
     def compaction_floors(self) -> dict:
         """``{stream: floor}``: changes at or below it are no longer kept here (P4-4)."""
-        import sync_compaction
+        from sera_sync import compaction as sync_compaction
         out = {}
         for which in DBS:
             with self._conn(which) as conn:
@@ -650,7 +650,7 @@ class SyncEngine:
 
     def compact(self, now=None) -> dict:
         """Compacts both DB files (``sync_compaction.compact``). Only in mode live."""
-        import sync_compaction
+        from sera_sync import compaction as sync_compaction
         if self._mode() != "live":
             return {"skipped": "mode %s" % self._mode()}
         self._last_compaction = time.monotonic()
@@ -659,7 +659,7 @@ class SyncEngine:
                                        now=now)
 
     def _maybe_compact(self) -> None:
-        import sync_compaction
+        from sera_sync import compaction as sync_compaction
         last = self._last_compaction
         if last is not None and time.monotonic() - last < sync_compaction.COMPACTION_INTERVAL_SECONDS:
             return
@@ -712,7 +712,7 @@ class SyncEngine:
     # ------------------------------------------------------------ outgoing
 
     def connect_order(self, device_id: str) -> list:
-        import sync_discovery
+        from sera_sync import discovery as sync_discovery
         beacon = None
         if self._beacon_sighting is not None:
             try:
@@ -836,7 +836,7 @@ class SyncEngine:
         return out
 
     def _record_address(self, device_id: str, ip: str, port: int) -> None:
-        import sync_discovery
+        from sera_sync import discovery as sync_discovery
         try:
             with self._conn("master") as conn:
                 sync_discovery.record_successful_session(conn, device_id, ip, port)
@@ -917,7 +917,7 @@ class SyncEngine:
         return frame
 
     def _hello(self) -> dict:
-        import sync_discovery
+        from sera_sync import discovery as sync_discovery
         with self._conn("master") as conn:
             addresses = sync_discovery.export_gossip_addresses(conn)[:MAX_GOSSIP_ENTRIES]
         return {"t": F_HELLO, "proto": PROTO, "schema_version": self._schema_version(),
@@ -1115,7 +1115,7 @@ class SyncEngine:
             return _valid_vectors(frame.get("vectors"))
 
     def _merge_gossip(self, addresses) -> None:
-        import sync_discovery
+        from sera_sync import discovery as sync_discovery
         try:
             with self._conn("master") as conn:
                 sync_discovery.merge_gossip_addresses(conn, addresses, own_device_id=self.device_id,
@@ -1129,7 +1129,7 @@ class SyncEngine:
         session.send({"t": F_MEMBERS, "records": self._member_records()})
 
     def _receive_members(self, session: Session) -> bool:
-        import sync_admin
+        from sera_sync import admin as sync_admin
         frame = self._recv(session, expect=(F_MEMBERS,))
         records = frame.get("records")
         if not isinstance(records, list) or len(records) > MAX_MEMBER_RECORDS:
@@ -1149,8 +1149,8 @@ class SyncEngine:
         return changed
 
     def _members_changed(self) -> None:
-        import sync_admin
-        from sync_transport import MemberSet
+        from sera_sync import admin as sync_admin
+        from sera_sync.transport import MemberSet
         own_pem = self._own_cert_pem()
         with self._conn("master") as conn:
             members = MemberSet.from_db(conn, self.admin_pubkey, own_pem)
@@ -1170,7 +1170,7 @@ class SyncEngine:
 
     def _own_cert_pem(self) -> str:
         if self._own_pem is None:
-            import sync_identity
+            from sera_sync import identity as sync_identity
             pem = sync_identity.load_device_identity(self.app_dir).cert_pem
             self._own_pem = pem.decode("ascii") if isinstance(pem, bytes) else pem
         return self._own_pem
@@ -1287,7 +1287,7 @@ class SyncEngine:
         return items, cursor
 
     def _receive_changes(self, session: Session, result: SessionResult) -> None:
-        import sync_apply
+        from sera_sync import apply as sync_apply
         while True:
             frame = self._recv(session, wait=ACK_WAIT_SECONDS, expect=(F_CHANGES, F_DONE, F_NEED_SNAPSHOT))
             t = frame["t"]
@@ -1393,8 +1393,8 @@ class SyncEngine:
         """Anything parked in either DB file, or a rawPayload.db re-pointing job left (C5).
         Read on the kept-open connections, so a session with nothing parked costs three
         one-row reads."""
-        import sync_apply
-        import sync_capture
+        from sera_sync import apply as sync_apply
+        from sera_sync import capture as sync_capture
         for which in DBS:
             with self._conn(which) as conn:
                 if conn.execute("SELECT 1 FROM _sync_parked LIMIT 1").fetchone() is not None:
@@ -1432,7 +1432,7 @@ class SyncEngine:
             _log.info("%d parked changes applied after the session with %s", r.unparked, result.device_id)
 
     def _store_peer_vectors(self, device_id: str, vectors: dict) -> None:
-        import sync_compaction
+        from sera_sync import compaction as sync_compaction
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         try:
             with self._conn("master") as conn:
@@ -1482,7 +1482,7 @@ class SyncEngine:
         computed off this thread with a bounded wait -- "computing a digest must not block the
         session past its timeouts" (P3-7a). Returns None on timeout or any read failure; the
         background thread (if still running) is abandoned, not joined further."""
-        import sync_shadow
+        from sera_sync import shadow as sync_shadow
         outcome: dict = {}
         done = threading.Event()
 
@@ -1524,7 +1524,7 @@ class SyncEngine:
         if not self._should_request_digest(dev, peer):
             return
         self._digest_last[dev] = time.monotonic()
-        import sync_shadow
+        from sera_sync import shadow as sync_shadow
         name = self._member_name(dev)
         session.send({"t": F_DIGEST_REQUEST})
         frame = self._recv(session, wait=ACK_WAIT_SECONDS, expect=(F_DIGEST_REPLY,))
@@ -1570,7 +1570,7 @@ class SyncEngine:
         """``device_id`` said this PC is below its compaction floor. If it has all of this PC's
         own changes (its final vectors), download a snapshot from it on a background thread.
         Returns True if a download was started."""
-        import sync_compaction
+        from sera_sync import compaction as sync_compaction
         if self._mode() != "live" or sync_compaction.has_pending_catch_up(self.app_dir):
             return False
         own = {s: v for s, v in self.own_vectors().items() if s in self._own_streams()}
@@ -1598,7 +1598,7 @@ class SyncEngine:
         raise TransportError("PC %s is not reachable (%s)" % (device_id[:8], type(last).__name__ if last else "no address"))
 
     def _catch_up(self, device_id: str, own: dict) -> None:
-        import sync_compaction
+        from sera_sync import compaction as sync_compaction
         name = self._member_name(device_id)
         try:
             sync_compaction.download_catch_up(self.app_dir, self.db.hex_key,

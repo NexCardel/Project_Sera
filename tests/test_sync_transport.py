@@ -1,4 +1,4 @@
-"""Tests for sync_transport.py (Sera Sync v3, WP P2-3): mutual TLS + framing on localhost.
+"""Tests for sera_sync/transport.py (Sera Sync v3, WP P2-3): mutual TLS + framing on localhost.
 
 Device identities come from sync_identity (P2-1) under pytest's tmp dirs; the real data
 folder is never touched. Servers bind 127.0.0.1 on a free port, never 49159.
@@ -18,9 +18,9 @@ from pathlib import Path
 
 import pytest
 
-import sync_identity
-import sync_transport
-from sync_transport import (Busy, FrameTimeout, FrameTooLarge, MemberSet, NotAMember, ProtocolError,
+from sera_sync import identity as sync_identity
+from sera_sync import transport as sync_transport
+from sera_sync.transport import (Busy, FrameTimeout, FrameTooLarge, MemberSet, NotAMember, ProtocolError,
                             SessionDeadline, SyncTransport, TransportError, WrongPeer)
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="device identities use DPAPI (Windows-only)")
@@ -287,7 +287,7 @@ def test_client_refuses_revoked_server_after_rebuild(nodes, servers):
 
 
 def test_member_set_from_db_skips_revoked_and_unverified(nodes, tmp_path):
-    import sync_admin
+    from sera_sync import admin as sync_admin
     admin_key = sync_admin.generate_admin_key()
     pub = sync_admin.public_key_b64(admin_key)
     conn = sqlite3.connect(str(tmp_path / "master.db"))
@@ -665,4 +665,7 @@ def test_no_pyside6_or_heavy_top_level_imports():
     all_names = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
     all_names |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     assert not any(name.startswith("PySide6") for name in all_names)
+    top |= {"sync_" + a.name for n in tree.body if isinstance(n, ast.ImportFrom) and n.module == "sera_sync" for a in n.names}
+    top |= {"sync_" + n.module.split(".")[1] for n in tree.body
+            if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("sera_sync.")}
     assert "cryptography" not in top and "sync_admin" not in top

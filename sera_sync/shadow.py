@@ -1,5 +1,5 @@
 """
-sync_shadow.py
+sera_sync/shadow.py
 ---------------
 Shadow mode for Sera Sync v3 (blueprint §5, WP P3-7).
 
@@ -206,7 +206,7 @@ def _refuse_if_old_shadow_files(app_dir) -> None:
 def _remote_origins(db) -> list[str]:
     """Origins in the live DBs' ``_sync_vector`` (``max_seq > 0``) that aren't this PC's own
     streams, i.e. changes from other PCs these live DBs count as received."""
-    import sync_capture
+    from sera_sync import capture as sync_capture
     own = _device_id(db)
     found = set()
     for path in (db.db_path, db.raw_db_path):
@@ -246,7 +246,7 @@ def enable_shadow_mode(db, app_dir=None) -> None:
     ``_sync_vector`` has any non-own origin: a replica built from these live DBs would count
     those changes as received without holding them. Checked before anything is touched.
     """
-    import sync_snapshot
+    from sera_sync import snapshot as sync_snapshot
     if db.get_sync_mode() == "shadow":
         raise ShadowStartRefused(
             "shadow mode is already on; enabling it again would silently and permanently lose "
@@ -291,7 +291,7 @@ def enable_shadow_mode(db, app_dir=None) -> None:
 # ---------------------------------------------------------------- own changes -> replica
 
 def _device_id(db) -> str:
-    import sync_capture
+    from sera_sync import capture as sync_capture
     conn = sync_capture._open(db.db_path, db.hex_key, 5.0)
     try:
         return sync_capture._meta(conn, "device_id") or ""
@@ -304,7 +304,7 @@ def _origin_for(device_id: str, which: str) -> str:
 
 
 def _replica_vector(replica_path: Path, hex_key: str, origin: str, timeout: float = 5.0) -> int:
-    import sync_capture
+    from sera_sync import capture as sync_capture
     if not replica_path.exists():
         return 0
     conn = sync_capture._open(str(replica_path), hex_key, timeout)
@@ -317,7 +317,7 @@ def _replica_vector(replica_path: Path, hex_key: str, origin: str, timeout: floa
 
 def _changes_since(db_path: str, hex_key: str, origin: str, since_seq: int,
                     timeout: float = 5.0) -> list[dict]:
-    import sync_capture
+    from sera_sync import capture as sync_capture
     conn = sync_capture._open(db_path, hex_key, timeout)
     try:
         rows = conn.execute(
@@ -361,8 +361,8 @@ def _mirror_own(db, app_dir=None, *, strict: bool) -> None:
     if not replica_master.exists():
         return
 
-    import sync_apply
-    import sync_capture
+    from sera_sync import apply as sync_apply
+    from sera_sync import capture as sync_capture
     device_id = _device_id(db)
     if not device_id:
         return
@@ -408,7 +408,7 @@ def _record_receipt_in_live(db_path: str, hex_key: str, items: list, timeout: fl
     stays put even though it applied the change to its replica), so the sender resends it every
     round forever."""
     import json as _json
-    import sync_capture
+    from sera_sync import capture as sync_capture
     conn = sync_capture._open(db_path, hex_key, timeout)
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -457,8 +457,8 @@ def make_shadow_apply(db, app_dir=None):
     (sync_apply.apply_batch, P3-4) since the replica shares the live DB's stream id. Also
     records receipt in the live DB's own bookkeeping (``_record_receipt_in_live``) so the
     session protocol's forwarding and vector advancement keep working."""
-    import sync_apply
-    import sync_capture
+    from sera_sync import apply as sync_apply
+    from sera_sync import capture as sync_capture
     app_dir = Path(app_dir or os.path.dirname(os.path.abspath(db.db_path)))
     replica_master, replica_raw = replica_paths(app_dir)
 
@@ -523,7 +523,7 @@ def digest_from_conns(master_conn, raw_conn=None) -> str:
     row key: row-key + sorted ``col=value`` pairs, FK values translated to gids, local ids
     excluded, every ``app_settings`` key included (D7). Raises ``RuntimeError`` on any read
     failure so a broken DB is never mistaken for an empty-but-converged one."""
-    import sync_schema
+    from sera_sync import schema as sync_schema
     hasher = hashlib.sha256()
 
     master_specs = {s.name: s for s in sync_schema.replicated_tables_for(sync_schema.MASTER_DB)}
@@ -624,7 +624,7 @@ def digest_from_conns(master_conn, raw_conn=None) -> str:
 
 def digest_of_files(master_path, hex_key: str, raw_path=None, timeout: float = 5.0) -> str:
     """``digest_from_conns`` over plain DB files (a snapshot, replica or scratch copy)."""
-    import sync_capture
+    from sera_sync import capture as sync_capture
     m_conn = sync_capture._open(str(master_path), hex_key, timeout)
     try:
         r_conn = None
@@ -660,7 +660,7 @@ def replica_snapshot(app_dir, hex_key: str, timeout: float = 5.0) -> tuple[dict,
     _sync_vector and computes digest_of_replica in one read transaction on the replica files").
     The vectors are merged across both replica files, same as ``sync_engine.own_vectors()``.
     Raises ``RuntimeError`` if there is no replica yet."""
-    import sync_capture
+    from sera_sync import capture as sync_capture
     replica_master, replica_raw = replica_paths(app_dir)
     if not replica_master.exists():
         raise RuntimeError("no shadow replica yet (enable_shadow_mode was not run)")
@@ -702,7 +702,7 @@ def capture_check(db, app_dir=None, timeout: float = 5.0) -> CaptureCheckResult:
     device's own-origin changes are replayed -- see ``_own_captured_changes`` for why: in mode
     shadow (the only mode this runs in) the live DB never holds remote-origin data. Logged to
     ``logs/sync_shadow.log``."""
-    import sync_apply
+    from sera_sync import apply as sync_apply
     app_dir = Path(app_dir or os.path.dirname(os.path.abspath(db.db_path)))
     baseline_master, baseline_raw = baseline_paths(app_dir)
     if not baseline_master.exists():
@@ -795,8 +795,8 @@ def run_shadow_checks(db, app_dir=None, own_device_id: Optional[str] = None,
 
     # P3-8a: Log parked count and oldest age with every shadow check
     try:
-        import sync_capture
-        import sync_panel
+        from sera_sync import capture as sync_capture
+        from sera_sync import panel as sync_panel
         conns = []
         replica_master, replica_raw = replica_paths(app_dir)
         if db.get_sync_mode() == "shadow" and replica_master.exists():
@@ -980,7 +980,7 @@ def _export_replica(app_dir: Path, hex_key: str, dest_dir: Path) -> list:
     """A consistent, cleaned copy of both replica files in *dest_dir* (the P2-6 export: local
     tables dropped, mode off). Holds ``_REPLICA_LOCK`` so no remote apply or own-change mirror
     lands between the master and raw exports."""
-    import sync_snapshot
+    from sera_sync import snapshot as sync_snapshot
     replica_master, replica_raw = replica_paths(app_dir)
     out = []
     with _REPLICA_LOCK:
@@ -999,7 +999,7 @@ def _export_replica(app_dir: Path, hex_key: str, dest_dir: Path) -> list:
 
 
 def _file_vectors(path: Path, hex_key: str) -> dict:
-    import sync_capture
+    from sera_sync import capture as sync_capture
     conn = sync_capture._open(str(path), hex_key, 5.0)
     try:
         return {o: int(s) for o, s in conn.execute("SELECT origin, max_seq FROM _sync_vector")}
@@ -1012,7 +1012,7 @@ def handle_shadow_snapshot_session(session, db, app_dir=None) -> None:
     streams a manifest and this PC's shadow **replica** files. Only the office admin PC in mode
     shadow serves it; anything else gets ``{"t": "error"}`` with a reason."""
     import sera_keys
-    import sync_snapshot
+    from sera_sync import snapshot as sync_snapshot
     app_dir = Path(app_dir or os.path.dirname(os.path.abspath(db.db_path)))
     peer = (session.peer_device_id or "")[:8]
     try:
@@ -1095,7 +1095,7 @@ def cancel_shadow_start(app_dir) -> None:
 def _salvage_dry_run(old_dir: Path, new_dir: Path, hex_key: str, token_letter) -> Any:
     """``sync_rejoin.plan_salvage`` of *old_dir* (this PC's data) against a scratch copy of
     *new_dir* (so the downloaded files are never opened, not even read-only)."""
-    import sync_rejoin
+    from sera_sync import rejoin as sync_rejoin
     with tempfile.TemporaryDirectory(prefix="sera_shadow_plan_") as td:
         for name in ("master.db", "rawPayload.db"):
             if (new_dir / name).exists():
@@ -1113,8 +1113,8 @@ def request_shadow_start(db, app_dir, session, *, timeout: float = 120.0, on_pro
     the partial download is removed."""
     import hmac
     import sera_keys
-    import sync_snapshot
-    import sync_transport
+    from sera_sync import snapshot as sync_snapshot
+    from sera_sync import transport as sync_transport
     app_dir = Path(app_dir)
     office = sera_keys.load_office(app_dir)
     if office is None:
@@ -1218,7 +1218,7 @@ def stage_shadow_start(app_dir, plan: ShadowStartPlan) -> None:
 # ---------------------------------------------------------------- start-up swap
 
 def _own_device_id(app_dir: Path) -> str:
-    import sync_identity
+    from sera_sync import identity as sync_identity
     ident = sync_identity.load_device_identity(app_dir)
     if ident is None or not ident.device_id:
         raise ShadowStartError("this PC's device identity can't be read")
@@ -1228,8 +1228,8 @@ def _own_device_id(app_dir: Path) -> str:
 def _prepare_common(path: Path, hex_key: str, device_id: str, db_name: str) -> None:
     """The downloaded replica file as this PC's: its device id and stream, mode off, and no
     peer vectors (those were the admin PC's view of its peers)."""
-    import sync_capture
-    import sync_tables
+    from sera_sync import capture as sync_capture
+    from sera_sync import tables as sync_tables
     conn = sync_capture._open(str(path), hex_key, 10.0)
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -1244,8 +1244,8 @@ def _prepare_common(path: Path, hex_key: str, device_id: str, db_name: str) -> N
 def _carry_over_local_state(new_master: Path, old_master: Path, hex_key: str) -> None:
     """Copies this PC's ``_local_*`` tables (address book, ...) from the old live master.db and
     any member record the old DB has at a higher rev (a revoke it learned, say) into the new one."""
-    import sync_admin
-    import sync_capture
+    from sera_sync import admin as sync_admin
+    from sera_sync import capture as sync_capture
     conn = sync_capture._open(str(new_master), hex_key, 10.0)
     try:
         sync_admin.ensure_members_table(conn)
@@ -1285,7 +1285,7 @@ def _carry_over_local_state(new_master: Path, old_master: Path, hex_key: str) ->
 
 
 def _set_mode(path: Path, hex_key: str, mode: str) -> None:
-    import sync_capture
+    from sera_sync import capture as sync_capture
     conn = sync_capture._open(str(path), hex_key, 10.0)
     try:
         conn.execute("INSERT INTO _sync_meta(key, value) VALUES ('mode', ?) "
@@ -1317,8 +1317,8 @@ def _carry_own_changes(common: Path, old_live: Path, hex_key: str, device_id: st
     applied to the prepared file from the old live DB's ``_sync_changes``. Without this the
     sealer (which never numbers below ``keys/sync_seq.json``) would continue after them and
     leave a permanent gap in this PC's stream. Returns how many were carried over."""
-    import sync_apply
-    import sync_capture
+    from sera_sync import apply as sync_apply
+    from sera_sync import capture as sync_capture
     if not old_live.exists():
         return 0
     origin = _origin_for(device_id, "master" if db_name == "master" else "raw")
@@ -1409,7 +1409,7 @@ def apply_pending_shadow_start(app_dir, hex_key: Optional[str] = None, *,
     ``_undo_on_error`` is for tests that simulate a crash mid-move.
     """
     import sera_keys
-    import sync_snapshot
+    from sera_sync import snapshot as sync_snapshot
     app = Path(app_dir)
     start_dir = _start_dir(app)
     pending_path = start_dir / PENDING_START_FILE
@@ -1538,8 +1538,8 @@ def _salvage_state(app: Path) -> dict:
 
 
 def _token_letter(app: Path, hex_key: str) -> Optional[str]:
-    import sync_admin
-    import sync_capture
+    from sera_sync import admin as sync_admin
+    from sera_sync import capture as sync_capture
     conn = sync_capture._open(str(app / "master.db"), hex_key, 5.0)
     try:
         return sync_admin.get_token_letter(app, conn=conn, device_id=_own_device_id(app))
@@ -1551,7 +1551,7 @@ def _token_letter(app: Path, hex_key: str) -> Optional[str]:
 
 def plan_shadow_salvage(app_dir, *, take_legacy=()):
     """Dry run of importing what only the pre-start databases had (P2-8 salvage). Writes nothing."""
-    import sync_rejoin
+    from sera_sync import rejoin as sync_rejoin
     app = Path(app_dir)
     state = _salvage_state(app)
     hex_key = _office_hex(app)
@@ -1572,7 +1572,7 @@ def apply_shadow_salvage(app_dir, *, take_legacy=()):
     DBs are in mode shadow, so the capture triggers record the import; it's sealed, mirrored
     into the replica and sent to the other PCs like any edit. Writes ``logs/salvage-<ts>.txt``
     and closes the offer."""
-    import sync_rejoin
+    from sera_sync import rejoin as sync_rejoin
     app = Path(app_dir)
     state = _salvage_state(app)
     hex_key = _office_hex(app)
@@ -1590,7 +1590,7 @@ def apply_shadow_salvage(app_dir, *, take_legacy=()):
 
 def skip_shadow_salvage(app_dir) -> Optional[Path]:
     """The user chose not to import. Writes a short report and closes the offer."""
-    import sync_rejoin
+    from sera_sync import rejoin as sync_rejoin
     app = Path(app_dir)
     state = pending_shadow_salvage(app)
     if state is None:
@@ -1678,7 +1678,7 @@ def shadow_status(db, app_dir=None) -> dict:
 def admin_device_id(db, app_dir=None) -> Optional[str]:
     """The office admin PC's device id from the verified office_admin record, or None."""
     import sera_keys
-    import sync_admin
+    from sera_sync import admin as sync_admin
     app_dir = Path(app_dir or os.path.dirname(os.path.abspath(db.db_path)))
     office = sera_keys.load_office(app_dir)
     if office is None or not office.admin_pubkey:
@@ -1729,7 +1729,7 @@ def has_pending_go_live(app_dir) -> bool:
 
 
 def _pending_rows(path, hex_key: str) -> int:
-    import sync_capture
+    from sera_sync import capture as sync_capture
     if not path or not Path(path).exists():
         return 0
     conn = sync_capture._open(str(path), hex_key, 5.0)
@@ -1740,7 +1740,7 @@ def _pending_rows(path, hex_key: str) -> int:
 
 
 def _own_max_seq(path, hex_key: str, origin: str) -> int:
-    import sync_capture
+    from sera_sync import capture as sync_capture
     if not path or not Path(path).exists():
         return 0
     conn = sync_capture._open(str(path), hex_key, 5.0)
@@ -1804,7 +1804,7 @@ def _copy_client_mapped(conn, table: str, src: str, id_map_sql: str) -> None:
 
 
 def _local_table_names(which: str) -> list:
-    import sync_schema
+    from sera_sync import schema as sync_schema
     return [t.name for t in sync_schema.tables_for(which) if t.mode == sync_schema.LOCAL]
 
 
@@ -1814,7 +1814,7 @@ def _prepare_golive_file(staged: Path, live: Path, hex_key: str, which: str,
     and clock state and peer vectors; its local-mode tables (never replicated, so the replica's
     copies are from the day shadow mode started) with client ids translated by gid, because a
     client can have a different local id in the replica than in the live DB."""
-    import sync_capture
+    from sera_sync import capture as sync_capture
     conn = sync_capture._open(str(staged), hex_key, 10.0)
     attached = []
     try:
@@ -1881,8 +1881,8 @@ def stage_go_live(db, app_dir=None) -> Path:
     them. Raises ``GoLiveRefused`` (nothing touched) or ``GoLiveError`` (this PC back in mode
     ``shadow``, nothing staged)."""
     import sera_keys
-    import sync_backup
-    import sync_snapshot
+    from sera_sync import backup as sync_backup
+    from sera_sync import snapshot as sync_snapshot
     app = Path(app_dir or os.path.dirname(os.path.abspath(db.db_path)))
     if sera_keys.load_office(app) is None:
         raise GoLiveRefused("going live needs office mode (this PC has no office key)")
@@ -2056,8 +2056,8 @@ def apply_pending_go_live(app_dir, hex_key: Optional[str] = None, *,
     Raises ``GoLiveError`` on failure: the live DBs are then as they were, back in mode shadow,
     and it isn't retried. A key that can't be loaded propagates without touching anything, so
     it's retried next time. ``_undo_on_error`` is for tests that simulate a crash mid-move."""
-    import sync_capture
-    import sync_snapshot
+    from sera_sync import capture as sync_capture
+    from sera_sync import snapshot as sync_snapshot
     app = Path(app_dir)
     stage = _golive_dir(app)
     journal = _read_json(stage / GOLIVE_JOURNAL_FILE)

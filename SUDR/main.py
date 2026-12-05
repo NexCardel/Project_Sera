@@ -306,7 +306,7 @@ class SeraApp:
 
         # Start Sera Sync LAN peer service
         loading_dlg.set_status("Starting Sera Sync LAN discovery...")
-        from sync_peer import SyncPeerService
+        from sera_sync.peer import SyncPeerService
         inv_frames_enabled = False
         if self.db and hasattr(self.db, "get_setting"):
             try:

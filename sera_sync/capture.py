@@ -47,8 +47,8 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Iterable, Optional
 
-import sync_schema
-from sync_schema import ADMIN_LWW, MASTER_DB, RAW_DB
+from sera_sync import schema as sync_schema
+from sera_sync.schema import ADMIN_LWW, MASTER_DB, RAW_DB
 
 _log = logging.getLogger("sera.sync.capture")
 

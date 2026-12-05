@@ -106,7 +106,7 @@ def test_snapshot_includes_wal_changes(tmp_path):
 def test_recv_exact_uses_bytearray():
     import socket
     import threading
-    from sync_peer import _recv_exact
+    from sera_sync.peer import _recv_exact
 
     server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server_sock.bind(("127.0.0.1", 0))
@@ -161,7 +161,7 @@ def test_make_snapshot_raises_if_dest_exists(tmp_path):
 def test_prune_outgoing_snapshots(tmp_path):
     import os
     import time
-    from sync_peer import prune_outgoing_snapshots
+    from sera_sync.peer import prune_outgoing_snapshots
 
     out_dir = tmp_path / "incoming" / "out"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -197,7 +197,7 @@ def test_prune_outgoing_snapshots(tmp_path):
 
 def test_apply_pending_swap(tmp_path):
     import json
-    from sync_peer import apply_pending_swap
+    from sera_sync.peer import apply_pending_swap
 
     app_dir = tmp_path / "app"
     app_dir.mkdir()
@@ -272,7 +272,7 @@ def test_apply_pending_swap_backup_failure_preserves_live_db(tmp_path, monkeypat
     """Blocking 1 regression: A failed backup copy must never delete the live DB or salt."""
     import shutil
     import json
-    from sync_peer import apply_pending_swap
+    from sera_sync.peer import apply_pending_swap
 
     live_db = tmp_path / "master.db"
     live_salt = tmp_path / "sera.salt"
@@ -311,7 +311,7 @@ def test_apply_pending_swap_backup_failure_preserves_live_db(tmp_path, monkeypat
 def test_apply_pending_swap_strict_incoming_and_no_wal_deletion(tmp_path):
     """Blocking 2 regression: Path traversal or missing staged files must not fall back to app_path or delete live WAL."""
     import json
-    from sync_peer import apply_pending_swap
+    from sera_sync.peer import apply_pending_swap
 
     live_db = tmp_path / "master.db"
     live_wal = tmp_path / "master.db-wal"
@@ -350,7 +350,7 @@ def test_apply_pending_swap_db_replace_failure_restores_wal_and_shm(tmp_path, mo
     import os
     import json
     import pytest
-    from sync_peer import apply_pending_swap
+    from sera_sync.peer import apply_pending_swap
 
     live_db = tmp_path / "master.db"
     live_wal = tmp_path / "master.db-wal"
@@ -627,7 +627,7 @@ def test_unauthenticated_push_rejected(tmp_path):
     import hashlib
     import time as _time
     import security
-    from sync_peer import SyncPeerService, _send_framed, _recv_framed, canonical_json, SERA_SYNC_AUTH_INFO
+    from sera_sync.peer import SyncPeerService, _send_framed, _recv_framed, canonical_json, SERA_SYNC_AUTH_INFO
 
     receiver_dir = tmp_path / "receiver"
     receiver_dir.mkdir()
@@ -692,7 +692,7 @@ def test_unauthenticated_pull_rejected(tmp_path):
     import socket
     import json
     import security
-    from sync_peer import SyncPeerService, _send_framed, _recv_framed
+    from sera_sync.peer import SyncPeerService, _send_framed, _recv_framed
 
     receiver_dir = tmp_path / "receiver"
     receiver_dir.mkdir()
@@ -736,7 +736,7 @@ def test_stale_timestamp_rejected(tmp_path):
     import hmac
     import hashlib
     import security
-    from sync_peer import SyncPeerService, _send_framed, _recv_framed, canonical_json, SERA_SYNC_AUTH_INFO
+    from sera_sync.peer import SyncPeerService, _send_framed, _recv_framed, canonical_json, SERA_SYNC_AUTH_INFO
 
     receiver_dir = tmp_path / "receiver"
     receiver_dir.mkdir()
@@ -786,7 +786,7 @@ def test_peer_ip_change_updates_entry(tmp_path):
     2. An IP change from the same host updates the existing entry instead of adding a ghost.
     """
     import json
-    from sync_peer import SyncPeerService, PeerInfo, SERA_SYNC_MAGIC
+    from sera_sync.peer import SyncPeerService, PeerInfo, SERA_SYNC_MAGIC
 
     peer_info = PeerInfo(
         username="StaffMember",
@@ -852,7 +852,7 @@ def test_manual_peer_unicast_beacon(tmp_path):
     - Both services discover each other without broadcast.
     """
     import socket
-    from sync_peer import SyncPeerService
+    from sera_sync.peer import SyncPeerService
 
     dir_a = tmp_path / "service_a"
     dir_a.mkdir()
@@ -932,7 +932,7 @@ def test_directed_broadcast_addresses_skips_loopback_and_link_local():
     - Skips 127.* (loopback) and 169.254.* (APIPA link-local).
     """
     from unittest.mock import patch, MagicMock
-    from sync_peer import _get_directed_broadcast_addresses
+    from sera_sync.peer import _get_directed_broadcast_addresses
 
     # Mock ifaddr.get_adapters() with various interfaces
     class MockIP:
@@ -984,7 +984,7 @@ def test_sync_manual_peers_setting_and_skips_own_address(tmp_path):
     """
     import json
     from unittest.mock import patch, MagicMock
-    from sync_peer import SyncPeerService
+    from sera_sync.peer import SyncPeerService
 
     dir_p = tmp_path / "sync_peers_db_test"
     dir_p.mkdir()
@@ -1013,7 +1013,7 @@ def test_sync_manual_peers_setting_and_skips_own_address(tmp_path):
     assert "192.168.2.99" in peers
 
     # If 192.168.1.50 is this machine's own IP, it must be recognized as own address
-    with patch("sync_peer._get_own_ips", return_value={"192.168.1.50", "127.0.0.1"}):
+    with patch("sera_sync.peer._get_own_ips", return_value={"192.168.1.50", "127.0.0.1"}):
         assert service.is_own_address("192.168.1.50", service.beacon_port) is True
         assert service.is_own_address("192.168.2.99", service.beacon_port) is False
 
@@ -1099,7 +1099,7 @@ def test_manual_beacon_bad_port_isolation(tmp_path):
     that skips subsequent peers in send_manual_beacons.
     """
     import socket
-    from sync_peer import SyncPeerService
+    from sera_sync.peer import SyncPeerService
 
     dir_a = tmp_path / "service_bad_port_a"
     dir_a.mkdir()
@@ -1169,7 +1169,7 @@ def test_malformed_beacon_does_not_crash_listener(tmp_path):
     """
     import socket
     import json
-    from sync_peer import SyncPeerService, SERA_SYNC_MAGIC
+    from sera_sync.peer import SyncPeerService, SERA_SYNC_MAGIC
 
     svc_dir = tmp_path / "malformed_beacon_svc"
     svc_dir.mkdir()
@@ -1241,7 +1241,7 @@ def test_unicast_beacon_reply_rate_limit(tmp_path):
     """
     import socket
     import json
-    from sync_peer import SyncPeerService, SERA_SYNC_MAGIC
+    from sera_sync.peer import SyncPeerService, SERA_SYNC_MAGIC
 
     svc_dir = tmp_path / "rate_limit_svc"
     svc_dir.mkdir()
@@ -1307,7 +1307,7 @@ def test_sync_peer_service_remove_manual_peer(tmp_path):
     DB settings, and active peers.
     """
     import json
-    from sync_peer import SyncPeerService, PeerInfo
+    from sera_sync.peer import SyncPeerService, PeerInfo
 
     class MockDB:
         def __init__(self):

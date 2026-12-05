@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-import sync_engine
+from sera_sync import engine as sync_engine
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 
@@ -103,7 +103,7 @@ def test_stale_metrics_returned_while_recounting(tmp_path):
 
 
 def test_beacon_carries_the_age_of_its_counts(tmp_path):
-    from sync_peer import SyncPeerService, SERA_SYNC_MAGIC
+    from sera_sync.peer import SyncPeerService, SERA_SYNC_MAGIC
 
     class FakeDB:
         def get_sync_metrics(self):

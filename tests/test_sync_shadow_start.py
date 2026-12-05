@@ -29,10 +29,10 @@ import pytest
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 
-import sync_capture  # noqa: E402
-import sync_office  # noqa: E402
-import sync_shadow  # noqa: E402
-import sync_snapshot  # noqa: E402
+from sera_sync import capture as sync_capture  # noqa: E402
+from sera_sync import office as sync_office  # noqa: E402
+from sera_sync import shadow as sync_shadow  # noqa: E402
+from sera_sync import snapshot as sync_snapshot  # noqa: E402
 from tests.sync_harness import SyncHarness  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -661,7 +661,7 @@ def test_shadow_log_has_no_row_contents(cluster):
 
 
 def test_no_pyside6_in_sync_shadow():
-    tree = ast.parse((ROOT / "sync_shadow.py").read_text(encoding="utf-8"))
+    tree = ast.parse((ROOT / "sera_sync" / "shadow.py").read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             assert not any(a.name.startswith("PySide6") for a in node.names)

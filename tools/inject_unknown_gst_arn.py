@@ -542,7 +542,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         if argv[0] == "status":
             return status(app_dir)
-        from sync_identity import load_device_id_cheap
+        from sera_sync.identity import load_device_id_cheap
         device_id = load_device_id_cheap(app_dir)
         if not device_id:
             raise InjectError("this PC has no device id yet (pair it first)")

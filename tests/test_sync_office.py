@@ -1,4 +1,4 @@
-"""Tests for sync_office.py (Sera Sync v3, WP P2-7): first-run office-mode wiring.
+"""Tests for sera_sync/office.py (Sera Sync v3, WP P2-7): first-run office-mode wiring.
 
 Covers "New Office" (create_new_office), "Add workstation" (AddWorkstationSession -- P2-6
 shipped with nothing serving snapshots, see its progress-log notes) and "Join Office"
@@ -13,11 +13,11 @@ import pytest
 import sqlcipher3.dbapi2 as sqlite3
 
 import sera_keys
-import sync_admin
-import sync_identity
-import sync_office
-import sync_pairing
-import sync_snapshot
+from sera_sync import admin as sync_admin
+from sera_sync import identity as sync_identity
+from sera_sync import office as sync_office
+from sera_sync import pairing as sync_pairing
+from sera_sync import snapshot as sync_snapshot
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 pytestmark = windows_only

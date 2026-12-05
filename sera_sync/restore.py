@@ -49,9 +49,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Optional
 
-import sync_compaction
-import sync_schema
-from sync_schema import APPEND, MASTER_DB, RAW_DB
+from sera_sync import compaction as sync_compaction
+from sera_sync import schema as sync_schema
+from sera_sync.schema import APPEND, MASTER_DB, RAW_DB
 
 _log = logging.getLogger("sera.sync.restore")
 
@@ -111,7 +111,7 @@ def has_pending_restore(app_dir) -> bool:
 
 
 def _open(path, hex_key: str, read_only: bool = False):
-    import sync_capture
+    from sera_sync import capture as sync_capture
     conn = sync_capture._open(str(path), hex_key, 10.0)
     if read_only:
         conn.execute("PRAGMA query_only = 1;")
@@ -221,8 +221,8 @@ def plan_restore(db, backup_dir, app_dir=None) -> RestorePlan:
     """Checks that this PC may restore ``backup_dir`` office-wide and returns the dry-run counts.
     Raises ``RestoreRefused`` with a message for the user."""
     import sera_keys
-    import sync_admin
-    import sync_shadow
+    from sera_sync import admin as sync_admin
+    from sera_sync import shadow as sync_shadow
     app = Path(app_dir or os.path.dirname(os.path.abspath(db.db_path)))
     if sera_keys.load_office(app) is None:
         raise RestoreRefused("restoring for the whole office needs an office key on this PC")
@@ -262,8 +262,8 @@ def stage_restore(db, backup_dir, *, actor: str, app_dir=None) -> Path:
     """Stages the restore of ``backup_dir`` for the next start-up (module docstring, step 2).
     Returns the path of ``incoming/restore/pending.json``. Raises ``RestoreRefused`` (nothing
     touched) or ``RestoreError`` (nothing staged)."""
-    import sync_backup
-    import sync_shadow
+    from sera_sync import backup as sync_backup
+    from sera_sync import shadow as sync_shadow
     app = Path(app_dir or os.path.dirname(os.path.abspath(db.db_path)))
     plan = plan_restore(db, backup_dir, app)
     hex_key = db.hex_key
@@ -328,7 +328,7 @@ def _regenerate_gids(conn, spec) -> int:
 
 def _key_set(conn, spec, gids) -> dict:
     """{key text: key list} of every row of ``spec`` in ``conn`` (main schema), keys in gid form."""
-    import sync_capture
+    from sera_sync import capture as sync_capture
     cols = [r[1] for r in conn.execute(f'PRAGMA main.table_info("{spec.name}")')]
     out = {}
     for row in conn.execute(f'SELECT {", ".join(chr(34) + c + chr(34) for c in cols)} FROM main."{spec.name}"'):
@@ -385,7 +385,7 @@ def _rebuild(new_path: Path, old_path: Path, hex_key: str, which: str, *, signer
              audit: Optional[dict] = None, now_ms: Optional[int] = None) -> int:
     """Turns the staged backup copy at ``new_path`` into the new live DB (module docstring,
     step 3) and seals the restore change set into it. Returns the last own seq issued."""
-    import sync_capture
+    from sera_sync import capture as sync_capture
     db_name = MASTER_DB if which == "master" else RAW_DB
     conn = _open(new_path, hex_key)
     old_conn = _open(old_path, hex_key, read_only=True)
@@ -521,7 +521,7 @@ def _fail(app: Path, reason: str) -> None:
 
 def _raise_marks(app: Path, hex_key: str) -> None:
     """The new live DBs' own streams went up by the restore set: raise keys/sync_seq.json."""
-    import sync_capture
+    from sera_sync import capture as sync_capture
     seq_state = sync_capture.seq_state_path(str(app / MASTER_DB_NAME))
     for name in (MASTER_DB_NAME, RAW_DB_NAME):
         conn = _open(app / name, hex_key, read_only=True)
@@ -535,7 +535,7 @@ def _raise_marks(app: Path, hex_key: str) -> None:
 
 
 def _finish(app: Path, hex_key: Optional[str], pre_dir: Path, info: dict) -> dict:
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     try:
         _raise_marks(app, hex_key or sync_shadow._office_hex(app))
     except Exception as exc:
@@ -553,9 +553,9 @@ def apply_pending_restore(app_dir, hex_key: Optional[str] = None, *, now_ms: Opt
     "clients_back", "clients_removed", "fields_revert", "replaced_dir"}``. Raises
     ``RestoreError`` when it can't (live DBs unchanged; not retried). A key that can't be loaded
     propagates without touching anything, so it is retried at the next start."""
-    import sync_admin
-    import sync_shadow
-    import sync_snapshot
+    from sera_sync import admin as sync_admin
+    from sera_sync import shadow as sync_shadow
+    from sera_sync import snapshot as sync_snapshot
     app = Path(app_dir)
     stage = _stage_dir(app)
     journal = sync_shadow._read_json(stage / JOURNAL_FILE)

@@ -133,7 +133,7 @@ def start_background(db: Any, app_dir: Path, on_event: Optional[Callable[[str, s
         log("ARN fixer: switched off in Settings")
         return None
     try:
-        import sync_admin
+        from sera_sync import admin as sync_admin
         if not sync_admin.is_admin_pc(app_dir):
             return None
     except Exception as e:

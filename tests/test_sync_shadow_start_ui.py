@@ -43,12 +43,12 @@ def _svc(tmp_path):
 
 def _office_db(tmp_path):
     import sera_keys
-    import sync_office
+    from sera_sync import office as sync_office
     from database import SeraDatabase
     sync_office.create_new_office(tmp_path, "Aman Associates", "OfficeMaster#2026", "Admin PC")
     hex_key = sera_keys.dek_hex(sera_keys.load_dek(tmp_path))
     db = SeraDatabase(str(tmp_path / "master.db"), hex_key, defer_startup_maintenance=True)
-    # create_new_office starts a new office "live" (sync_office.py); these tests start from "off".
+    # create_new_office starts a new office "live" (sera_sync/office.py); these tests start from "off".
     db.set_sync_mode("off")
     return db
 
@@ -79,7 +79,7 @@ def test_start_button_enabled_only_in_mode_off(tmp_path, monkeypatch):
 
 def test_start_on_the_admin_pc_turns_shadow_on_after_pin(tmp_path, monkeypatch):
     _app()
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     dlg, db, asked = _dialog(tmp_path, monkeypatch)
     dlg._on_start_shadow_mode()
     assert db.get_sync_mode() == "shadow"
@@ -106,7 +106,7 @@ def test_start_cancelled_at_confirmation_changes_nothing(tmp_path, monkeypatch):
 
 def test_reset_sets_mode_off_and_reenables_start_only_where_allowed(tmp_path, monkeypatch):
     _app()
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     dlg, db, _ = _dialog(tmp_path, monkeypatch)
     dlg._on_start_shadow_mode()
     dlg._on_reset_shadow_mode()
@@ -120,7 +120,7 @@ def test_non_admin_download_shows_count_and_stages_then_restarts(tmp_path, monke
     """Non-admin path with the network part patched: the count dialog shows what only this PC
     has, Yes stages the start and restarts."""
     _app()
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     import version
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog
     monkeypatch.setattr(SeraSyncDialog, "_own_identity", lambda self: ("dev-b", "pem"))
@@ -147,7 +147,7 @@ def test_non_admin_download_shows_count_and_stages_then_restarts(tmp_path, monke
 
 def test_non_admin_download_declined_cancels(tmp_path, monkeypatch):
     _app()
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     from PySide6.QtWidgets import QMessageBox
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog
     monkeypatch.setattr(SeraSyncDialog, "_own_identity", lambda self: ("dev-b", "pem"))
@@ -169,7 +169,7 @@ def test_non_admin_download_declined_cancels(tmp_path, monkeypatch):
 
 def test_non_admin_download_error_is_shown(tmp_path, monkeypatch):
     _app()
-    import sync_shadow
+    from sera_sync import shadow as sync_shadow
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog
     monkeypatch.setattr(SeraSyncDialog, "_own_identity", lambda self: ("dev-b", "pem"))
     monkeypatch.setattr(sync_shadow, "admin_device_id", lambda db, app_dir=None: "dev-a")

@@ -45,12 +45,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 import sera_keys
-import sync_admin
-import sync_discovery
-import sync_identity
-import sync_schema
-from sync_pairing import PairingWindow, join_office
-from sync_transport import MemberSet, Session, SyncServer, SyncTransport, TransportError
+from sera_sync import admin as sync_admin
+from sera_sync import discovery as sync_discovery
+from sera_sync import identity as sync_identity
+from sera_sync import schema as sync_schema
+from sera_sync.pairing import PairingWindow, join_office
+from sera_sync.transport import MemberSet, Session, SyncServer, SyncTransport, TransportError
 
 _log = logging.getLogger("sera.sync.harness")
 DEFAULT_MASTER_PASSWORD = "OfficeMaster#2026"
@@ -457,7 +457,7 @@ class HarnessNode:
         try:
             # As in the app: a snapshot request (P2-6 / P4-4 catch-up) goes to the snapshot
             # service, everything else to the sync engine.
-            import sync_office
+            from sera_sync import office as sync_office
             sync_office.dispatch_session(session, self.app_dir, self.engine)
         finally:
             with self._lock:
@@ -766,7 +766,7 @@ class SyncHarness:
 
         # P3-5: sessions are run by the sync engine. Sealing and applying need mode live
         # (the harness replicates straight into the live DBs; shadow replicas are P3-7).
-        import sync_engine
+        from sera_sync import engine as sync_engine
         with node.open_db() as conn:
             row = conn.execute("SELECT value FROM _sync_meta WHERE key = 'device_id'").fetchone()
         if not row or row[0] != node.device_id:

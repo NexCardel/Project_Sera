@@ -2053,7 +2053,7 @@ class UnifiedSettingsDialog(QDialog):
         """Sera Sync v3 (P4-3b, D9): the restored backup becomes the data on every PC. Admin PC
         only; a dry run with counts, and the user types RESTORE. Done at the next start."""
         import os
-        import sync_restore
+        from sera_sync import restore as sync_restore
         start = os.path.join(os.path.dirname(os.path.abspath(self.db.db_path)), "backups")
         path = QFileDialog.getExistingDirectory(self, "Choose Backup Folder",
                                                 start if os.path.isdir(start) else "")
@@ -2081,7 +2081,7 @@ class UnifiedSettingsDialog(QDialog):
         version.restart_app()
 
     def _confirm_office_restore(self, plan) -> bool:
-        import sync_restore
+        from sera_sync import restore as sync_restore
         title = "Restore Backup for the Whole Office"
         dlg = QDialog(self)
         dlg.setWindowTitle(title)

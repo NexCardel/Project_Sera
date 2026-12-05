@@ -15,8 +15,8 @@ import logging
 import sqlite3
 from typing import Optional
 
-import sync_schema
-from sync_schema import MASTER_DB, RAW_DB, SERA_NS, seed_gid
+from sera_sync import schema as sync_schema
+from sera_sync.schema import MASTER_DB, RAW_DB, SERA_NS, seed_gid
 
 _log = logging.getLogger("sera.sync.tables")
 
@@ -316,6 +316,6 @@ def ensure_sync_infrastructure(conn: sqlite3.Connection, db_name: str, device_id
     P3-3 capture triggers)."""
     processed = ensure_gid_columns(conn, db_name)
     ensure_sync_tables(conn, db_name, device_id=device_id)
-    import sync_capture
+    from sera_sync import capture as sync_capture
     sync_capture.ensure_capture_triggers(conn, db_name)
     return processed

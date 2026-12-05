@@ -76,10 +76,10 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
-import sync_capture
-import sync_schema
-from sync_capture import ACTIVE_MODES, PRESENCE_COL, ClockAhead, HLC, _q, key_text, vhash
-from sync_schema import ADMIN_LWW, APPEND, LOCAL, MASTER_DB, RAW_DB
+from sera_sync import capture as sync_capture
+from sera_sync import schema as sync_schema
+from sera_sync.capture import ACTIVE_MODES, PRESENCE_COL, ClockAhead, HLC, _q, key_text, vhash
+from sera_sync.schema import ADMIN_LWW, APPEND, LOCAL, MASTER_DB, RAW_DB
 
 _log = logging.getLogger("sera.sync.apply")
 

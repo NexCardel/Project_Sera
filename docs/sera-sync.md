@@ -6,25 +6,25 @@ member, and changes are forwarded, so PCs that never meet directly still converg
 
 The design document is `docs/design/sera-sync-v3-blueprint.md` (work packages P0–P4). This chapter
 describes the built system. All `sync_*.py` modules are Qt-free; the UI is
-`ui/dialogs/sera_sync_dialog.py` (+ `sync_panel.py` helpers).
+`ui/dialogs/sera_sync_dialog.py` (+ `sera_sync/panel.py` helpers).
 
 ## Identity and membership
 
 | Piece | Module |
 |-------|--------|
 | Office data key (DEK) — encrypts the DBs; also derives the **office tag** `hmac(dek, "sera-office-tag-v1")[:16]` that beacons carry | `sera_keys.py` |
-| Device identity — EC P-256 key + self-signed certificate per PC; device id derived from the public key | `sync_identity.py` |
-| Office admin key — Ed25519; signs `member` and `office_admin` records (`_sync_members`) and admin-scoped changes. A record with a higher `rev` and a valid signature replaces a lower one. Revoked members drop out of the trust store. | `sync_admin.py` |
-| First run: create office / join office; "Add workstation" on the admin PC; routing the 49159 server's first frame to a sync session or a snapshot request | `sync_office.py` |
+| Device identity — EC P-256 key + self-signed certificate per PC; device id derived from the public key | `sera_sync/identity.py` |
+| Office admin key — Ed25519; signs `member` and `office_admin` records (`_sync_members`) and admin-scoped changes. A record with a higher `rev` and a valid signature replaces a lower one. Revoked members drop out of the trust store. | `sera_sync/admin.py` |
+| First run: create office / join office; "Add workstation" on the admin PC; routing the 49159 server's first frame to a sync session or a snapshot request | `sera_sync/office.py` |
 
-## Pairing a new PC (`sync_pairing.py`)
+## Pairing a new PC (`sera_sync/pairing.py`)
 
 Admin PC → **Add workstation**: a random 6-digit code (shown `123 456`) and a TCP listener on
 **49158** for 5 minutes, one joiner, 3 wrong codes close it. Both sides run **SPAKE2** over the
 code; the shared key authenticates an exchange of the office info, the joiner's certificate (the
 admin signs its member record) and the wrapped keys. The joiner then downloads the **snapshot**.
 
-## Discovery (`sync_discovery.py`)
+## Discovery (`sera_sync/discovery.py`)
 
 UDP beacons on **49156** every 10 s — `{"magic":"sera-sync-v3","office":<tag>,"dev","name","port":49159,"pair":bool}` —
 to the broadcast address, directed broadcasts of each adapter, and unicast to every known member
@@ -32,14 +32,14 @@ address. While pairing is open the beacon also names the office and the pairing 
 stay in memory (a flood of fake beacons cannot grow the disk). Addresses that worked go to the
 local-only `_local_addresses` table. A UDP **poke** after a local change makes members sync within
 about a second. Manual peer addresses can be added (`sync_manual_peers`). The legacy v2 beacon
-listener (`sync_peer.py`) shares the same socket.
+listener (`sera_sync/peer.py`) shares the same socket.
 
 Optional field `vh`: a 16-hex **fingerprint** of the PC's sync data (both databases' vectors,
 members rev, schema version, mode, accepts). The engine recomputes it every 5 s and after each session.
 When it changes, an extra beacon goes out at once (at most one a second). Older builds ignore the
 field and send none.
 
-## Transport (`sync_transport.py`)
+## Transport (`sera_sync/transport.py`)
 
 Mutual TLS on **49159**. Trust store = certificates of active members + this PC; after the handshake
 the peer certificate's SHA-256 must equal a member's certificate (member certs are self-signed CAs,
@@ -47,9 +47,9 @@ so a chain issued by one would otherwise verify), and the client checks it reach
 dialled. Frames: 4-byte big-endian length + UTF-8 JSON with a `"t"` type, ≤ 16 MB; binary data as
 `{"t":"chunk","n":…}` + raw bytes. A frame must arrive within 30 s; a session ends after 10 min.
 
-## Change capture (`sync_tables.py`, `sync_capture.py`, `sync_schema.py`)
+## Change capture (`sera_sync/tables.py`, `sera_sync/capture.py`, `sera_sync/schema.py`)
 
-- **Registry** (`sync_schema.py`): every table's database, **merge mode**, row key and foreign keys
+- **Registry** (`sera_sync/schema.py`): every table's database, **merge mode**, row key and foreign keys
   (see the table below and data-model.md).
 - **gids**: every replicated table keyed by `gid` gets a `gid TEXT` column, a unique index, a
   back-fill, and an insert trigger that assigns one. Seed rows get deterministic gids so two PCs
@@ -73,7 +73,7 @@ dialled. Frames: 4-byte big-endian length + UTF-8 JSON with a `"t"` type, ≤ 16
 | `set` | client_services | Add/remove per membership pair |
 | `local` | client_activity_stats, client_recent_activity, client_raw_containers, client_raw_container_light, `_local_*` | Never replicated |
 
-## Applying remote changes (`sync_apply.py`)
+## Applying remote changes (`sera_sync/apply.py`)
 
 One transaction per batch: set `applying`, seal local pending edits first (so an incoming change is
 compared with this PC's latest), then apply changes in HLC order, each in a savepoint:
@@ -91,7 +91,7 @@ compared with this PC's latest), then apply changes in HLC order, each in a save
   changes, and an audit line `CLIENT_MERGED` records it. The merge decision is itself sent as a
   change so every PC does the same.
 
-## Sessions (`sync_engine.py`)
+## Sessions (`sera_sync/engine.py`)
 
 `hello` (protocol, schema version, office tag, per-stream vectors, members rev, mode, accepts) →
 `members` if revisions differ → initiator's `changes` batches (≤ 500 changes / ~1 MB, each `ack`ed
@@ -111,7 +111,7 @@ as **stalled**; nothing is skipped.
 `db.get_sync_mode()`: **off**, **shadow** or **live**.
 
 - **off** — sessions still exchange hello and membership records.
-- **shadow** (`sync_shadow.py`) — capture and sessions run, but remote changes go to a **replica**
+- **shadow** (`sera_sync/shadow.py`) — capture and sessions run, but remote changes go to a **replica**
   (`shadow\replica_master.db`, `replica_raw.db`) and never to the live databases; own changes are
   mirrored into the replica too. Periodic **shadow checks** (every 30 min, *Run now* in the panel)
   compare replica and live, and a digest exchange between shadow peers checks convergence. Starting
@@ -123,25 +123,25 @@ as **stalled**; nothing is skipped.
 
 ## Snapshots, catch-up and compaction
 
-- **Snapshot** (`sync_snapshot.py`): `sqlcipher_export` of both DBs, local-only tables and rows
+- **Snapshot** (`sera_sync/snapshot.py`): `sqlcipher_export` of both DBs, local-only tables and rows
   removed, a manifest with SHA-256s, streamed in chunks. Used for joining and catch-up; a download
   is staged in `incoming\` and installed at the next start-up.
-- **Compaction** (`sync_compaction.py`): in live mode, `_sync_changes` rows every active member has
+- **Compaction** (`sera_sync/compaction.py`): in live mode, `_sync_changes` rows every active member has
   acknowledged are deleted (floor per stream; members not seen for 60 days are left out; nothing is
   compacted when no other member was seen in 60 days). Tombstones are kept 180 days. A peer below
   the floor gets `need_snapshot` and downloads a **catch-up** snapshot (installed at restart).
 
 ## Backups and restore
 
-- **Daily backup** (`sync_backup.py`): `sqlcipher_export` of both DBs at the first idle moment after
+- **Daily backup** (`sera_sync/backup.py`): `sqlcipher_export` of both DBs at the first idle moment after
   13:00 into `backups\daily-<date>\`, 14 kept; also before every restore, migration or go-live.
-- **Restore for the whole office** (`sync_restore.py`, admin PC, live mode): `plan_restore` checks
+- **Restore for the whole office** (`sera_sync/restore.py`, admin PC, live mode): `plan_restore` checks
   the backup and shows dry-run counts (clients that come back, clients created since that will be
   removed, fields that revert); the user types `RESTORE`; the current state is backed up; the
   backup is staged in `incoming\restore\` and applied at the next start-up **before any database
   opens**, with every change signed by the admin key so every PC takes it.
 
-## Rejoin and salvage (`sync_rejoin.py`, `ui/dialogs/rejoin_office_dialog.py`)
+## Rejoin and salvage (`sera_sync/rejoin.py`, `ui/dialogs/rejoin_office_dialog.py`)
 
 For a PC whose data diverged before v3 (or with no office key): move `master.db`, `rawPayload.db`,
 `sera.key`, `sera.salt` to `legacy\<ts>\` (nothing deleted), pair and download the office snapshot,
@@ -153,14 +153,14 @@ internal-PK column, and import what only this PC had after the user confirms the
 
 Admin Mode → click the staff name in the sidebar. Live activity, office members (Add workstation,
 remove, make admin with the master password), sync status (pending per member, parked, stalled,
-Public-network warning from `sync_network_probe.py`), shadow mode and go-live, conflicts (keep, or
+Public-network warning from `sera_sync/network_probe.py`), shadow mode and go-live, conflicts (keep, or
 use the discarded value). The sidebar's sync line shows "Auto-sync active" / "Live sync · HH:MM".
 
 ## Rules for code that writes to the databases
 
 - Write through `SeraDatabase`; the triggers capture the change. Never write to the DB files from
   outside the app while it runs.
-- A new table must be registered in `sync_schema.py` with a merge mode (or listed in
+- A new table must be registered in `sera_sync/schema.py` with a merge mode (or listed in
   `EXCLUDED_TABLES` with a reason); a test checks every live table is classified.
 - Keys that reference other rows must be translatable to gids (declare them as `fk`).
 - Never delete user data in a migration: move it to `backups\` or `legacy\`.

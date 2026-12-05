@@ -1,5 +1,5 @@
 """
-sync_transport.py
+sera_sync/transport.py
 -----------------
 Mutual-TLS transport and framing for Sera Sync v3 (blueprint §4.3, WP P2-3).
 
@@ -132,7 +132,7 @@ class MemberSet:
     @classmethod
     def from_db(cls, conn, admin_pubkey: str, own_cert_pem) -> "MemberSet":
         """Active members from ``_sync_members``; rows that don't verify with ``admin_pubkey`` are left out."""
-        import sync_admin
+        from sera_sync import admin as sync_admin
         return cls.from_records(sync_admin.list_members(conn, admin_pubkey, include_revoked=False), own_cert_pem)
 
     def device_for_fingerprint(self, fingerprint: str) -> str | None:

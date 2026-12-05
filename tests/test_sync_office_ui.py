@@ -172,7 +172,7 @@ def test_members_panel_hidden_in_legacy_mode(tmp_path):
 
 def test_members_panel_visible_in_office_mode_and_populates(tmp_path):
     _app()
-    import sync_office
+    from sera_sync import office as sync_office
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog
 
     office = sync_office.create_new_office(tmp_path, "Aman Associates", "OfficeMaster#2026", "Admin PC")
@@ -201,7 +201,7 @@ def test_members_panel_visible_in_office_mode_and_populates(tmp_path):
 
 def test_workstation_signals_deliver_across_threads(tmp_path):
     """A previous review found on_joined/on_closed (called by PairingWindow's own worker
-    thread, see sync_pairing.py) never reached the dialog: QTimer.singleShot(0, fn) from a
+    thread, see sera_sync/pairing.py) never reached the dialog: QTimer.singleShot(0, fn) from a
     non-GUI thread never fires. Prove the fix delivers from a real background thread."""
     _app()
     from ui.dialogs.sera_sync_dialog import SeraSyncDialog

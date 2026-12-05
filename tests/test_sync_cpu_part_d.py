@@ -11,7 +11,7 @@ import sys
 
 import pytest
 
-import sync_engine
+from sera_sync import engine as sync_engine
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 

@@ -361,7 +361,7 @@ def test_refresh_writes_the_row_once_and_skips_same_bytes(tmp_path, paths):
 
 
 def test_tables_are_replicated():
-    import sync_schema
+    from sera_sync import schema as sync_schema
     for name in ("sdis_mcl", "sdis_config"):
         spec = sync_schema.get(name)
         assert spec.mode == sync_schema.LWW and spec.row_key == ("gid",)

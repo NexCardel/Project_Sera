@@ -40,11 +40,11 @@ Parts A–E fixed the worst bugs (the `tracker_dump` full-table scan every 5 s, 
 
 | Area | What the code still does today | Where | Resource hit |
 |---|---|---|---|
-| **Duplicate discovery loops** | `SyncPeerService` still runs 5 threads (5 s beacon sender, 10 s manual-peer sender, 5 s reaper, UDP listener, TCP `fetch_snapshot` server) alongside `DiscoveryService` (10 s sender + early beacons). | [sync_peer.py](../../sync_peer.py#L487-L925) | Wakes CPU every 5 s & 10 s; runs adapter enumeration (`ifaddr`) repeatedly |
-| **DB open on every beacon** | `DiscoveryService.send_beacons_now()` opens a **fresh SQLCipher connection** to `master.db`, queries `_local_addresses`, and closes it—every 10 s and on every early beacon. | [sync_discovery.py](../../sync_discovery.py#L1188-L1202) | Repeated AES key setup + cold DB reads |
-| **Fresh connection per query / seal / apply** | `SeraDatabase._connect()` / `_connect_raw()` open a new connection per query (`cache_size = -8000` / `-4000`, `mmap_size = 32 MB`). `SealTimer` opens both DBs every `5.0 s`. `apply_batch()` opens 1–2 fresh connections per batch. | [database.py](../../database.py#L131-L250), [sync_capture.py](../../sync_capture.py#L544-L799), [sync_apply.py](../../sync_apply.py#L1189-L1197) | **High RAM** (each open SQLCipher connection holds its own decrypted page cache) + **CPU** (cold-cache decryption + lock retries) |
-| **5 s polling in `SyncEngine`** | Scheduler wakes every `FINGERPRINT_REFRESH_SECONDS = 5.0` to query `PRAGMA data_version` and forces full TLS sessions every `SAFETY_NET_SECONDS = 300.0` with all peers. | [sync_engine.py](../../sync_engine.py#L132-L134), [sync_engine.py](../../sync_engine.py#L1821-L1868) | Periodic wakeups & TLS sessions even in an idle office |
-| **Raw JSON duplication & batch RAM spikes** | `rawPayload.db` (~294 MB) goes through the same EAV column-diff + `_sync_clock` + `_sync_changes.data` pipeline as `master.db`, duplicating large JSON blobs. `_SendCursor` buffers up to `500` rows *per lagging stream* as Python dicts before checking `MAX_BATCH_BYTES = 1 MB`. | [sync_engine.py](../../sync_engine.py#L1250-L1287), [sync_capture.py](../../sync_capture.py#L711-L728) | **2× disk bloat**, heavy SQLCipher page decryption, and Python heap spikes |
+| **Duplicate discovery loops** | `SyncPeerService` still runs 5 threads (5 s beacon sender, 10 s manual-peer sender, 5 s reaper, UDP listener, TCP `fetch_snapshot` server) alongside `DiscoveryService` (10 s sender + early beacons). | [sera_sync/peer.py](../../sync_peer.py#L487-L925) | Wakes CPU every 5 s & 10 s; runs adapter enumeration (`ifaddr`) repeatedly |
+| **DB open on every beacon** | `DiscoveryService.send_beacons_now()` opens a **fresh SQLCipher connection** to `master.db`, queries `_local_addresses`, and closes it—every 10 s and on every early beacon. | [sera_sync/discovery.py](../../sync_discovery.py#L1188-L1202) | Repeated AES key setup + cold DB reads |
+| **Fresh connection per query / seal / apply** | `SeraDatabase._connect()` / `_connect_raw()` open a new connection per query (`cache_size = -8000` / `-4000`, `mmap_size = 32 MB`). `SealTimer` opens both DBs every `5.0 s`. `apply_batch()` opens 1–2 fresh connections per batch. | [database.py](../../database.py#L131-L250), [sera_sync/capture.py](../../sync_capture.py#L544-L799), [sera_sync/apply.py](../../sync_apply.py#L1189-L1197) | **High RAM** (each open SQLCipher connection holds its own decrypted page cache) + **CPU** (cold-cache decryption + lock retries) |
+| **5 s polling in `SyncEngine`** | Scheduler wakes every `FINGERPRINT_REFRESH_SECONDS = 5.0` to query `PRAGMA data_version` and forces full TLS sessions every `SAFETY_NET_SECONDS = 300.0` with all peers. | [sera_sync/engine.py](../../sync_engine.py#L132-L134), [sera_sync/engine.py](../../sync_engine.py#L1821-L1868) | Periodic wakeups & TLS sessions even in an idle office |
+| **Raw JSON duplication & batch RAM spikes** | `rawPayload.db` (~294 MB) goes through the same EAV column-diff + `_sync_clock` + `_sync_changes.data` pipeline as `master.db`, duplicating large JSON blobs. `_SendCursor` buffers up to `500` rows *per lagging stream* as Python dicts before checking `MAX_BATCH_BYTES = 1 MB`. | [sera_sync/engine.py](../../sync_engine.py#L1250-L1287), [sera_sync/capture.py](../../sync_capture.py#L711-L728) | **2× disk bloat**, heavy SQLCipher page decryption, and Python heap spikes |
 | **All-in-one GUI process** | Sync, capture, and PySide6 share one Python process/GIL, requiring `gc.freeze()`, `K32EmptyWorkingSet()` trims (`40 MB` / `120 MB` ceilings), and Windows Job Object CPU caps (`50%` on low/mid PCs). | [core/memlog.py](../../core/memlog.py#L78-L163), [core/resource_governor.py](../../core/resource_governor.py#L53-L56) | UI/sync memory & GIL interference; working-set thrashing |
 
 ---
@@ -97,9 +97,9 @@ Think of SQLCipher like a locked safe. Right now, 6 people keep their own keys a
 Think of a notice board in the office vs everyone whispering to everyone else.
 
 - **How it works:**
-  - Keep existing device certs, Ed25519 admin signatures, and mTLS ([sync_transport.py](../../sync_transport.py)).
+  - Keep existing device certs, Ed25519 admin signatures, and mTLS ([sera_sync/transport.py](../../sync_transport.py)).
   - **Rule:** When the **Admin PC** is online (seen in recent beacons), **every non-admin PC syncs only with the Admin PC**. The Admin PC receives changes and forwards them to the other spokes.
-  - **No single point of failure:** If the Admin PC is off or unreachable for >60 seconds, all online PCs deterministically pick the online member with the **lowest `device_id`** (the exact rule [sync_engine.py](../../sync_engine.py#L859) already uses for tie-breaking) as temporary Hub until Admin returns.
+  - **No single point of failure:** If the Admin PC is off or unreachable for >60 seconds, all online PCs deterministically pick the online member with the **lowest `device_id`** (the exact rule [sera_sync/engine.py](../../sync_engine.py#L859) already uses for tie-breaking) as temporary Hub until Admin returns.
 - **Why it intuitively saves CPU & RAM:**
   - A 6-PC office drops from **30 peer links** ($N \times (N-1)$) to **5 links** ($N-1$).
   - Concurrent TLS sessions, duplicate `already_here` batches, and competing apply bursts vanish.
@@ -122,7 +122,7 @@ Right now, `rawPayload.db` (~294 MB) is ~10× bigger than `master.db` (~30 MB), 
 Think of a doorbell instead of walking to the front door every 5 seconds to see if anyone is there.
 
 - **How it works:**
-  1. **Retire `SyncPeerService` completely:** Move `fetch_snapshot` onto port `49159` alongside `snapshot` / `shadow_snapshot` in [sync_office.py](../../sync_office.py#L148-L170), and delete the 5 s legacy beacon sender, 10 s manual-peer sender, and 5 s reaper threads in [sync_peer.py](../../sync_peer.py).
+  1. **Retire `SyncPeerService` completely:** Move `fetch_snapshot` onto port `49159` alongside `snapshot` / `shadow_snapshot` in [sera_sync/office.py](../../sync_office.py#L148-L170), and delete the 5 s legacy beacon sender, 10 s manual-peer sender, and 5 s reaper threads in [sera_sync/peer.py](../../sync_peer.py).
   2. **Zero DB access from beacons:** Keep `_local_addresses` cached in memory and update it only when a session succeeds or gossip adds a new IP. `DiscoveryService.send_beacons_now()` never touches SQLCipher.
   3. **Kill 5 s polling (`SealTimer` + `refresh_fingerprint`):**
      - Same-process writes trigger `seal()` + in-memory `vh` update immediately after commit.
@@ -170,7 +170,7 @@ This does **not** require a risky big-bang rewrite. Each phase stands on its own
 
 ## 6. Review Notes (2026-12-04)
 
-Claims checked against the code and confirmed: `SyncPeerService` is still started ([main.py](../../main.py#L440)); beacons open `master.db` to read destinations ([sync_discovery.py](../../sync_discovery.py#L1188)); `SEAL_TIMER_SECONDS = 5.0`, `FINGERPRINT_REFRESH_SECONDS = 5.0`, `SAFETY_NET_SECONDS = 300.0`, `MAX_BATCH_BYTES = 1 MB` and `STALE_MEMBER_DAYS = 60` all match.
+Claims checked against the code and confirmed: `SyncPeerService` is still started ([main.py](../../main.py#L440)); beacons open `master.db` to read destinations ([sera_sync/discovery.py](../../sync_discovery.py#L1188)); `SEAL_TIMER_SECONDS = 5.0`, `FINGERPRINT_REFRESH_SECONDS = 5.0`, `SAFETY_NET_SECONDS = 300.0`, `MAX_BATCH_BYTES = 1 MB` and `STALE_MEMBER_DAYS = 60` all match.
 
 Points to resolve before building:
 
@@ -182,7 +182,7 @@ Points to resolve before building:
 
 4. **Phase 3 is a protocol change, not `PROTO = 3`-compatible.** Section 5 says every phase keeps `PROTO = 3` compatibility. Putting only `(gid, payload_hash, compressed_bytes_len)` in `_sync_changes` and fetching blobs separately by `gid`/`payload_hash` adds a new message type and a new change-row shape. Older peers would receive a reference they can't resolve. This needs a protocol bump (or capability flag) and a mixed-version plan: what a v3 peer does when it gets a blob reference, and how long both formats coexist.
 
-5. **Compressing `raw_payload_json` reaches well beyond sync.** The column is read directly in many places: `sera_db/tracker_dump.py`, `sera_db/srpf.py`, `sera_db/schema.py`, `sera_db/common.py`, `core/drs/engine.py`, `core/sdis/arn_fixer.py`, `core/sgt/*`, `core/vsdc/vsdc247_reconciler.py`, `ui/windows/tracker_dump_window.py`, `SUDR/main.py`, `sync_rejoin.py` and some tools. All of them would need one shared decode helper, and the existing ~294 MB of rows need a migration (one-shot, or decode-both-formats with lazy rewrite). SQL that reads inside the column (`json_extract(raw_payload_json, …)` / `LIKE`, found in `sera_db/schema.py`, `sera_db/srpf.py` and `sera_db/tracker_dump.py`) breaks on compressed bytes and must move into Python or into stored metadata columns. Size this work before committing to Phase 3.
+5. **Compressing `raw_payload_json` reaches well beyond sync.** The column is read directly in many places: `sera_db/tracker_dump.py`, `sera_db/srpf.py`, `sera_db/schema.py`, `sera_db/common.py`, `core/drs/engine.py`, `core/sdis/arn_fixer.py`, `core/sgt/*`, `core/vsdc/vsdc247_reconciler.py`, `ui/windows/tracker_dump_window.py`, `SUDR/main.py`, `sera_sync/rejoin.py` and some tools. All of them would need one shared decode helper, and the existing ~294 MB of rows need a migration (one-shot, or decode-both-formats with lazy rewrite). SQL that reads inside the column (`json_extract(raw_payload_json, …)` / `LIKE`, found in `sera_db/schema.py`, `sera_db/srpf.py` and `sera_db/tracker_dump.py`) breaks on compressed bytes and must move into Python or into stored metadata columns. Size this work before committing to Phase 3.
 
 6. **Compression savings are an estimate.** The 5×–10× figure is plausible for portal JSON but hasn't been measured on Sera's data. Sample a few thousand real `tracker_dump` rows with `zlib` level 6 and `zstd` (with and without a trained dictionary) before choosing; `zstd` also adds a dependency to the frozen build.
 
@@ -217,7 +217,7 @@ After a sync, `_refresh_synced_screens()` ([main.py](../../main.py#L2656)) fully
 `_handle_live_sync_received_main_thread` ([main.py](../../main.py#L3178)) starts a second, separate full `re_resolve_all_tracker_dumps()` in a thread on every legacy push. It goes away when Phase 1 retires `SyncPeerService`; list it in Phase 1's scope so it doesn't survive on its own (the same pattern exists in `SUDR/main.py`).
 
 ### 7.4 Per-row clock for `tracker_dump`
-`_sync_clock` keeps one row per `(tbl, row_key, col)` ([sync_tables.py](../../sync_tables.py#L222)). Captured tracker rows are effectively immutable after insert, so per-column last-writer-wins buys nothing for them. One clock row per tracker row would shrink `_sync_clock` and the sealing work. This is a sync-format change, so it belongs with Phase 3 and §6 point 4.
+`_sync_clock` keeps one row per `(tbl, row_key, col)` ([sera_sync/tables.py](../../sync_tables.py#L222)). Captured tracker rows are effectively immutable after insert, so per-column last-writer-wins buys nothing for them. One clock row per tracker row would shrink `_sync_clock` and the sealing work. This is a sync-format change, so it belongs with Phase 3 and §6 point 4.
 
 ### 7.5 Correction to the cost model in §1–§2
 The key is passed as raw hex (`PRAGMA key = "x'…'"`, [database.py](../../database.py#L136)), so opening a connection does no slow key derivation. The real cost of a fresh connection is the empty page cache and the re-decryption of every page it reads. Pillar 1 is still right, but for that reason, not "AES key setup churn".

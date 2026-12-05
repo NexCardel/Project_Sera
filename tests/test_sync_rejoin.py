@@ -1,4 +1,4 @@
-"""Tests for sync_rejoin.py (Sera Sync v3, WP P2-8): rejoin an existing legacy PC and salvage
+"""Tests for sera_sync/rejoin.py (Sera Sync v3, WP P2-8): rejoin an existing legacy PC and salvage
 what only it has.
 
 Every PC lives under pytest's tmp_path; the real data folder is never touched (§0 rule 2).
@@ -20,9 +20,9 @@ import sqlcipher3.dbapi2 as sqlite3
 
 import security
 import sera_keys
-import sync_rejoin
+from sera_sync import rejoin as sync_rejoin
 from database import SeraDatabase
-from sync_rejoin import RejoinError, SalvageError
+from sera_sync.rejoin import RejoinError, SalvageError
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 
@@ -638,11 +638,11 @@ def test_sync_rejoin_does_not_import_pyside6():
 
 @windows_only
 def test_rejoin_end_to_end(pcs, tmp_path):
-    import sync_admin
-    import sync_identity
-    import sync_pairing
-    import sync_snapshot
-    import sync_transport
+    from sera_sync import admin as sync_admin
+    from sera_sync import identity as sync_identity
+    from sera_sync import pairing as sync_pairing
+    from sera_sync import snapshot as sync_snapshot
+    from sera_sync import transport as sync_transport
 
     # The admin PC: the office DB from the fixture, now with office keys.
     admin = pcs["office"]
@@ -721,7 +721,7 @@ def test_rejoin_end_to_end(pcs, tmp_path):
 # ------------------------------------------------------------------ snapshot install (P2-6 note for P2-8)
 
 def test_snapshot_install_aborts_when_a_sidecar_cannot_be_moved(tmp_path, monkeypatch):
-    import sync_snapshot
+    from sera_sync import snapshot as sync_snapshot
     db = tmp_path / "master.db"
     db.write_bytes(b"db")
     (tmp_path / "master.db-wal").write_bytes(b"wal")
@@ -1020,7 +1020,7 @@ def test_failed_download_at_start_can_be_undone(pcs, monkeypatch):
 
 def test_snapshot_install_puts_sidecars_back_when_the_db_cannot_be_moved(tmp_path, monkeypatch):
     """Review should-fix 2: the DB move is part of the same rollback as its sidecars."""
-    import sync_snapshot
+    from sera_sync import snapshot as sync_snapshot
     db = tmp_path / "master.db"
     db.write_bytes(b"db")
     (tmp_path / "master.db-wal").write_bytes(b"wal")

@@ -1,4 +1,4 @@
-"""Tests for sync_backup.py (Sera Sync v3, WP P4-3a): Scheduled local backups.
+"""Tests for sera_sync/backup.py (Sera Sync v3, WP P4-3a): Scheduled local backups.
 
 Requirements (§5 P4-3a):
 - sqlcipher_export of both DBs daily at first idle after 13:00 into backups/daily-<date>/, keeping 14.
@@ -19,8 +19,8 @@ import pytest
 import sqlcipher3.dbapi2 as sqlite3
 
 import sera_keys
-import sync_backup
-from sync_backup import (
+from sera_sync import backup as sync_backup
+from sera_sync.backup import (
     DailyBackupScheduler,
     backup_before_golive,
     backup_before_migration,

@@ -1,4 +1,4 @@
-"""sync_backup.py
+"""sera_sync/backup.py
 --------------
 Scheduled local backups and snapshot management for Sera Sync v3 (WP P4-3a).
 

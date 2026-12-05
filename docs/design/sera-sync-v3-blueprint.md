@@ -6,7 +6,7 @@
 | **Agent table** | `docs/design/sera-sync-v3-agents.xlsx`: a read-only viewer showing which model may do which WP, and the status. Status lives in `docs/design/sera-sync-v3-status.csv` / `-checks.csv`, which agents update only through `tools/sync_v3_tracker.py` (§8). |
 | **Owner** | Nex |
 | **Baseline** | commit `4963ab8` (line numbers below refer to this commit) |
-| **Replaces** | the design in `sync_peer.py` ("Sera Sync v2") and `docs/design/operations-sync.md` §1–2 |
+| **Replaces** | the design in `sera_sync/peer.py` ("Sera Sync v2") and `docs/design/operations-sync.md` §1–2 |
 | **Hard requirement** | Everything stays offline and on the office LAN. No server, no internet, no cloud relay. |
 
 This document is written so a work package (WP) can be handed to an implementing model one at a time. Read §0 before starting any WP.
@@ -21,7 +21,7 @@ This document is written so a work package (WP) can be handed to an implementing
 4. **Never weaken, skip or delete an acceptance test to make it pass.** If a test can't pass as written, stop and report why.
 5. **Don't bump version numbers, build installers, publish releases or `git push`.** Ask the owner first, every time. The owner does releases (versions in `version.py`, `build_tools/installer_setup.iss` and both extension manifests must agree, and `version.json` must not move before a release is published).
 6. **New libraries are imported lazily** (inside the function that needs them), never at module top level in `main.py`/`database.py`. Start-up speed is a tracked requirement.
-7. **`sync_peer.py` and every new `sync_*.py` module must not import PySide6.** UI talks to them through callbacks, as today (`main.py` wires Qt signals).
+7. **`sera_sync/peer.py` and every new `sync_*.py` module must not import PySide6.** UI talks to them through callbacks, as today (`main.py` wires Qt signals).
 8. **`SUDR/` is not shipped. Don't edit it**, even though `SUDR/main.py` contains an old copy of the sync wiring. Only `main.py` at the repo root matters.
 9. `source_2/`, `backups/`, `.restore_points/`, `build/`, `package_*` are old copies. Don't edit them.
 10. At the end of every WP run the full suite, **deselecting the known pre-existing failures** (none of them touch sync code; re-running them every WP just burns 10+ minutes for the same answer):
@@ -63,16 +63,16 @@ The full model × tier matrix, with every Gemini model, is in `docs/design/sera-
 
 | # | Finding | Where | Effect |
 |---|---|---|---|
-| F1 | `get_sync_metrics` counts `clients WHERE is_deleted = 0`, but `clients` has no `is_deleted` column (it has `is_archived`). The query throws and the `except` returns all zeros. Verified on a scratch DB 2026-09-23. | `database.py:2667-2670`, `2711-2720` | Every PC reports 0 clients / Rev 0. Every PC thinks it is "bootstrapping" forever, so the quarantine blocks every non-forced push (`sync_peer.py:723-728`), and the auto-pull never fires (it needs `client_count > 0`). **Automatic sync has been effectively off since v2.4.1.** Only the dialog's forced manual push (`ui/dialogs/sera_sync_dialog.py:522`) moves data. |
+| F1 | `get_sync_metrics` counts `clients WHERE is_deleted = 0`, but `clients` has no `is_deleted` column (it has `is_archived`). The query throws and the `except` returns all zeros. Verified on a scratch DB 2026-09-23. | `database.py:2667-2670`, `2711-2720` | Every PC reports 0 clients / Rev 0. Every PC thinks it is "bootstrapping" forever, so the quarantine blocks every non-forced push (`sera_sync/peer.py:723-728`), and the auto-pull never fires (it needs `client_count > 0`). **Automatic sync has been effectively off since v2.4.1.** Only the dialog's forced manual push (`ui/dialogs/sera_sync_dialog.py:522`) moves data. |
 | F2 | New PC: a random salt is created at launch, then the default password `admin123` creates an empty DB and is saved to `sera.key`. Later launches return `sera.key` without checking it. | `main.py:189-190`, `1079-1111` | After the office DB + salt arrive, the key is wrong unless the office password is `admin123`. The app shows "Database Error" and exits. There is never a password prompt. |
-| F3 | Incoming DBs are written over the files while the app is running. The bootstrap pull uses the "live" path (no restart). | `sync_peer.py:561`, `646-687` | The running process keeps the key from the old salt, so every query fails. |
-| F4 | The sender reads `master.db` raw from disk while the DB is in WAL mode. | `sync_peer.py:746-749` | Recent commits sit in `-wal` and are missing. A page can be copied mid-write. SQLCipher reports a corrupt page with the same error as a wrong key. |
-| F5 | On Windows, `os.replace` fails on a memory-mapped open file (`mmap_size` 256 MB), so the code falls back to writing over the open file in place. It also deletes `-wal`/`-shm` of an open DB. | `sync_peer.py:662-687`, `database.py:389` | Torn / corrupted database. |
+| F3 | Incoming DBs are written over the files while the app is running. The bootstrap pull uses the "live" path (no restart). | `sera_sync/peer.py:561`, `646-687` | The running process keeps the key from the old salt, so every query fails. |
+| F4 | The sender reads `master.db` raw from disk while the DB is in WAL mode. | `sera_sync/peer.py:746-749` | Recent commits sit in `-wal` and are missing. A page can be copied mid-write. SQLCipher reports a corrupt page with the same error as a wrong key. |
+| F5 | On Windows, `os.replace` fails on a memory-mapped open file (`mmap_size` 256 MB), so the code falls back to writing over the open file in place. It also deletes `-wal`/`-shm` of an open DB. | `sera_sync/peer.py:662-687`, `database.py:389` | Torn / corrupted database. |
 | F6 | `rawPayload.db` is encrypted with the same key but never transferred. On key mismatch, `_auto_heal_raw_db` backs it up and replaces it with an empty DB, silently. | `database.py:510-551` | A PC's tracker data disappears from view after a sync that changed the salt. |
 | F7 | `DOM_Parser_1/dom_parser.py` and `SDC_Parser/sdc_parser.py` derive the key themselves from `sera.key` + `sera.salt`. | those files, `get_db_hex_key` | They break whenever the key situation changes. |
 | F8 | The unit of sync is the whole DB file. "Rev Score" is `clients×10000 + logs×10 + …`, which measures size, not newness. | `database.py:2697` | Concurrent edits: one PC's work is thrown away. Deletions are undone. |
-| F9 | No authentication. `request_database_pull` sends DB + salt to anyone. `push_database` with `force_override: true` from anyone replaces the DB. Password stored in plaintext `sera.key`, default `admin123`. | `sync_peer.py:554-563`, `603` | Any device on the office Wi-Fi can copy or replace the client database, which contains portal credentials. |
-| F10 | Discovery = one UDP broadcast to `255.255.255.255` (one adapter). Windows Firewall blocks it on "Public" networks. Peers are keyed `host:ip`. | `sync_peer.py:346-362`, `102-103` | Peers randomly missing. PCs on Wi-Fi / another subnet never see each other (the office has such PCs, see D4). |
+| F9 | No authentication. `request_database_pull` sends DB + salt to anyone. `push_database` with `force_override: true` from anyone replaces the DB. Password stored in plaintext `sera.key`, default `admin123`. | `sera_sync/peer.py:554-563`, `603` | Any device on the office Wi-Fi can copy or replace the client database, which contains portal credentials. |
+| F10 | Discovery = one UDP broadcast to `255.255.255.255` (one adapter). Windows Firewall blocks it on "Public" networks. Peers are keyed `host:ip`. | `sera_sync/peer.py:346-362`, `102-103` | Peers randomly missing. PCs on Wi-Fi / another subnet never see each other (the office has such PCs, see D4). |
 | F11 | Peer audit logs are stored in **unencrypted** SQLite files in `peer_logs/`. | `database.py:4845+` (`PeerAuditLogManager`) | Audit data readable without the key. |
 | F12 | Start-up maintenance rewrites data on every PC (`resequence_client_serial_numbers`, name clean-ups, tracker dedupe keeping the "newest **id**"). | `database.py:75-104`, `580-620`, `2439`, `3967` | Harmless today. Once changes replicate (Phase 3), PCs would fight over it, because local ids differ per PC. |
 | F13 | Local integer ids leak into data: `client_id_token` falls back to `str(id)`, and `dataset_key`/identity strings use `f"CLI_{client_id}"`. | `database.py:748-751`, `1837`, `1879`, `584`, `3713` | The same client gets different tokens/keys on different PCs once ids diverge. |
@@ -128,7 +128,7 @@ Evidence on the owner's PC: on 2026-08-29 there were five full-DB overwrites in 
 | P2-7 | 2 | UI: Join wizard, Add workstation, Members, Remove, Hand over admin | T2 | P2-4…P2-6 | – |
 | P2-8 | 2 | Rejoin + salvage import for existing diverged PCs | **T3** | P2-6 | T3 |
 | P3-0 | 3 Changes | Multi-node test harness + convergence tests (written first) | T2 | P2-3 | T3 |
-| P3-1 | 3 | Table / setting classification registry `sync_schema.py` | T2 | – | T3 |
+| P3-1 | 3 | Table / setting classification registry `sera_sync/schema.py` | T2 | – | T3 |
 | P3-2 | 3 | `gid` columns, back-fill, deterministic seed gids, `_sync_*` tables | T2 | P3-1 | – |
 | P3-3 | 3 | Capture triggers + sealer + hybrid logical clock | **T3** | P3-2 | T3 |
 | P3-4 | 3 | Apply engine (field LWW, tombstones, FK translation, parking, admin signatures) | **T3** | P3-3 | T3 |
@@ -247,7 +247,7 @@ Every WP ends with "Accept". Those are the tests/checks that must pass. New test
 - **Do:**
   - Remove the per-peer `request_pull_from` / `push_to(..., live_update=True)` block (lines 1717-1740 and the thread loop that calls it).
   - Keep the tracker-dump and audit-log telemetry broadcast, but debounce it: at most once every 60 s. If another call arrives in the window, one run happens at the end of the window. Use a `threading.Timer` guarded by a lock.
-- **Don't:** touch `sync_peer.py`'s TCP server (manual pushes must still work).
+- **Don't:** touch `sera_sync/peer.py`'s TCP server (manual pushes must still work).
 - **Accept:** `tests/test_sync_hotfix.py::test_write_does_not_push_database`: with a fake `sync_service` recording calls, 10 calls to `_broadcast_live_update_to_peers` within 1 s → `push_to` and `request_pull_from` never called, telemetry broadcast called at most once per 60 s window (use an injectable clock or a short test interval).
 
 #### P0-2 Fix `get_sync_metrics` (T1) — only after P0-1 is merged
@@ -257,7 +257,7 @@ Every WP ends with "Accept". Those are the tests/checks that must pass. New test
 - **Accept:** `tests/test_sync_hotfix.py::test_sync_metrics_counts_clients`: a scratch DB with 2 active + 1 archived client → `client_count == 2`, `archived_count == 1`, `sync_revision > 0`.
 
 #### P0-3 Consistent snapshot on the sending side (T2, review T3)
-- **Files:** `sync_peer.py` (`push_to`), new helper `make_snapshot(db, dest_path)` in `database.py`.
+- **Files:** `sera_sync/peer.py` (`push_to`), new helper `make_snapshot(db, dest_path)` in `database.py`.
 - **Do:**
   - `make_snapshot` opens a connection with the current key and runs:
     ```sql
@@ -271,18 +271,18 @@ Every WP ends with "Accept". Those are the tests/checks that must pass. New test
 - **Accept:** `test_snapshot_includes_wal_changes`: write rows without checkpointing (WAL mode) → the snapshot opened with the same key contains them, and `PRAGMA cipher_integrity_check` returns no rows.
 
 #### P0-4 Receiver stages, swaps at start-up (T2, review T3)
-- **Files:** `sync_peer.py` `_handle_incoming_push`; `main.py` start-up (before line 188); `_on_live_sync_received`.
+- **Files:** `sera_sync/peer.py` `_handle_incoming_push`; `main.py` start-up (before line 188); `_on_live_sync_received`.
 - **Do:**
   1. Incoming DB and salt bytes are streamed to `incoming/master.db.part` and `incoming/sera.salt.part`, then renamed to the final staging names.
   2. **Verify before accepting:** derive the key with the local `sera.key` password and the **incoming** salt, then open the staged DB and run `SELECT count(*) FROM sqlite_master` and `PRAGMA cipher_integrity_check`. If that fails, reply `{"status":"rejected","reason":"PASSWORD_MISMATCH"}` and delete the staging files. This PC's password differs from the sender's; the UI says so.
   3. On success, write `incoming/pending_swap.json` (`{"db": "...", "salt": "...", "from": host, "at": iso}`), reply `ok`, and call `on_sync_received` (the existing restart dialog, `_lock_and_force_restart`). **The live path no longer replaces files:** `live_update` pushes are treated exactly like normal ones.
-  4. New function `apply_pending_swap(app_dir)` in `sync_peer.py`, called first thing in `main.py` start-up **before any `SeraDatabase` is created**. It:
+  4. New function `apply_pending_swap(app_dir)` in `sera_sync/peer.py`, called first thing in `main.py` start-up **before any `SeraDatabase` is created**. It:
      - copies the current `master.db`/`sera.salt` to `master.db.pre-sync-<ts>.db` / `sera.salt.pre-sync-<ts>`;
      - `os.replace`s the staged files in;
      - removes `master.db-wal`/`-shm` (safe now: nothing is open);
      - deletes `pending_swap.json`;
      - on any error, restores the pre-sync copies and leaves `pending_swap.json` renamed to `.failed`.
-  5. Delete `safe_write_file` and the in-place fallback (`sync_peer.py:662-676`).
+  5. Delete `safe_write_file` and the in-place fallback (`sera_sync/peer.py:662-676`).
 - **Accept:**
   - `test_push_is_staged_not_live`: after an accepted push, the live `master.db` bytes are unchanged and `pending_swap.json` exists.
   - `test_apply_pending_swap`: swaps, backups exist, WAL files removed.
@@ -298,7 +298,7 @@ Every WP ends with "Accept". Those are the tests/checks that must pass. New test
 - **Accept:** `test_wrong_saved_password_prompts` (monkeypatch the prompt): a wrong `sera.key` plus a correct prompt answer → returns the right password and rewrites `sera.key`. A missing DB → no DB file created by `_get_master_password`.
 
 #### P0-6 First run: "New office" or "Join office" (T2, review T3)
-- **Files:** `main.py` start-up, new `ui/dialogs/first_run_dialog.py`, `sync_peer.py` (new action).
+- **Files:** `main.py` start-up, new `ui/dialogs/first_run_dialog.py`, `sera_sync/peer.py` (new action).
 - **When:** `master.db` does not exist in `APP_DIR`. Move salt generation (`main.py:189-190`) inside the "New office" branch.
 - **New office:**
   - Ask for a master password (min 8 chars, typed twice; `admin123` refused), create salt + DB, write `sera.key`.
@@ -313,7 +313,7 @@ Every WP ends with "Accept". Those are the tests/checks that must pass. New test
   - With the callback answering no, nothing is written on the joiner.
 
 #### P0-7 Authenticate legacy messages (T2, review **T3**)
-- **Files:** `sync_peer.py`.
+- **Files:** `sera_sync/peer.py`.
 - **Do:**
   - Every outgoing header gets `ts` (unix seconds) and `mac = HMAC-SHA256(auth_key, canonical_json(header without mac))`, where `auth_key = HMAC-SHA256(bytes.fromhex(hex_key), b"sera-sync-auth-v1")`. Pass the hex key into `SyncPeerService.__init__` as a new parameter.
   - The receiver rejects if the mac is missing or wrong (use `hmac.compare_digest`), or if `abs(now - ts) > 120`.
@@ -349,7 +349,7 @@ Every WP ends with "Accept". Those are the tests/checks that must pass. New test
 - **Accept:** unit test with the probe function monkeypatched. Owner checks manually on a real PC.
 
 #### P0-10 Discovery that reaches Wi-Fi and other subnets (T2)
-- **Files:** `sync_peer.py`, `ui/dialogs/sera_sync_dialog.py`, `requirements.txt` (add `ifaddr`, pure Python, used lazily).
+- **Files:** `sera_sync/peer.py`, `ui/dialogs/sera_sync_dialog.py`, `requirements.txt` (add `ifaddr`, pure Python, used lazily).
 - **Do:**
   1. The beacon sender sends to `255.255.255.255` **and** to each IPv4 adapter's directed broadcast address (from `ifaddr.get_adapters()`: `ip | ~netmask`). Skip `127.*` and `169.254.*`.
   2. **"Add PC by IP"** in the Sera Sync dialog stores addresses in the setting `sync_manual_peers` (JSON list). It is office-wide like every setting (D7), so each PC skips its own addresses in the list. Every 30 s the service sends a unicast beacon to each of them, and they answer with a unicast beacon back. So PCs on routed subnets see each other without broadcast.
@@ -469,7 +469,7 @@ Every WP ends with "Accept". Those are the tests/checks that must pass. New test
 
 ### Phase 2 — Devices, pairing, secure transport
 
-#### P2-1 Device identity (T2, review T3) — new `sync_identity.py`
+#### P2-1 Device identity (T2, review T3) — new `sera_sync/identity.py`
 - **Generate on first office-mode start:**
   - an EC P-256 key;
   - a self-signed X.509 cert (subject CN = device_id, 20-year validity, `BasicConstraints(ca=True, path_length=None)` critical, `KeyUsage(digital_signature, key_cert_sign)`).
@@ -478,7 +478,7 @@ Every WP ends with "Accept". Those are the tests/checks that must pass. New test
 - Provide `load_cert_chain_args() -> (certfile, keyfile, password)` for `ssl`.
 - **Accept:** generation is idempotent (the second call loads, doesn't regenerate), `device_id` is stable, and the key PEM is not loadable without the passphrase.
 
-#### P2-2 Office admin key and signed records (T3) — new `sync_admin.py`
+#### P2-2 Office admin key and signed records (T3) — new `sera_sync/admin.py`
 - Ed25519 key. Created with the office (and during P1-4 migration). Stored as `admin_key.dpapi` (admin PC) + `admin_key.recovery` (password-wrapped, AAD from P1-1). The public key goes into `office.json`.
 - **Signed record** = dict with `sig` = base64 Ed25519 signature over `canonical_json(record without "sig")` (canonical_json from P0-7).
 - **Record types:**
@@ -495,7 +495,7 @@ Every WP ends with "Accept". Those are the tests/checks that must pass. New test
   - a lower `rev` is ignored;
   - `claim_admin` with a wrong password fails and changes nothing.
 
-#### P2-3 Mutual-TLS transport (T3) — new `sync_transport.py`
+#### P2-3 Mutual-TLS transport (T3) — new `sera_sync/transport.py`
 - **Contexts:**
   - Server: `ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)`, `minimum_version = TLSVersion.TLSv1_3`, `load_cert_chain(*identity)`, `verify_mode = CERT_REQUIRED`, `load_verify_locations(cadata=<PEMs of all non-revoked members, including self>)`.
   - Client: `PROTOCOL_TLS_CLIENT`, TLS 1.3 minimum, `check_hostname = False`, `verify_mode = CERT_REQUIRED`, same `cadata`, own cert chain.
@@ -517,7 +517,7 @@ Every WP ends with "Accept". Those are the tests/checks that must pass. New test
   - a slow peer times out.
 - **Stop and ask** if OpenSSL rejects the self-signed CA-flag certs. Don't switch to `CERT_NONE` to make it work.
 
-#### P2-4 Pairing (T3) — new `sync_pairing.py`
+#### P2-4 Pairing (T3) — new `sera_sync/pairing.py`
 - **Dependency:** add `spake2` to `requirements.txt` (pure Python). Import lazily. It is bundled by PyInstaller, so it works offline.
 - **Admin side:**
   - "Add workstation" creates `code = f"{secrets.randbelow(10**6):06d}"` and shows it as `123 456`.
@@ -601,7 +601,7 @@ Because of F1, office PCs have diverged. Only the admin PC migrates (P1-4). Ever
   - (g) a node offline for a long time (compaction, P4-4) gets `NEED_SNAPSHOT` and still converges without losing its own unsent edits.
 - Tests (a)–(f) must exist and fail before P3-3 starts. They become the definition of done for P3-3…P3-5.
 
-#### P3-1 Classification registry `sync_schema.py` (T2, review T3)
+#### P3-1 Classification registry `sera_sync/schema.py` (T2, review T3)
 One declarative table. The implementer **verifies each row against the code** and reports any table or column not listed here, **stop and ask** for those.
 
 | Table | DB | Mode | Row key | FK columns → table |
@@ -634,7 +634,7 @@ One declarative table. The implementer **verifies each row against the code** an
   CREATE TRIGGER IF NOT EXISTS _gid_ai_<t> AFTER INSERT ON <t> WHEN NEW.gid IS NULL
   BEGIN UPDATE <t> SET gid = lower(hex(randomblob(16))) WHERE rowid = NEW.rowid; END;
   ```
-- **Seeded rows get deterministic gids** (F14): `gid = uuid.uuid5(SERA_NS, f"seed:{table}:{natural_key}").hex` for default staff slots, default MCL columns and services. `SERA_NS` is a fixed UUID constant in `sync_schema.py`. Update `_seed_default_data`, `_seed_from_ini` and the staff seeding at `database.py:829-833` to set them.
+- **Seeded rows get deterministic gids** (F14): `gid = uuid.uuid5(SERA_NS, f"seed:{table}:{natural_key}").hex` for default staff slots, default MCL columns and services. `SERA_NS` is a fixed UUID constant in `sera_sync/schema.py`. Update `_seed_default_data`, `_seed_from_ini` and the staff seeding at `database.py:829-833` to set them.
 - **Create in each DB file** (`master.db` and `rawPayload.db` each get their own set):
   ```sql
   _sync_meta(key TEXT PRIMARY KEY, value TEXT)            -- device_id, stream_id, next_seq, last_hlc, mode(off|shadow|live), schema_version
@@ -708,7 +708,7 @@ One declarative table. The implementer **verifies each row against the code** an
 4. Commit. Return the set of touched tables for UI refresh (P3-8).
 - **Accept:** P3-0 tests (b), (c), (d), (e), plus unit tests for each bullet above.
 
-#### P3-5 Session protocol and scheduler (T3) — new `sync_engine.py`
+#### P3-5 Session protocol and scheduler (T3) — new `sera_sync/engine.py`
 - **Session over P2-3:**
   1. Both sides send `HELLO {proto:3, schema_version, device_id, office_tag, vectors:{stream:max_seq}, members_rev, addresses:[...]}`.
      - Schema mismatch → `BYE{reason:"schema", mine, yours}`, and the panel shows "PC <name> needs updating".
@@ -760,7 +760,7 @@ One declarative table. The implementer **verifies each row against the code** an
 
 #### P3-7a Peer digest exchange for the convergence check (T2, review T3)
 Added in v1.8 (from the P3-7 review, §7). Today nothing collects peer replica digests, so the "replica digests equal" go-live criterion can't be measured.
-- **Frames** (in `sync_engine.py`, inside the existing mTLS session, members only):
+- **Frames** (in `sera_sync/engine.py`, inside the existing mTLS session, members only):
   - `digest_request {}` and `digest_reply {vectors, digest}`.
   - Both PCs advertise `digest: true` in HELLO. The exchange runs only when both did, so a peer on the P3-5/P3-7 build never sees an unknown frame. Check that `_check_hello` ignores the extra key on the old build; if it doesn't, stop and ask.
 - **When:** in mode `shadow` only, after the change exchange and before BYE, and only when the session left both PCs' vectors equal (for both streams). At most once per peer every 10 minutes.
@@ -809,7 +809,7 @@ Added in v1.8 (from the P3-8 review, §7).
 ### Phase 4 — Cleanup
 
 - **P4-1 (T2)** Remove:
-  - from `sync_peer.py`: the TCP server on 49157, `push_to`, `push_to_all`, `request_pull_from`, bootstrap quarantine, `inv_frames` (logic, setting, UI toggle, docs), Rev Score (`sync_revision` in beacons/UI), the pre-flight guard in `main.py`, `force_override`;
+  - from `sera_sync/peer.py`: the TCP server on 49157, `push_to`, `push_to_all`, `request_pull_from`, bootstrap quarantine, `inv_frames` (logic, setting, UI toggle, docs), Rev Score (`sync_revision` in beacons/UI), the pre-flight guard in `main.py`, `force_override`;
   - `PeerAuditLogManager` + `peer_logs/` (audit logs replicate now; move the old files to `backups/peer_logs-<ts>/`, don't delete);
   - the tracker/audit telemetry broadcasts.
 
@@ -867,13 +867,13 @@ Added in v1.8 (from the P3-8 review, §7).
 | Staff notice the new `B-12` token style (D8) | Mention it in the 3.0 release notes. Old tokens don't change. |
 | A PC still on the pre-P0-7 build can't push/pull to/from one already upgraded (it can't sign the request) | By design: this is what closes F9. Mitigation is procedural (§6 step 1: ship to every PC together, watch the activity log for "may need updating" until none remain) rather than a protocol fallback — accepting an unsigned request from "maybe just an old peer" would reopen F9 for an attacker who simply omits the mac. Phase 3's session protocol (P3-5) already gives real, safe cross-version handling for the long term: a `schema_version` mismatch in `HELLO` produces "PC \<name\> needs updating" instead of a silent drop, without weakening authentication. |
 | Restore on one PC removes clients created elsewhere after the backup (D9) | Admin-only, dry-run counts, typed confirmation, pre-restore backup (P4-3b). |
-| **Open, no WP (P3-7 review, 2026-09-25): the shadow convergence check can't compare PCs.** `sync_shadow.convergence_check` takes already-collected peer replica digests, but nothing collects them: the P3-5 session protocol has no frame for it. The 30-min timer and "Run now" (P3-8) run only the capture check. The go-live criterion "replica digests equal within 2 minutes of quiet" can't be measured, so P3-9 can't start. | **Must be done before P3-9.** Now WP **P3-7a** (v1.8): a `digest_request` / `digest_reply` exchange in `sync_engine.py` (mTLS, members only), run after a session leaves both vectors equal, feeding `run_shadow_checks(peer_digests=...)` and logged to `logs/sync_shadow.log`. |
+| **Open, no WP (P3-7 review, 2026-09-25): the shadow convergence check can't compare PCs.** `sync_shadow.convergence_check` takes already-collected peer replica digests, but nothing collects them: the P3-5 session protocol has no frame for it. The 30-min timer and "Run now" (P3-8) run only the capture check. The go-live criterion "replica digests equal within 2 minutes of quiet" can't be measured, so P3-9 can't start. | **Must be done before P3-9.** Now WP **P3-7a** (v1.8): a `digest_request` / `digest_reply` exchange in `sera_sync/engine.py` (mTLS, members only), run after a session leaves both vectors equal, feeding `run_shadow_checks(peer_digests=...)` and logged to `logs/sync_shadow.log`. |
 | **Open, no WP (P3-7 review): shadow mode can be re-enabled through mode `off`.** `enable_shadow_mode` refuses only while the mode is `shadow`. If the mode is set to `off` and shadow is enabled again, the new replica is built from the live DBs, whose `_sync_vector` already counts remote changes as received that only the old replica holds. No peer resends them, so the new replica permanently disagrees with the other PCs, and P3-9 would install it. No UI can do this today. | Now part of WP **P3-7b** (v1.8), together with the missing "turn on shadow mode" action and its start point: refuse when `shadow/replica_master.db` already exists (or when the live `_sync_vector` has any non-own origin), not only when the mode is `shadow`. The risk ends at P3-9 (shadow is never re-enabled after go-live). |
 | **Open, owner decision (P3-7 review): every office-mode PC serves full snapshots to any member at any time.** Since P3-7, the permanent 49159 server routes `{"t":"snapshot"}` to `sync_snapshot.handle_snapshot_session` on every PC (`sync_office.dispatch_session`). Before, only the admin PC served snapshots, and only while its "Add workstation" pairing window was open. Callers are mTLS-authenticated members, who already receive the same data through sync, so this is a larger attack surface rather than a new leak. | Owner to decide: keep it (P4-4's "returning member downloads a snapshot" may want any PC to serve one) and record that here, or limit serving to the admin PC while a pairing window is open, plus P4-4's `NEED_SNAPSHOT` case. |
 | **Open, no WP (P3-3 note, P3-7 review): the cost of sealing on the committing thread was never measured.** P3-3 left "to be measured in P3-7" for sealing on the calling thread (which can be the UI thread) in shadow/live mode. P3-7 didn't measure it, and in shadow mode each seal also runs `sync_shadow.mirror_own_changes_to_replica` (extra SQLCipher connections plus an `apply_batch` on the replica) on the same thread. | Measuring is now part of WP **P3-8a** (v1.8). The mirroring stops at P3-9 (it does nothing outside shadow mode); sealing on the committing thread continues in live mode. Measure UI-thread time per commit during the shadow week (e.g. a timing line in `logs/sync_shadow.log`) before P3-9. If it's noticeable, move the seal listener's work to a background thread. |
-| **Open, no WP (P3-8 review, 2026-09-25): "Use discarded value" can never restore anything.** `sync_apply.py` writes a `_sync_conflicts` row only when the row is deleted/tombstoned ("edit discarded by delete", "edit after delete discarded"; P3-4 log note 10). `sync_panel.use_discarded_value` is a plain `UPDATE`, so it always affects 0 rows for these conflicts (since the P3-8 fixes it leaves the conflict in place and says so). The panel's "use discarded value" action (§5 P3-8) therefore does nothing today. | Needs a WP (owner to assign; T3, it touches tombstones): re-create the row: remove the tombstone, re-insert with the original gid, translate wire-form FK gids in "edit after delete discarded" values and gid-form composite keys back to local ids (the `sync_apply._resolve_key` / FK translation machinery). The P3-8 review-fixes entry in §9 has the details. Until then, consider hiding the button for `sync_panel.DELETED_ROW_REASONS`. |
+| **Open, no WP (P3-8 review, 2026-09-25): "Use discarded value" can never restore anything.** `sera_sync/apply.py` writes a `_sync_conflicts` row only when the row is deleted/tombstoned ("edit discarded by delete", "edit after delete discarded"; P3-4 log note 10). `sync_panel.use_discarded_value` is a plain `UPDATE`, so it always affects 0 rows for these conflicts (since the P3-8 fixes it leaves the conflict in place and says so). The panel's "use discarded value" action (§5 P3-8) therefore does nothing today. | Needs a WP (owner to assign; T3, it touches tombstones): re-create the row: remove the tombstone, re-insert with the original gid, translate wire-form FK gids in "edit after delete discarded" values and gid-form composite keys back to local ids (the `sync_apply._resolve_key` / FK translation machinery). The P3-8 review-fixes entry in §9 has the details. Until then, consider hiding the button for `sync_panel.DELETED_ROW_REASONS`. |
 | **Open, spec contradiction (P3-8 review): ordinary same-field losses are not in the conflicts list.** The D7 settings row above says "the losing value shows in the conflicts list (P3-8)", and §5 P3-8 describes the list as field conflicts. But P3-4 writes no conflict row for an ordinary LWW loss (P3-4 log note 10: without version vectors a late older edit can't be told from a concurrent one). Two PCs changing the same setting or client field: the losing value is dropped with no record. | Owner to decide: accept it and correct the D7 row above, or give P3-4 a way to record LWW losses (e.g. log a conflict only when the losing edit's HLC is within N minutes of the winner's, or add per-column version vectors, T3). |
-| **Open, no WP (P3-8 review): the clock-drift panel warning doesn't exist.** The "Clock far off on one PC" row above cites a "panel warning (P3-3)". The engine emits a `clock_ahead` event (`sync_engine.py`, from `sync_apply`'s `clock_ahead` parking), but `main.py`'s `on_sync_engine_event` handles only `synced`, and no dialog shows it. A PC with a far-ahead clock gets its changes parked silently. | Now part of WP **P3-8a** (v1.8): handle `clock_ahead` in `on_sync_engine_event` and show "PC <name>'s clock is <n> minutes ahead" in the Sera Sync panel (same banner as "needs updating"), plus an activity-log line. |
+| **Open, no WP (P3-8 review): the clock-drift panel warning doesn't exist.** The "Clock far off on one PC" row above cites a "panel warning (P3-3)". The engine emits a `clock_ahead` event (`sera_sync/engine.py`, from `sync_apply`'s `clock_ahead` parking), but `main.py`'s `on_sync_engine_event` handles only `synced`, and no dialog shows it. A PC with a far-ahead clock gets its changes parked silently. | Now part of WP **P3-8a** (v1.8): handle `clock_ahead` in `on_sync_engine_event` and show "PC <name>'s clock is <n> minutes ahead" in the Sera Sync panel (same banner as "needs updating"), plus an activity-log line. |
 | **Open, no WP (P3-8 review): parked-change age is not shown anywhere.** P3-4 says changes parked for over 7 days "surface in the panel", and the P3-7 go-live criteria include "no parked changes older than 1 hour". The panel shows only a total count (`sync_panel.parked_count`), and nothing logs `_sync_parked.first_at`. The go-live criterion can't be checked. | **Must be done before P3-9.** Now part of WP **P3-8a** (v1.8), which also reads the replicas' `_sync_parked` in shadow mode (the live DBs' count is always 0 there): show the oldest parked change's age (and a warning past 7 days) in the panel, and log the oldest age with each shadow check in `logs/sync_shadow.log`. |
 | **Open, no WP (P3-8 review): small panel defects.** (a) "Run now" calls `run_shadow_checks` in any mode, while the 30-min timer runs only in `shadow`: in mode `off` it logs a "no baseline" failure, and after P3-9 it would log false capture-check mismatches. (b) The conflicts table is rebuilt every 3 s and the selection is by row position, so "Keep" can delete a different conflict if a new one arrives between selecting and clicking. (c) The "Last Successful Sync" column mixes the engine's local-time stamps with the address book's stored format. (d) The "Run now" thread emits `shadow_check_finished_signal` on the dialog even if it was closed meanwhile. | Now WP **P3-8b** (v1.8): enable "Run now" only in mode `shadow`; track the selected conflict by `(db, id)` and re-select it after refresh; format both stamps the same way; guard the emit (or run the check through `SeraApp`, not the dialog). |
 

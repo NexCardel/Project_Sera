@@ -1,5 +1,5 @@
 """
-sync_identity.py
+sera_sync/identity.py
 -----------------
 Per-device identity for Sera Sync v3 (blueprint §4, WP P2-1).
 

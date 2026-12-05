@@ -22,9 +22,9 @@ import pytest
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 
-import sync_backup  # noqa: E402
-import sync_capture  # noqa: E402
-import sync_restore  # noqa: E402
+from sera_sync import backup as sync_backup  # noqa: E402
+from sera_sync import capture as sync_capture  # noqa: E402
+from sera_sync import restore as sync_restore  # noqa: E402
 from tests.sync_harness import SyncHarness  # noqa: E402
 
 

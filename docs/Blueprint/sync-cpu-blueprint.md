@@ -37,7 +37,7 @@ touched, so the app will not go to zero.
 3. **No new dependency, no framework change.** The time goes into decrypting and reading
    database pages and into repeated work, not into Python being slow (see §6).
 4. **Follow [../sera-sync.md](../sera-sync.md)'s rules** for anything that writes to the databases.
-   New indexes use the create-if-missing pattern in `sera_db/schema.py` / `sync_tables.py`.
+   New indexes use the create-if-missing pattern in `sera_db/schema.py` / `sera_sync/tables.py`.
 5. **One part at a time, each measured** (Part E) before the next one starts.
 6. **Beacons are not trusted.** UDP beacons are unauthenticated, so a beacon may only *suggest*
    that work can be skipped or should happen sooner. It never decides what data is sent or
@@ -57,7 +57,7 @@ touched, so the app will not go to zero.
         └─ _store_peer_vectors (can fail on the same lock → stale view of the peer)
    every step opens and closes its own encrypted connection                    ── 18%
 
- every 5 s (legacy beacon, sync_peer.py)
+ every 5 s (legacy beacon, sera_sync/peer.py)
    └─ get_sync_metrics(): COUNT(*) over all of tracker_dump in the 294 MB DB   ── 17%
       cache cleared by every write, so it almost always runs again
 ```
@@ -68,7 +68,7 @@ Findings from the code that shape this plan:
   two PCs never run two sessions with each other at once. Duplicates come from the **mesh**: a
   change made on PC D reaches PC A through B and through C at the same time.
 - **Applies are already serialised inside the engine** (`_apply_locks` per DB,
-  [sync_engine.py:914](../../sync_engine.py)). The locks that fail are with the **other writers**:
+  [sera_sync/engine.py:914](../../sync_engine.py)). The locks that fail are with the **other writers**:
   the sealer, the UI and `_store_peer_vectors`, against a 5 s `BEGIN IMMEDIATE` timeout
   (`sync_apply.apply_changes`).
 - **The sender ignores what the receiver tells it.** Every `ack` carries the receiver's current
@@ -77,7 +77,7 @@ Findings from the code that shape this plan:
   and the only reader of the peer counts is the "Data Counts" column of the Sera Sync dialog
   (`ui/dialogs/sera_sync_dialog.py:1502`). The legacy v2 protocol itself was removed in P4-1.
 - **The change log already has the right index** for range reads per stream:
-  `UNIQUE(origin, origin_seq)` on `_sync_changes` ([sync_tables.py:213](../../sync_tables.py)).
+  `UNIQUE(origin, origin_seq)` on `_sync_changes` ([sera_sync/tables.py:213](../../sync_tables.py)).
 
 ---
 
@@ -189,7 +189,7 @@ transaction, `_seal_pending_in_transaction`). This turns most lock waits into or
 measured with C3 in place first; it may not be needed.
 
 **C5. Retry parked changes less often.** `retry_parked()` / `_load_parked_keys()` run after every
-batch ([sync_apply.py:1072](../../sync_apply.py)). Run them once per session that applied
+batch ([sera_sync/apply.py:1072](../../sync_apply.py)). Run them once per session that applied
 something, and only if anything is parked.
 
 **As built (2026-12-02), C1–C3 and C5; C4 not built (measure first):**

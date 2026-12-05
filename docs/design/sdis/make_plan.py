@@ -523,7 +523,7 @@ WPS = [
        " peer device id), check the SHA-256 (recv_file returns it), ack only the files whose hash matches."
        " Never log contents. STEP 2: sync_office.dispatch_session: add `elif t == 'sdis_push':` ->"
        " core.sdis.transfer.handle_push (lazy import). STEP 3: staff side trigger: find where the app"
-       " connects to the admin PC for sync (grep sync_engine.py for how it opens a client Session to a"
+       " connects to the admin PC for sync (grep sera_sync/engine.py for how it opens a client Session to a"
        " peer, and main.py for the sync engine's start and its timer); after each successful sync round,"
        " or at most every 15 minutes, in a background thread: list finished sdis_capture files (not"
        " today's open file), push them, and delete exactly the acked ones. On the admin PC itself the"
@@ -561,7 +561,7 @@ WPS = [
        " synced office tables. STEP 1: tables sdis_fields (gid, name, portal, section, spec_json, label,"
        " status, created_by, updated_at) and sdis_decisions (gid, signature, decision, label, updated_at):"
        " create them where the office tables are created (sera_db/schema.py; follow tracker_dump) and"
-       " register them for replication in sync_schema.py with _register(TableSpec(...)) exactly like"
+       " register them for replication in sera_sync/schema.py with _register(TableSpec(...)) exactly like"
        " tracker_dump; a sera_db mixin module sera_db/sdis.py with add/rename/retire/list functions (follow"
        " sera_db/tracker_dump.py and how database.py composes mixins). Run tests/test_sync_schema.py."
        " STEP 2: core/sdis/register.py: draft_spec(datapoint) uses core.sgt_i.miner.draft_field(label,"
@@ -580,7 +580,7 @@ WPS = [
        " field name stays. Tests: tests/test_sdis_register.py (draft a spec from a fake datapoint and"
        " load it through load_registry; rename keeps the field; empty table -> no file or empty file);"
        f" `{T} tests/test_sgt_*.py tests/test_sync_schema.py` and `{PY} tools/sgt_replay.py diff` with an"
-       " empty table -> no change. Note in the hand-off that main has uncommitted edits to sync_schema.py"
+       " empty table -> no change. Note in the hand-off that main has uncommitted edits to sera_sync/schema.py"
        " and sera_db/schema.py from other work, so the merge must be checked there."),
 
     wp("W4-5", 4, "sonnet", "L", ["W3-5", "W4-3", "W4-6"], "Part L: the Distill dialog + loading dialog + containers",
@@ -702,7 +702,7 @@ WPS = [
        " docs/design/sdis/sdis-regress-baseline.txt, explaining every difference. grep core/sdis for any print or"
        " log of a text/value (only counts allowed). Fix defects with tests. Write the merge-readiness note"
        " in section 11 of the blueprint (what is built, what changed for SGT, the files on main that will"
-       " conflict - sync_schema.py, sera_db/schema.py, main.py, unified_settings_dialog.py,"
+       " conflict - sera_sync/schema.py, sera_db/schema.py, main.py, unified_settings_dialog.py,"
        " tracker_dump_window.py have uncommitted edits on main - and the hands-on checks to run before"
        " merging).", kind="review"),
 ]

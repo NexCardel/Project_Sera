@@ -651,7 +651,7 @@ file that fails its own examples is **refused at load and the previous version k
     latching like SGT's profile (a `promote_longer` field may replace a value with a longer one).
 * **They must travel inside `tracker_dump`.** SRPF containers are a local cache rebuilt from
   `tracker_dump` (`re_resolve_all_tracker_dumps()` deletes and re-inserts them; the table is `local`
-  in `sync_schema.py`), so anything written only into the container is lost at the next rebuild and
+  in `sera_sync/schema.py`), so anything written only into the container is lost at the next rebuild and
   never reaches another PC. Therefore:
   * SGT puts the values in the payload JSON of the rows it writes for that client, under one key:
     `"sdis": {"portal": …, "portal_profile": {field: value}, "others": {field: value}, "at": …}`;
@@ -670,7 +670,7 @@ file that fails its own examples is **refused at load and the previous version k
 
 * **Source:** the login links the user already types in **service settings**
   (`ui/dialogs/service_manager_dialog.py` → `services.login_page_link`, `sera_db/mcl_services.py`;
-  the `services` table already replicates to every PC, `sync_schema.py`).
+  the `services` table already replicates to every PC, `sera_sync/schema.py`).
 * **Dissect:** `vsdc_scope.extract_host(link)` (parsed hostname, never a substring), then the
   **registered domain** = the host down to one label above its public suffix
   (`services.gst.gov.in` → `gst.gov.in`, `unifiedportal-mem.epfindia.gov.in` → `epfindia.gov.in`).

@@ -10,7 +10,7 @@ import os
 import sys
 import shutil
 
-import sync_schema
+from sera_sync import schema as sync_schema
 
 from sera_db.common import is_filed_dataset, payload_original_author, stamp_payload_original_author
 
@@ -463,7 +463,7 @@ class SchemaMixin:
             """)
             self._ensure_column(conn, "sdis_fields", "mcl_gid", "TEXT")
 
-            import sync_tables
+            from sera_sync import tables as sync_tables
             sync_tables.ensure_sync_infrastructure(conn, "raw", device_id=self._device_id)
             # rawPayload.db follows master.db's sync mode (P3-3 review): an auto-healed
             # (P0-8) or replaced rawPayload.db starts in 'off' and would stop capturing.
@@ -647,7 +647,7 @@ class SchemaMixin:
             # Seed default 6 canonical staff slots if fresh
             cur = conn.execute("SELECT COUNT(*) FROM staff_users")
             if cur.fetchone()[0] == 0:
-                import sync_schema
+                from sera_sync import schema as sync_schema
                 for i in range(1, 7):
                     sname = f"User {i}"
                     sgid = sync_schema.seed_gid("staff_users", sname)
@@ -716,7 +716,7 @@ class SchemaMixin:
                            AND LOWER(label) NOT LIKE '%pass%')
                 """)
 
-            import sync_tables
+            from sera_sync import tables as sync_tables
             sync_tables.ensure_sync_infrastructure(conn, "master", device_id=self._device_id)
             mode_row = conn.execute("SELECT value FROM _sync_meta WHERE key = 'mode'").fetchone()
             self._sync_mode = (mode_row[0] if mode_row else None) or "off"
@@ -753,7 +753,7 @@ class SchemaMixin:
             if "MCL_Columns" not in config:
                 return False
 
-            import sync_schema
+            from sera_sync import schema as sync_schema
             self._ensure_column(conn, "mcl_columns", "gid", "TEXT")
             self._ensure_column(conn, "services", "gid", "TEXT")
 
@@ -835,7 +835,7 @@ class SchemaMixin:
 
     def _seed_default_data(self, conn):
         """Seeds default MCL columns and Services for fresh database installations."""
-        import sync_schema
+        from sera_sync import schema as sync_schema
         self._ensure_column(conn, "mcl_columns", "gid", "TEXT")
         self._ensure_column(conn, "services", "gid", "TEXT")
         default_cols = [

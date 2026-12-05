@@ -1,5 +1,5 @@
 """
-sync_network_probe.py — Sera Sync v3, P0-9b: is this PC on a "Public" Windows
+sera_sync/network_probe.py — Sera Sync v3, P0-9b: is this PC on a "Public" Windows
 network profile?
 
 Windows Firewall blocks the LAN discovery broadcast (F10) on networks marked
@@ -7,7 +7,7 @@ Windows Firewall blocks the LAN discovery broadcast (F10) on networks marked
 changes firewall behaviour — it only detects the situation so the Sera Sync
 panel can tell the user how to fix it themselves (Settings > Network > set to
 Private). No PySide6 import (see docs/design/sera-sync-v3-blueprint.md §0 rule 7):
-UI wiring happens in sync_peer.py / ui/dialogs/sera_sync_dialog.py.
+UI wiring happens in sera_sync/peer.py / ui/dialogs/sera_sync_dialog.py.
 
 Primary path: the NetworkListManager COM object (comtypes, already a
 dependency). Fallback: `Get-NetConnectionProfile` via PowerShell, for the
@@ -159,7 +159,7 @@ class NetworkCategoryMonitor:
     Background poller: calls `probe` at start() and every `interval_seconds`
     afterwards, caching the latest result and (optionally) notifying a
     callback. Mirrors the threading pattern already used by
-    SyncPeerService._start_peer_reaper (sync_peer.py).
+    SyncPeerService._start_peer_reaper (sera_sync/peer.py).
     """
 
     def __init__(

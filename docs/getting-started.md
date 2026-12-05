@@ -48,7 +48,7 @@ master password (5 tries) or a `.serakit` recovery file.
 
 A PC that has an old `master.db` but no office key (an install from before Sera Sync v3) is offered
 **Rejoin office**: its old files are moved to `legacy/<timestamp>/`, it pairs and downloads the
-office snapshot, then it can salvage clients and captures only it had (`sync_rejoin.py`).
+office snapshot, then it can salvage clients and captures only it had (`sera_sync/rejoin.py`).
 
 **Admin Mode** is protected by an **Admin PIN**. The first time someone turns Admin Mode on, they
 create the PIN (stored as an Argon2 hash in the synced `app_settings.admin_pin_hash`, so it is the

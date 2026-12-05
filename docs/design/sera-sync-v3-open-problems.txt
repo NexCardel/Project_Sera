@@ -28,11 +28,11 @@ C1. The convergence check can't compare PCs
     What:   sync_shadow.convergence_check takes peer replica digests, but nothing
             collects them. The P3-5 session protocol has no frame for it. The 30-min
             timer and "Run now" run only the capture check.
-    Where:  sync_engine.py (no digest_request/digest_reply), sync_shadow.run_shadow_checks
+    Where:  sera_sync/engine.py (no digest_request/digest_reply), sync_shadow.run_shadow_checks
     Why:    "All PCs hold the same data" is the core function, and nothing can prove it.
             Go-live criterion "replica digests equal within 2 minutes of quiet" can't
             be measured.
-    Fix:    New WP (T2, review T3): digest_request/digest_reply in sync_engine.py over
+    Fix:    New WP (T2, review T3): digest_request/digest_reply in sera_sync/engine.py over
             mTLS, members only, run after a session leaves both vectors equal; feed
             run_shadow_checks(peer_digests=...); log to logs/sync_shadow.log.
     Source: §7 (P3-7 review), "Must be done before P3-9".
@@ -40,7 +40,7 @@ C1. The convergence check can't compare PCs
 C2. Parked-change age isn't shown or logged
     What:   The panel shows only a total parked count. Nothing reads
             _sync_parked.first_at.
-    Where:  sync_panel.py (parked_count), sync_shadow.py log
+    Where:  sera_sync/panel.py (parked_count), sera_sync/shadow.py log
     Why:    A change stuck in parking never reaches the data, so PCs diverge without
             anyone noticing. Go-live criterion "no parked changes older than 1 hour"
             can't be checked. P3-4 promised >7-day parked changes surface in the panel.

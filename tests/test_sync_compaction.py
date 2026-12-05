@@ -20,7 +20,7 @@ import pytest
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 
-import sync_compaction  # noqa: E402
+from sera_sync import compaction as sync_compaction  # noqa: E402
 from tests.sync_harness import SyncHarness  # noqa: E402
 
 
@@ -59,7 +59,7 @@ def _age(node, peer, days):
 def sync_compaction_conn(node):
     """Autocommit connection to the node's master.db (note_peer_seen runs its own transaction)."""
     import contextlib
-    import sync_capture
+    from sera_sync import capture as sync_capture
 
     @contextlib.contextmanager
     def cm():
@@ -284,7 +284,7 @@ def test_interrupted_catch_up_install_is_finished_at_the_next_start(cluster):
                                       n0.device_id, {})
 
     def crash_then_start(node):
-        import sync_shadow
+        from sera_sync import shadow as sync_shadow
         real = sync_shadow._replace_when_unlocked
         calls = []
 

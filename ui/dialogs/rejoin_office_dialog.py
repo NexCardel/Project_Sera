@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-import sync_rejoin
+from sera_sync import rejoin as sync_rejoin
 from ui.components.kit import MessageBox, Banner, Card, Checkbox, DialogFrame, FieldLabel, Input, SectionLabel
 from ui.utils.tokens import TOKENS
 
@@ -112,7 +112,7 @@ class RejoinOfficeDialog(QDialog):
         self.error.show()
 
     def _on_ok(self) -> None:
-        import sync_pairing
+        from sera_sync import pairing as sync_pairing
         host = self.host.text().strip()
         if not host:
             self.show_error("Enter the admin PC's address.")
@@ -252,8 +252,8 @@ def _progress(fname: str, received: int, size: int) -> None:
 def _run_wizard(app: Path) -> tuple[str | None, str | None]:
     """Steps 1–2. Returns (outcome, typed legacy password)."""
     import sera_keys
-    import sync_migrate
-    import sync_pairing
+    from sera_sync import migrate as sync_migrate
+    from sera_sync import pairing as sync_pairing
 
     saved_ok = sync_rejoin.saved_legacy_hex_key(app) is not None
     verify = None if saved_ok else (lambda pw: sync_migrate.check_legacy_password(app, pw))

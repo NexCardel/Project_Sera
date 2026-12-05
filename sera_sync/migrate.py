@@ -1,5 +1,5 @@
 """
-sync_migrate.py
+sera_sync/migrate.py
 ---------------
 P4-2: only ``check_legacy_password`` survives here, for the P2-8 rejoin/salvage importer
 (``ui/dialogs/rejoin_office_dialog.py``), which is the sole remaining reader of a PC's own

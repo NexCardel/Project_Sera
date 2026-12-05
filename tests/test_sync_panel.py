@@ -1,4 +1,4 @@
-"""Tests for Sera Sync v3 P3-8: sync_panel.py, the Sera Sync dialog panel's data helpers.
+"""Tests for Sera Sync v3 P3-8: sera_sync/panel.py, the Sera Sync dialog panel's data helpers.
 
 Accept (blueprint SS5 P3-8, panel bullet): pending outgoing count, parked count, the
 conflicts list, its "keep" / "use discarded value" resolution (written as a normal edit
@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-import sync_panel
+from sera_sync import panel as sync_panel
 from tests.test_sync_capture import PAN_A, PAN_B, PAN_C, _add_client, _gid, _make_db
 
 
@@ -164,10 +164,10 @@ def test_dismiss_conflict_removes_the_row_without_touching_data(db):
 
 # ---------------------------------------------------------------- use_discarded_value
 #
-# sync_apply.py only ever writes a _sync_conflicts row the instant it deletes/tombstones the
+# sera_sync/apply.py only ever writes a _sync_conflicts row the instant it deletes/tombstones the
 # row (P3-4 log note 10, DELETED_ROW_REASONS below) -- by the time anyone looks at the panel
 # the row is already gone, so use_discarded_value's UPDATE can never reach it for a conflict
-# sync_apply.py actually produces (P3-8 review). test_use_discarded_value_against_a_real_delete_conflict
+# sera_sync/apply.py actually produces (P3-8 review). test_use_discarded_value_against_a_real_delete_conflict
 # below exercises that real shape via sync_apply.apply_batch and expects False + the conflict
 # preserved. The "writes the field" test here is a defensive/generic check of the UPDATE logic
 # itself for a still-live row, a shape no current caller produces but the function still
@@ -240,14 +240,14 @@ def test_use_discarded_value_row_no_longer_exists_returns_false_and_keeps_the_co
 
 
 def test_use_discarded_value_against_a_real_delete_conflict(tmp_path):
-    """sync_apply.py's only two conflict-writing call sites both fire the instant the row is
+    """sera_sync/apply.py's only two conflict-writing call sites both fire the instant the row is
     deleted/tombstoned (P3-4 log note 10), so the conflict this produces always points at a
     row that's already gone by the time anything reads it back. Exercises that real shape
     end to end via sync_apply.apply_batch, rather than a hand-inserted conflict row."""
     import secrets
     import time
-    import sync_apply
-    from sync_capture import HLC
+    from sera_sync import apply as sync_apply
+    from sera_sync.capture import HLC
     from tests.test_sync_capture import PAN_A as _PAN, _add_client, _gid as _client_gid, _make_db
 
     node = _make_db(tmp_path / "node", mode="shadow")
@@ -260,7 +260,7 @@ def test_use_discarded_value_against_a_real_delete_conflict(tmp_path):
 
         # A remote delete for the same client, timestamped *before* the local edit above: a
         # delete always wins over an older edit, but a still-newer local edit than the delete
-        # is exactly what sync_apply.py records as a discarded conflict (its "newest > stamp"
+        # is exactly what sera_sync/apply.py records as a discarded conflict (its "newest > stamp"
         # check in _delete -- the conflict fires when the row's own clock is newer than the
         # delete it's losing to, not the other way around).
         past_hlc = str(HLC(int(time.time() * 1000) - 60_000, 0, "past-device"))

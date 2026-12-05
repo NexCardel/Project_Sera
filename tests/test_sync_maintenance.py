@@ -32,8 +32,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import sera_keys
-import sync_admin
-import sync_identity
+from sera_sync import admin as sync_admin
+from sera_sync import identity as sync_identity
 from database import SeraDatabase
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
@@ -43,8 +43,8 @@ from tests.sync_harness import SyncHarness, digest, open_db_conn
 
 
 def test_no_pyside6_in_sync_admin():
-    """Rule 7: sync_admin.py must not import PySide6."""
-    src = Path("sync_admin.py").read_text(encoding="utf-8")
+    """Rule 7: sera_sync/admin.py must not import PySide6."""
+    src = Path("sera_sync/admin.py").read_text(encoding="utf-8")
     tree = ast.parse(src)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -305,9 +305,9 @@ def test_debounced_serial_resequence_on_admin(tmp_path):
 
             changes = [{"tbl": "clients", "op": "upsert"}]
 
-            with patch("sync_apply.apply_batch", return_value=mock_res), \
-                 patch("sync_apply.run_raw_repoints"), \
-                 patch("sync_apply.retry_parked", return_value=MagicMock(tables=set(), unparked=0)):
+            with patch("sera_sync.apply.apply_batch", return_value=mock_res), \
+                 patch("sera_sync.apply.run_raw_repoints"), \
+                 patch("sera_sync.apply.retry_parked", return_value=MagicMock(tables=set(), unparked=0)):
                 admin.db.apply_changes("master", changes)
                 assert a_reseq.call_count == 1
                 assert not admin.db._resequence_pending
@@ -325,9 +325,9 @@ def test_debounced_serial_resequence_on_admin(tmp_path):
 
         # On joiner (non-admin), resequence is NEVER triggered by apply_changes
         with patch.object(joiner.db, "resequence_client_serial_numbers") as j_reseq:
-            with patch("sync_apply.apply_batch", return_value=mock_res), \
-                 patch("sync_apply.run_raw_repoints"), \
-                 patch("sync_apply.retry_parked", return_value=MagicMock(tables=set(), unparked=0)):
+            with patch("sera_sync.apply.apply_batch", return_value=mock_res), \
+                 patch("sera_sync.apply.run_raw_repoints"), \
+                 patch("sera_sync.apply.retry_parked", return_value=MagicMock(tables=set(), unparked=0)):
                 joiner.db.apply_changes("master", [{"tbl": "clients", "op": "upsert"}])
                 assert not j_reseq.called
 

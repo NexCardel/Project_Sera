@@ -14,9 +14,9 @@ import json
 import os
 from typing import Optional
 
-import sync_schema
+from sera_sync import schema as sync_schema
 
-# Every reason sync_apply.py currently writes to _sync_conflicts (P3-4 log note 10): both are
+# Every reason sera_sync/apply.py currently writes to _sync_conflicts (P3-4 log note 10): both are
 # written the instant a row is deleted/tombstoned, for the columns a losing concurrent edit
 # touched. By the time anyone looks at the panel, the row named in the conflict is gone --
 # "use discarded value" can't just UPDATE it back into existence (see that function's docstring
@@ -164,13 +164,13 @@ def use_discarded_value(conn, conflict_id: int) -> bool:
     UPDATE, the same as a person retyping the field -- the P3-3 capture triggers pick it up
     like any other edit and it replicates normally.
 
-    Every conflict sync_apply.py writes today (``DELETED_ROW_REASONS``) is recorded the instant
+    Every conflict sera_sync/apply.py writes today (``DELETED_ROW_REASONS``) is recorded the instant
     its row is deleted, so by the time this runs the row is already gone and the UPDATE can't
     reach it -- re-creating a deleted row (un-tombstoning it, re-inserting with the right gid,
     translating any wire-form gid values in FK columns back to local ids for composite keys)
     is real new scope, not a one-line fix, and isn't done here (P3-8 review, deviation). This
     still checks generically (rather than special-casing those two reasons) so it also does the
-    right thing for any future conflict type sync_apply.py might write against a row that's
+    right thing for any future conflict type sera_sync/apply.py might write against a row that's
     still live.
 
     Returns False (nothing changed, and the conflict is left in place -- NOT deleted, so a

@@ -331,7 +331,7 @@
   {
    "wp": "P3-1",
    "phase": 3,
-   "what": "Table / setting classification registry sync_schema.py",
+   "what": "Table / setting classification registry sera_sync/schema.py",
    "tier": "T2",
    "deps": [],
    "dep_note": "",

@@ -1,5 +1,5 @@
 """
-sync_snapshot.py
+sera_sync/snapshot.py
 ----------------
 Snapshot service and joiner install for Sera Sync v3 (blueprint §5, WP P2-6).
 
@@ -39,9 +39,9 @@ from typing import Callable, Iterator
 import sqlcipher3.dbapi2 as sqlite3
 
 import sera_keys
-import sync_identity
-import sync_transport
-from sync_transport import MemberSet, Session, SyncTransport, TransportError
+from sera_sync import identity as sync_identity
+from sera_sync import transport as sync_transport
+from sera_sync.transport import MemberSet, Session, SyncTransport, TransportError
 
 SYNC_PORT = 49159
 FRAME_SNAPSHOT = "snapshot"
@@ -497,7 +497,7 @@ def resume_join_snapshot(
     on_progress: Callable[[str, int, int], None] | None = None,
 ) -> list[str]:
     """Resume an interrupted join by reading pairing.json, validating records, and downloading the snapshot."""
-    import sync_admin
+    from sera_sync import admin as sync_admin
     app_dir = Path(app_dir)
     join_state_file = app_dir / "incoming" / JOIN_DIRNAME / PAIRING_STATE_FILE
     if not join_state_file.exists():

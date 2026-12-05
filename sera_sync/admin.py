@@ -1,5 +1,5 @@
 """
-sync_admin.py
+sera_sync/admin.py
 -------------
 Office admin key and admin-signed records for Sera Sync v3 (blueprint §4.2, WP P2-2).
 
@@ -81,7 +81,7 @@ class MembershipError(SyncAdminError):
 
 
 def _canonical_json(obj) -> bytes:
-    from sync_peer import canonical_json
+    from sera_sync.peer import canonical_json
     return canonical_json(obj)
 
 
@@ -770,7 +770,7 @@ def is_admin_pc(app_dir=None, conn=None, device_id: str | None = None) -> bool:
         return False
 
     if device_id is None:
-        import sync_identity
+        from sera_sync import identity as sync_identity
         device_id = sync_identity.load_device_id_cheap(app_dir)
 
     if conn is not None and device_id:
@@ -812,7 +812,7 @@ def get_token_letter(app_dir=None, conn=None, device_id: str | None = None) -> s
         return None
 
     if device_id is None:
-        import sync_identity
+        from sera_sync import identity as sync_identity
         device_id = sync_identity.load_device_id_cheap(app_dir)
 
     if not device_id:

@@ -501,7 +501,7 @@ class SeraSyncDialog(QDialog):
         if reply != QMessageBox.Yes:
             return
         from pathlib import Path
-        import sync_rejoin
+        from sera_sync import rejoin as sync_rejoin
         try:
             sync_rejoin.write_rejoin_request(Path(self.sync_service.db_path).parent, requested_by=self.actor)
         except OSError as e:
@@ -538,7 +538,7 @@ class SeraSyncDialog(QDialog):
 
     def _own_identity(self):
         """Returns ``(device_id, cert_pem)`` for this PC, or ``(None, None)`` if unavailable."""
-        import sync_identity
+        from sera_sync import identity as sync_identity
         identity = sync_identity.load_device_identity(self._app_dir())
         if identity is None:
             return None, None
@@ -577,8 +577,8 @@ class SeraSyncDialog(QDialog):
             return
         try:
             import datetime
-            import sync_admin
-            import sync_discovery
+            from sera_sync import admin as sync_admin
+            from sera_sync import discovery as sync_discovery
             admin_pubkey = self._office_admin_pubkey()
             if not admin_pubkey:
                 return
@@ -736,7 +736,7 @@ class SeraSyncDialog(QDialog):
     def _refresh_sync_status(self):
         if not getattr(self, "sync_status_group", None) or not self._panel_on(self.sync_status_group) or self.db is None:
             return
-        import sync_panel
+        from sera_sync import panel as sync_panel
         try:
             own_device_id, _ = self._own_identity()
             members = getattr(self, "_members_cache", []) or []
@@ -762,8 +762,8 @@ class SeraSyncDialog(QDialog):
 
             # Read parked stats from replica in shadow mode, or live DBs in live mode (P3-8a)
             if mode == "shadow":
-                import sync_capture
-                import sync_shadow
+                from sera_sync import capture as sync_capture
+                from sera_sync import shadow as sync_shadow
                 replica_master, replica_raw = sync_shadow.replica_paths(self._app_dir())
                 rep_conns = []
                 if replica_master.exists():
@@ -837,7 +837,7 @@ class SeraSyncDialog(QDialog):
         self.conflicts_table.setRowCount(len(conflicts))
         restore_row = None
         for row, c in enumerate(conflicts):
-            # Every conflict sync_apply.py writes today has kept=None (the delete that won
+            # Every conflict sera_sync/apply.py writes today has kept=None (the delete that won
             # left nothing) -- show that plainly instead of the literal text "None".
             kept_text = "(deleted)" if c["kept"] is None else str(c["kept"])
             self.conflicts_table.setItem(row, 0, QTableWidgetItem(c["table"]))
@@ -865,7 +865,7 @@ class SeraSyncDialog(QDialog):
     # ------------------------------------------------------------------
 
     def _refresh_shadow_mode_row(self):
-        import sync_shadow
+        from sera_sync import shadow as sync_shadow
         try:
             st = sync_shadow.shadow_status(self.db, self._app_dir())
         except Exception as exc:
@@ -922,7 +922,7 @@ class SeraSyncDialog(QDialog):
     def _on_start_shadow_mode(self):
         if self.db is None:
             return
-        import sync_shadow
+        from sera_sync import shadow as sync_shadow
         own_device_id, _ = self._own_identity()
         try:
             admin_id = sync_shadow.admin_device_id(self.db, self._app_dir())
@@ -1013,7 +1013,7 @@ class SeraSyncDialog(QDialog):
         return "\n".join(lines)
 
     def _on_shadow_start_downloaded(self, plan, error: str):
-        import sync_shadow
+        from sera_sync import shadow as sync_shadow
         self._shadow_start_busy = False
         if plan is None:
             self.shell_alert_or_status(f"Shadow mode download failed: {error}")
@@ -1058,7 +1058,7 @@ class SeraSyncDialog(QDialog):
             return
         if not self._confirm_admin_pin():
             return
-        import sync_shadow
+        from sera_sync import shadow as sync_shadow
         try:
             renamed = sync_shadow.reset_shadow_mode(self.db, self._app_dir())
         except Exception as exc:
@@ -1074,7 +1074,7 @@ class SeraSyncDialog(QDialog):
     def _on_go_live(self):
         if self.db is None:
             return
-        import sync_shadow
+        from sera_sync import shadow as sync_shadow
         try:
             day = sync_shadow.shadow_status(self.db, self._app_dir()).get("day")
         except Exception:
@@ -1158,7 +1158,7 @@ class SeraSyncDialog(QDialog):
         conflict = self._selected_conflict()
         if conflict is None or self.db is None:
             return
-        import sync_panel
+        from sera_sync import panel as sync_panel
         with self._conflict_db_connect(conflict["db"]) as conn:
             sync_panel.dismiss_conflict(conn, conflict["id"])
         self._refresh_sync_status()
@@ -1167,7 +1167,7 @@ class SeraSyncDialog(QDialog):
         conflict = self._selected_conflict()
         if conflict is None or self.db is None:
             return
-        import sync_panel
+        from sera_sync import panel as sync_panel
         with self._conflict_db_connect(conflict["db"]) as conn:
             applied = sync_panel.use_discarded_value(conn, conflict["id"])
         if not applied:
@@ -1200,7 +1200,7 @@ class SeraSyncDialog(QDialog):
         db = self.db
 
         def _run():
-            import sync_shadow
+            from sera_sync import shadow as sync_shadow
             try:
                 sync_shadow.run_shadow_checks(db, app_dir)
             except Exception as exc:
@@ -1227,7 +1227,7 @@ class SeraSyncDialog(QDialog):
             show_message(self, "Add Workstation", "This PC's device identity could not be read.", "warning")
             return
 
-        import sync_office
+        from sera_sync import office as sync_office
         session = sync_office.AddWorkstationSession(
             self._app_dir(), self._open_db_conn, own_device_id, own_cert_pem,
             on_joined=lambda record: self.workstation_joined_signal.emit(record),
@@ -1324,7 +1324,7 @@ class SeraSyncDialog(QDialog):
         if reply != QMessageBox.Yes:
             return
         try:
-            import sync_admin
+            from sera_sync import admin as sync_admin
             with self.db._connect() as conn:
                 sync_admin.revoke_member(self._app_dir(), conn, own_device_id, member.get("device_id"))
         except Exception as exc:
@@ -1345,7 +1345,7 @@ class SeraSyncDialog(QDialog):
             return
         own_device_id, _ = self._own_identity()
         try:
-            import sync_admin
+            from sera_sync import admin as sync_admin
             with self.db._connect() as conn:
                 sync_admin.rename_member(self._app_dir(), conn, own_device_id, member.get("device_id"), new_name)
         except Exception as exc:
@@ -1375,7 +1375,7 @@ class SeraSyncDialog(QDialog):
         if reply != QMessageBox.Yes:
             return
         try:
-            import sync_admin
+            from sera_sync import admin as sync_admin
             with self.db._connect() as conn:
                 sync_admin.hand_over_admin(self._app_dir(), conn, own_device_id, member.get("device_id"))
                 sync_admin.reconcile_admin_key(self._app_dir(), conn, own_device_id)
@@ -1394,7 +1394,7 @@ class SeraSyncDialog(QDialog):
             MessageBox.warning(self, "Become Admin", "This PC's device identity could not be read.")
             return
         try:
-            import sync_admin
+            from sera_sync import admin as sync_admin
             with self.db._connect() as conn:
                 sync_admin.claim_admin(self._app_dir(), conn, pwd, own_device_id)
         except Exception as exc:

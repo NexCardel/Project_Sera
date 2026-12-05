@@ -24,10 +24,10 @@ import pytest
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 
-import sync_capture  # noqa: E402
-import sync_office  # noqa: E402
-import sync_shadow  # noqa: E402
-import sync_snapshot  # noqa: E402
+from sera_sync import capture as sync_capture  # noqa: E402
+from sera_sync import office as sync_office  # noqa: E402
+from sera_sync import shadow as sync_shadow  # noqa: E402
+from sera_sync import snapshot as sync_snapshot  # noqa: E402
 from tests.sync_harness import SyncHarness  # noqa: E402
 
 
@@ -300,7 +300,7 @@ def test_reset_refused_while_go_live_is_staged(cluster):
 def test_failed_staging_restores_shadow_mode_and_stages_nothing(cluster, monkeypatch):
     h = _shadow_cluster(cluster, 2)
     b = h.nodes[1]
-    import sync_backup
+    from sera_sync import backup as sync_backup
 
     def boom(*a, **k):
         raise OSError("disk full (simulated)")
@@ -500,7 +500,7 @@ def test_install_waits_while_the_old_process_still_holds_a_file(cluster, monkeyp
     sync_shadow.stage_go_live(b.db, b.app_dir)
     b.db.set_seal_listener(None)
     b._db = None
-    import sync_shadow as ss
+    from sera_sync import shadow as ss
     real_replace = ss.os.replace
     locked = {"n": 0}
 
@@ -524,7 +524,7 @@ def test_install_still_locked_after_the_wait_is_put_back(cluster, monkeypatch):
     b.db.set_seal_listener(None)
     b._db = None
     before = _live_file_digest(b)
-    import sync_shadow as ss
+    from sera_sync import shadow as ss
     real_replace = ss.os.replace
 
     def always_locked(src, dst):
@@ -587,7 +587,7 @@ def test_crash_after_the_files_moved_is_finished_at_the_next_start(cluster, monk
     sync_shadow.stage_go_live(b.db, b.app_dir)
     b.db.set_seal_listener(None)
     b._db = None
-    import sync_shadow as ss
+    from sera_sync import shadow as ss
     real = ss._finish_go_live
     monkeypatch.setattr(ss, "_finish_go_live", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt()))
     with pytest.raises(KeyboardInterrupt):
@@ -608,7 +608,7 @@ def test_crash_halfway_through_the_moves_is_put_back_at_the_next_start(cluster, 
     b._db = None
     live_before = _live_file_digest(b)
     import os as _os
-    import sync_shadow as ss
+    from sera_sync import shadow as ss
     real_replace = _os.replace
     calls = {"n": 0}
 

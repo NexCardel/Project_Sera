@@ -1,5 +1,5 @@
 """
-sync_pairing.py
+sera_sync/pairing.py
 ---------------
 Pairing a new PC with the office using a 6-digit code (blueprint §4.3, WP P2-4).
 
@@ -353,7 +353,7 @@ class PairingWindow:
             return self._close_reason
 
     def _check_admin(self) -> None:
-        import sync_admin
+        from sera_sync import admin as sync_admin
         office = sera_keys.load_office(self.app_dir)
         if office is None:
             raise sera_keys.KeyUnavailable("no office key on this PC")
@@ -546,7 +546,7 @@ class PairingWindow:
 
     def _admit(self, chan: _Channel, keys: _Keys, cert_pem: str, name: str, ip: str) -> str:
         """Sign the joiner's member record and send the office keys. Returns the close reason."""
-        import sync_admin
+        from sera_sync import admin as sync_admin
         try:
             name = _check_name(name)
             sync_admin.device_id_from_cert_pem(cert_pem)
@@ -660,7 +660,7 @@ def _check_wrap_blob(blob) -> dict:
 
 def _check_welcome(payload: dict, identity, host: str) -> _Welcome:
     """Validate everything the admin sent before anything is written."""
-    import sync_admin
+    from sera_sync import admin as sync_admin
     if not isinstance(payload, dict):
         raise PairingProtocolError("bad welcome")
     o = payload.get("office")
@@ -723,7 +723,7 @@ def _check_welcome(payload: dict, identity, host: str) -> _Welcome:
 
 def _install(app_dir: Path, w: _Welcome, conn) -> None:
     """Write what pairing delivered. office.json is written last: it switches the PC to office mode."""
-    import sync_admin
+    from sera_sync import admin as sync_admin
     kdir = sera_keys.keys_dir(app_dir)
     kdir.mkdir(parents=True, exist_ok=True)
     if (kdir / sera_keys.OFFICE_FILE).exists():
@@ -769,7 +769,7 @@ def join_office(app_dir, host: str, code, device_name: str, *, port: int = PAIRI
     Raises ``WrongCode``, ``PairingBusy``, ``JoinRefused``, ``PairingProtocolError`` or
     ``PairingError``; on any error nothing of the office is written.
     """
-    import sync_identity
+    from sera_sync import identity as sync_identity
     code = normalize_code(code)
     device_name = _check_name(device_name)
     app_dir = Path(app_dir)

@@ -1,7 +1,7 @@
 import time
 import unittest
 
-from sync_network_probe import (
+from sera_sync.network_probe import (
     NetworkCategoryMonitor,
     probe_network_category,
     _query_categories_powershell,
@@ -10,7 +10,7 @@ from sync_network_probe import (
 
 class TestProbeNetworkCategory(unittest.TestCase):
     def test_public_category_from_comtypes(self):
-        import sync_network_probe as mod
+        from sera_sync import network_probe as mod
         orig = mod._query_categories_comtypes
         mod._query_categories_comtypes = lambda: ["private", "public"]
         try:
@@ -23,7 +23,7 @@ class TestProbeNetworkCategory(unittest.TestCase):
         self.assertEqual(result["categories"], ["private", "public"])
 
     def test_private_only_is_not_public(self):
-        import sync_network_probe as mod
+        from sera_sync import network_probe as mod
         orig = mod._query_categories_comtypes
         mod._query_categories_comtypes = lambda: ["private", "domain"]
         try:
@@ -34,7 +34,7 @@ class TestProbeNetworkCategory(unittest.TestCase):
         self.assertEqual(result["method"], "comtypes")
 
     def test_falls_back_to_powershell_when_comtypes_fails(self):
-        import sync_network_probe as mod
+        from sera_sync import network_probe as mod
         orig_com = mod._query_categories_comtypes
         orig_ps = mod._query_categories_powershell
 
@@ -52,7 +52,7 @@ class TestProbeNetworkCategory(unittest.TestCase):
         self.assertEqual(result["method"], "powershell")
 
     def test_both_probes_fail_is_not_public_but_reports_error(self):
-        import sync_network_probe as mod
+        from sera_sync import network_probe as mod
         orig_com = mod._query_categories_comtypes
         orig_ps = mod._query_categories_powershell
 
@@ -75,7 +75,7 @@ class TestProbeNetworkCategory(unittest.TestCase):
         self.assertIn("no powershell", result["error"])
 
     def test_powershell_json_parsing_single_object(self):
-        import sync_network_probe as mod
+        from sera_sync import network_probe as mod
         import subprocess
 
         class FakeProc:

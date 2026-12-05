@@ -19,7 +19,7 @@ deleted from the old `docs/` (list at the bottom; all recoverable from git histo
 |----------|---------|-------|
 | `operations-sync.md` | Design reference | Operator's guide to Sera Sync v3 (recovery kit, hand over / become admin, token letters per PC). Complements [sera-sync.md](sera-sync.md). |
 | `sera-sync-v3-blueprint.md` | Design reference + tool data | Cited throughout `sync_*.py`; `tests/test_sync_v3_tracker.py` copies it. |
-| `sera-sync-v3-plan.json`, `-status.csv`, `-checks.csv`, `-agents.xlsx`, `-open-problems.txt` | Tool data / cited | `tools/sync_v3_tracker.py`, `build_sync_v3_tracker.py`, `sync_shadow.py`, tests. |
+| `sera-sync-v3-plan.json`, `-status.csv`, `-checks.csv`, `-agents.xlsx`, `-open-problems.txt` | Tool data / cited | `tools/sync_v3_tracker.py`, `build_sync_v3_tracker.py`, `sera_sync/shadow.py`, tests. |
 | `sgt-blueprint.md` | Design reference | SGT's founding design and §14 (SGT-I). Shadow mode and SGT-I have since been removed. |
 | `sgt-never-miss-blueprint.md`, `sgt_never_miss/` | Design reference + tool data | Reader v2, lanes, change gate. |
 | `ucw/ucw-plan.md` | Design reference | The capture worker process. |

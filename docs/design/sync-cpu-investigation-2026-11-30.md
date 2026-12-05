@@ -63,12 +63,12 @@ left **7,113 samples where the app was working** (on CPU or reading disk).
 
 | Share | Where | What it does |
 |---:|---|---|
-| **19.4%** | `SyncEngine._next_batch` — [sync_engine.py:841](../sync_engine.py#L841) | Per peer session, per DB: walks `_sync_changes` in HLC order to find what the peer lacks |
-| **18.5%** | `sync_capture._open` — [sync_capture.py:326](../sync_capture.py#L326), `SyncEngine._conn` — [sync_engine.py:310](../sync_engine.py#L310), `SeraDatabase._connect` — [database.py:129](../database.py#L129) | Opens a **new SQLCipher connection for almost every query** (key, WAL pragma, schema load, cold page cache) |
+| **19.4%** | `SyncEngine._next_batch` — [sera_sync/engine.py:841](../sync_engine.py#L841) | Per peer session, per DB: walks `_sync_changes` in HLC order to find what the peer lacks |
+| **18.5%** | `sync_capture._open` — [sera_sync/capture.py:326](../sync_capture.py#L326), `SyncEngine._conn` — [sera_sync/engine.py:310](../sync_engine.py#L310), `SeraDatabase._connect` — [database.py:129](../database.py#L129) | Opens a **new SQLCipher connection for almost every query** (key, WAL pragma, schema load, cold page cache) |
 | **16.9%** | `SeraDatabase.get_sync_metrics` — [database.py:430](../database.py#L430) (query at [:467](../database.py#L467)) | Beacon metrics: counts every `tracker_dump` row in `rawPayload.db` (see §4) |
 | 10.1% | VSDC capture (window enumeration, router tick) | Normal background capture work |
-| 6.6% | `apply_batch` / `_Applier.run` — [sync_apply.py:1007](../sync_apply.py#L1007) | Applying received batches, mostly ones it has already seen |
-| 5.3% | `SyncEngine._check_stalls` — [sync_engine.py:1093](../sync_engine.py#L1093) | `GROUP BY origin` over `_sync_changes` in both DBs, after every round and every session that received data |
+| 6.6% | `apply_batch` / `_Applier.run` — [sera_sync/apply.py:1007](../sync_apply.py#L1007) | Applying received batches, mostly ones it has already seen |
+| 5.3% | `SyncEngine._check_stalls` — [sera_sync/engine.py:1093](../sync_engine.py#L1093) | `GROUP BY origin` over `_sync_changes` in both DBs, after every round and every session that received data |
 | 3.6% | Qt main thread | UI, fine |
 | ~10% | other (TLS handshakes, discovery, own_vectors, sealer, …) | |
 
@@ -84,7 +84,7 @@ pages, which matches the 10–48 MB/s disk reads.
 
 ### 4.1 The beacon re-reads all of `rawPayload.db` every few seconds (new finding)
 
-`sync-beacon-sender` runs every `BEACON_INTERVAL_SEC = 5` ([sync_peer.py:49](../sync_peer.py#L49)) and
+`sync-beacon-sender` runs every `BEACON_INTERVAL_SEC = 5` ([sera_sync/peer.py:49](../sync_peer.py#L49)) and
 calls `get_sync_metrics()`, which runs:
 
 ```sql
@@ -112,7 +112,7 @@ cache that is thrown away with each connection.
 
 ### 4.3 `_next_batch` scans the whole change log for every peer
 
-The query in [sync_engine.py:841](../sync_engine.py#L841) joins `_sync_changes` against
+The query in [sera_sync/engine.py:841](../sync_engine.py#L841) joins `_sync_changes` against
 `json_each(<peer vectors>)`. Its filter `origin_seq > COALESCE(v.value, 0)` can't use an index, so
 for a peer that is already up to date it still walks the full `ix_sync_changes_hlc` index (both
 DBs) and evaluates the JSON join for every row. Sessions run every ~20 s per peer, plus extra ones
@@ -128,7 +128,7 @@ triggered by "pokes" (the nudges PCs send each other after a change), across 4 p
   round.
 - `_store_peer_vectors` fails the same way, so this PC's record of what each peer holds goes stale.
 - Every batch also re-runs `retry_parked()` and `_load_parked_keys()` twice
-  ([sync_apply.py:1072](../sync_apply.py#L1072)), and every session that received data re-runs
+  ([sera_sync/apply.py:1072](../sync_apply.py#L1072)), and every session that received data re-runs
   `_check_stalls()`.
 
 Result: the same ~700 changes keep moving between the PCs, and each round pays for 4.2 and 4.3

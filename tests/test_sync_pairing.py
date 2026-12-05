@@ -1,4 +1,4 @@
-"""Tests for sync_pairing.py (Sera Sync v3, WP P2-4): pairing with a 6-digit code (SPAKE2).
+"""Tests for sera_sync/pairing.py (Sera Sync v3, WP P2-4): pairing with a 6-digit code (SPAKE2).
 
 Everything runs on 127.0.0.1 with PCs under pytest's tmp_path; the real data folder is
 never touched (§0 rule 2). Membership is stored with a plain sqlite3 connection (the table
@@ -20,14 +20,14 @@ from pathlib import Path
 import pytest
 
 import sera_keys
-import sync_admin
-import sync_identity
+from sera_sync import admin as sync_admin
+from sera_sync import identity as sync_identity
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 pytestmark = windows_only
 
-import sync_pairing  # noqa: E402
-from sync_pairing import PairingBusy, PairingError, PairingWindow, WrongCode, join_office  # noqa: E402
+from sera_sync import pairing as sync_pairing  # noqa: E402
+from sera_sync.pairing import PairingBusy, PairingError, PairingWindow, WrongCode, join_office  # noqa: E402
 
 MASTER_PW = "OfficeMaster#2026"
 _HEADER = struct.Struct(">I")
@@ -662,9 +662,12 @@ def test_no_pyside6_or_top_level_heavy_imports():
             top.update(a.name.split(".")[0] for a in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module:
             top.add(node.module.split(".")[0])
+    top |= {"sync_" + a.name for n in tree.body if isinstance(n, ast.ImportFrom) and n.module == "sera_sync" for a in n.names}
+    top |= {"sync_" + n.module.split(".")[1] for n in tree.body
+            if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("sera_sync.")}
     assert not top & {"spake2", "cryptography", "sync_identity", "sync_admin"}
 
 
 def test_spake2_in_requirements():
-    req = (Path(sync_pairing.__file__).parent / "requirements.txt").read_text(encoding="utf-8")
+    req = (Path(sync_pairing.__file__).parents[1] / "requirements.txt").read_text(encoding="utf-8")
     assert any(line.strip().lower().startswith("spake2") for line in req.splitlines())

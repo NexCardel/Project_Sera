@@ -14,9 +14,9 @@ import time
 
 import pytest
 
-import sync_discovery
-import sync_engine
-from sync_discovery import DiscoveryService, encode_beacon, make_beacon_payload, parse_beacon
+from sera_sync import discovery as sync_discovery
+from sera_sync import engine as sync_engine
+from sera_sync.discovery import DiscoveryService, encode_beacon, make_beacon_payload, parse_beacon
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 

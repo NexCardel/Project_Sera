@@ -424,7 +424,7 @@ and the heartbeat line stay.
 
 The record is written once a minute as an `app_settings` row: key `capture_health:<device_id>`,
 value = the JSON of `CaptureHealth` (under 1 KB). `app_settings` is already replicated LWW by key
-(`sync_schema.py:140`), so every PC sees every PC's record with no schema change (D10; the
+(`sera_sync/schema.py:140`), so every PC sees every PC's record with no schema change (D10; the
 alternative, a dedicated replicated table, is listed there). Rules: the value holds no client
 data (checked by a test that scans it for PAN, GSTIN and ARN shapes); the write goes through the
 main thread's capture queue like a row, never from the capture thread directly.
@@ -1001,7 +1001,7 @@ calls `self.db.set_setting(f"capture_health:{device_id}", json)` through the cap
 path); `build_tools/updater/sera_update_agent.ps1` (`mandatory` copied into `pending.json`);
 `ui/dialogs/unified_settings_dialog.py` ("Capture health" panel, section 7.2); new
 `core/sgt/sgt_digest.py` (section 7.3) and its HUD/log hook in `SgtShadow._daily_health_check`;
-`sync_schema.py` unchanged (D10 default).
+`sera_sync/schema.py` unchanged (D10 default).
 
 **Edge cases:** device ids differ from device names (use `sync_identity` device id for the key,
 `device_name()` in the record); a PC that was renamed; settings keys of a PC removed from the

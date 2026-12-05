@@ -1,12 +1,12 @@
 """
-sync_peer.py
+sera_sync/peer.py
 ------------
 Built-in LAN discovery + join for Sera Sync.
 
 Discovery:
   - UDP broadcast beacon on BEACON_PORT for peer discovery (every ~5s).
   - Each instance also listens on BEACON_PORT and keeps a live peer table.
-  - Sera Sync v3 (sync_engine.py etc.) shares this beacon socket for its own
+  - Sera Sync v3 (sera_sync/engine.py etc.) shares this beacon socket for its own
     discovery via `on_v3_beacon` instead of binding a second listener.
 
 TCP server on `sync_port`:
@@ -41,7 +41,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Optional, Callable
 
-from sync_network_probe import NetworkCategoryMonitor
+from sera_sync.network_probe import NetworkCategoryMonitor
 
 
 BEACON_PORT = 49156

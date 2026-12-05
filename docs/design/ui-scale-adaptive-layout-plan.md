@@ -37,7 +37,7 @@ Order: A works out the scale, and B then measures the width that's left in logic
 Guardrails:
 - Scale is clamped to **0.80–1.00** (manual override may go up to 1.25). Below 0.80 text is too small;
   let compact layout take over instead.
-- A is never stored in `app_settings`: that table **is synced** (`sync_schema.py:140`), and a scale value
+- A is never stored in `app_settings`: that table **is synced** (`sera_sync/schema.py:140`), and a scale value
   would spread to every PC. Store it per PC in `QSettings("AmanAssociates", "ProjectSera")`
   (HKCU registry; already used in `ui/windows/search_window.py:542`). `QSettings` with explicit
   org/app names works before `QApplication` exists.

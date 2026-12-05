@@ -348,7 +348,7 @@ def verify_against_live_schema(conn: sqlite3.Connection, db: str) -> None:
     unknown = live - known
     if unknown:
         raise AssertionError(
-            f"sync_schema.py does not classify these {db} tables, found live "
+            f"sera_sync/schema.py does not classify these {db} tables, found live "
             f"in the schema: {sorted(unknown)}. Per blueprint §5 P3-1, stop "
             f"and ask the owner before adding them to the registry."
         )
@@ -369,6 +369,6 @@ def verify_against_live_schema(conn: sqlite3.Connection, db: str) -> None:
                              f"(has {sorted(live_cols)})")
     if problems:
         raise AssertionError(
-            "sync_schema.py references columns that don't exist in the live "
+            "sera_sync/schema.py references columns that don't exist in the live "
             "schema: " + "; ".join(problems)
         )

@@ -91,7 +91,7 @@ with `watch_*_worker.bat`. They are development machinery, not part of the app.
    retried, statuses only climb.
 5. **No Qt in sync, keys or capture-worker modules.**
 6. **Never delete data in a migration** — move it aside.
-7. **Every replicated table is registered** in `sync_schema.py`.
+7. **Every replicated table is registered** in `sera_sync/schema.py`.
 8. Explain "why" in module docstrings — most modules start with a docstring describing the decision
    and the incident that led to it. Keep that habit.
 

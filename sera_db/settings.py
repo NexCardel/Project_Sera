@@ -6,7 +6,7 @@ Split out of database.py; methods are unchanged. Mixed into SeraDatabase.
 
 import re
 
-import sync_schema
+from sera_sync import schema as sync_schema
 
 
 class SettingsMixin:

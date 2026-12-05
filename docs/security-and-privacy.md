@@ -5,8 +5,8 @@
 | Key | What it protects | Where it lives | Module |
 |-----|------------------|----------------|--------|
 | **Office data key (DEK)** — 32 random bytes | Both databases, on every PC (`PRAGMA key = "x'<hex>'"`) | `keys\office_key.dpapi` (Windows DPAPI, CurrentUser) so start-up needs no password; `keys\office_key.recovery` = the DEK wrapped with the **master password** (Argon2id → AES-256-GCM) | `sera_keys.py` |
-| **Office admin key** — Ed25519 | Signs membership records, admin-only sync changes (`staff_users`, restores) | `keys\admin_key.dpapi` on the admin PC; `keys\admin_key.recovery` (master-password wrapped) is copied to every member, so any PC can become admin with the master password | `sync_admin.py` |
-| **Device identity** — EC P-256 key + self-signed X.509 certificate (CN = device id) | Mutual TLS between PCs | `keys\device_cert.pem`, `keys\device_key.pem` (encrypted with a random passphrase kept in `device_key.pass.dpapi`; never the master password) | `sync_identity.py` |
+| **Office admin key** — Ed25519 | Signs membership records, admin-only sync changes (`staff_users`, restores) | `keys\admin_key.dpapi` on the admin PC; `keys\admin_key.recovery` (master-password wrapped) is copied to every member, so any PC can become admin with the master password | `sera_sync/admin.py` |
+| **Device identity** — EC P-256 key + self-signed X.509 certificate (CN = device id) | Mutual TLS between PCs | `keys\device_cert.pem`, `keys\device_key.pem` (encrypted with a random passphrase kept in `device_key.pass.dpapi`; never the master password) | `sera_sync/identity.py` |
 | **Admin PIN** | Admin Mode in the UI | `app_settings.admin_pin_hash` (Argon2), office-wide | `security.py`, `ui/windows/admin_window.py` |
 
 `keys\office.json` is plain text and not secret: office id and name, key id, admin public key.
@@ -31,7 +31,7 @@ importer still reads `sera.key`/`sera.salt` to open a PC's own legacy database o
 
 The installer adds one Windows Firewall rule, "Amas Sera Sync", allowing inbound connections to
 `Amas_Sera.exe`. On a network Windows marks *Public*, discovery broadcasts are blocked; the Sera
-Sync panel detects this (`sync_network_probe.py`) and tells the user to switch the network to
+Sync panel detects this (`sera_sync/network_probe.py`) and tells the user to switch the network to
 Private.
 
 **Bridge origin check** (`ui/ws_bridge.py`). The WebSocket handshake's `Origin` must be the Chrome

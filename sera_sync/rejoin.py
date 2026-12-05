@@ -1,5 +1,5 @@
 """
-sync_rejoin.py
+sera_sync/rejoin.py
 --------------
 WP P2-8: rejoin an existing (legacy-mode) PC to the office and salvage what only it has.
 
@@ -155,7 +155,7 @@ def finish_rejoin(app_dir) -> None:
 
 def legacy_hex_key(legacy_dir, password: str) -> str:
     """Key of the legacy DB in ``legacy_dir`` (master.db + sera.salt). Raises WrongPassword."""
-    import sync_migrate
+    from sera_sync import migrate as sync_migrate
     try:
         return sync_migrate._legacy_hex_key(Path(legacy_dir), password)
     except sync_migrate.MigrationError as e:
@@ -294,7 +294,7 @@ def undo_rejoin(app_dir) -> None:
     if (app / MASTER_DB).exists():
         raise RejoinError("The office database is already installed; the rejoin can't be undone automatically.")
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    import sync_pairing
+    from sera_sync import pairing as sync_pairing
     partial = [RAW_DB + s for s in ("",) + SIDECARS] + [MASTER_DB + s for s in SIDECARS]
     partial += [n for n in state["moved"] if isinstance(n, str) and Path(n).name == n and n not in partial]
     for name in partial:
@@ -339,8 +339,8 @@ def rejoin_office(app_dir, host: str, code, device_name: str, *, pairing_port: i
     is raised and ``resume_interrupted_rejoin`` says "pending_join" on the next start.
     Returns the P2-4 ``JoinResult``.
     """
-    import sync_pairing
-    import sync_snapshot
+    from sera_sync import pairing as sync_pairing
+    from sera_sync import snapshot as sync_snapshot
     app = Path(app_dir)
     sync_pairing.normalize_code(code)          # a typo shouldn't move any file
     sync_pairing._check_name(device_name)
@@ -368,7 +368,7 @@ def rejoin_office(app_dir, host: str, code, device_name: str, *, pairing_port: i
 
 def resume_download(app_dir, *, sync_port: int | None = None, on_progress=None) -> None:
     """Finish an interrupted step 2 (P2-6 ``resume_join_snapshot``)."""
-    import sync_snapshot
+    from sera_sync import snapshot as sync_snapshot
     app = Path(app_dir)
     kw = {} if sync_port is None else {"port": sync_port}
     sync_snapshot.resume_join_snapshot(app, on_progress=on_progress, **kw)
@@ -1034,8 +1034,8 @@ def _token_letter(app: Path, state: dict, office_hex: str) -> str | None:
     if state.get("token_letter"):
         return state["token_letter"]
     # A crash between pairing and writing the state: read this PC's member record.
-    import sync_admin
-    import sync_identity
+    from sera_sync import admin as sync_admin
+    from sera_sync import identity as sync_identity
     office = sera_keys.load_office(app)
     ident = sync_identity.load_device_identity(app)
     if office is None or ident is None or not office.admin_pubkey:

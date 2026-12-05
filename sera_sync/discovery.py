@@ -1,5 +1,5 @@
 """
-sync_discovery.py
+sera_sync/discovery.py
 -----------------
 Discovery v3, address book, and gossip for Sera Sync v3 (blueprint §4.3, WP P2-5).
 
@@ -40,7 +40,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Optional, Sequence
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("sync_discovery")  # fixed name: main.py routes it to logs/sync.log
 
 BEACON_V3_MAGIC = "sera-sync-v3"
 BEACON_PORT = 49156

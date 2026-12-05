@@ -21,7 +21,7 @@ import pytest
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 
-import sync_engine  # noqa: E402
+from sera_sync import engine as sync_engine  # noqa: E402
 from tests.sync_harness import SyncHarness  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -160,7 +160,7 @@ def test_non_member_is_not_dialled(cluster):
 # ---------------------------------------------------------------- membership
 
 def _new_identity(tmp_path, name):
-    import sync_identity
+    from sera_sync import identity as sync_identity
     d = tmp_path / name
     d.mkdir()
     ident = sync_identity.ensure_device_identity(d)
@@ -168,7 +168,7 @@ def _new_identity(tmp_path, name):
 
 
 def test_new_member_record_reaches_other_pcs_and_rebuilds_trust(cluster, tmp_path):
-    import sync_admin
+    from sera_sync import admin as sync_admin
     h = cluster(3)
     n0, n1, n2 = h.nodes
     new_id, new_pem = _new_identity(tmp_path, "newpc")
@@ -191,7 +191,7 @@ def test_new_member_record_reaches_other_pcs_and_rebuilds_trust(cluster, tmp_pat
 
 
 def test_revoke_reaches_other_pcs_and_the_removed_pc_is_refused(cluster):
-    import sync_admin
+    from sera_sync import admin as sync_admin
     h = cluster(3)
     n0, n1, n2 = h.nodes
     with n0.open_db() as c:
@@ -206,7 +206,7 @@ def test_revoke_reaches_other_pcs_and_the_removed_pc_is_refused(cluster):
 
 
 def test_hand_over_admin_tells_the_named_pc(cluster):
-    import sync_admin
+    from sera_sync import admin as sync_admin
     h = cluster(2)
     n0, n1 = h.nodes
     with n0.open_db() as c:
@@ -254,7 +254,7 @@ def test_peer_vectors_and_working_address_are_recorded(cluster):
 
 
 def test_hello_gossips_addresses(cluster):
-    import sync_discovery
+    from sera_sync import discovery as sync_discovery
     h = cluster(3)
     n0, n1, n2 = h.nodes
     now = datetime.now(timezone.utc).isoformat()
@@ -413,7 +413,7 @@ def test_shadow_mode_without_a_replica_accepts_nothing_and_with_one_uses_it(clus
 
     def shadow_apply(which, items):
         got.extend(items)
-        import sync_apply
+        from sera_sync import apply as sync_apply
         return sync_apply.ApplyResult()
 
     n1.engine.shadow_apply = shadow_apply
@@ -526,7 +526,7 @@ def test_poke_format_and_validation(cluster):
 
 
 def test_discovery_passes_pokes_to_the_engine():
-    import sync_discovery
+    from sera_sync import discovery as sync_discovery
     got = []
     svc = sync_discovery.DiscoveryService(office_tag="a" * 16, device_id="b" * 32, device_name="PC",
                                           listen=False, on_poke=lambda data, ip: got.append((data, ip)))
@@ -572,8 +572,19 @@ def test_a_stream_stuck_at_a_gap_is_reported_and_nothing_is_skipped(cluster):
 
 # ---------------------------------------------------------------- module rules
 
+def _sera_sync_names(tree):
+    """Top-level imports of sera_sync modules, by their old flat names (sync_apply, ...)."""
+    out = set()
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and node.module == "sera_sync":
+            out.update("sync_" + a.name for a in node.names)
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("sera_sync."):
+            out.add("sync_" + node.module.split(".")[1])
+    return out
+
+
 def test_no_pyside6_or_heavy_top_level_imports():
-    tree = ast.parse((ROOT / "sync_engine.py").read_text(encoding="utf-8"))
+    tree = ast.parse((ROOT / "sera_sync" / "engine.py").read_text(encoding="utf-8"))
     top = set()
     for node in tree.body:
         if isinstance(node, ast.Import):
@@ -584,4 +595,5 @@ def test_no_pyside6_or_heavy_top_level_imports():
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             names = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
             assert not any(n.startswith("PySide6") for n in names)
+    top |= _sera_sync_names(tree)
     assert not top & {"cryptography", "sqlcipher3", "database", "sync_apply", "sync_admin"}

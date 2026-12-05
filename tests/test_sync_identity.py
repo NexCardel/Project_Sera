@@ -1,4 +1,4 @@
-"""Tests for sync_identity.py (Sera Sync v3, WP P2-1).
+"""Tests for sera_sync/identity.py (Sera Sync v3, WP P2-1).
 
 All files live under pytest's tmp_path; the real data folder is never touched.
 """
@@ -10,8 +10,8 @@ import time
 
 import pytest
 
-import sync_identity
-from sync_identity import DeviceIdentityUnavailable
+from sera_sync import identity as sync_identity
+from sera_sync.identity import DeviceIdentityUnavailable
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 
@@ -245,7 +245,7 @@ def test_no_pyside6_import():
     import ast
     import pathlib
 
-    module_path = pathlib.Path(__file__).resolve().parent.parent / "sync_identity.py"
+    module_path = pathlib.Path(__file__).resolve().parent.parent / "sera_sync" / "identity.py"
     src = module_path.read_text(encoding="utf-8")
     tree = ast.parse(src)
     for node in ast.walk(tree):

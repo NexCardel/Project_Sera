@@ -23,7 +23,7 @@ from datetime import date
 from pathlib import Path
 from typing import List, Optional
 
-from sync_transport import TransportError
+from sera_sync.transport import TransportError
 
 _log = logging.getLogger(__name__)
 
@@ -138,7 +138,7 @@ def _valid_manifest(entries) -> bool:
 def handle_push(session, app_dir) -> List[str]:
     """Admin side of one 'sdis_push' session (routed by sync_office.dispatch_session). Returns the
     acked names. A PC that is not the admin PC, or a bad manifest, gets an empty ack."""
-    import sync_admin
+    from sera_sync import admin as sync_admin
     frame = session.recv()
     entries = frame.get("files")
     device = session.peer_device_id

@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 import sera_keys
-import sync_identity
+from sera_sync import identity as sync_identity
 
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
 pytestmark = windows_only

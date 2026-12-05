@@ -14,7 +14,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 from ui.components.kit import MessageBox
 
-import sync_shadow
+from sera_sync import shadow as sync_shadow
 
 TITLE = "Aman Associates — Shadow Mode"
 
