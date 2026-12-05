@@ -206,7 +206,8 @@ class InsightsMixin:
         with self._connect_raw() as conn:
             rows = conn.execute(
                 "SELECT dataset_key, client_id, unassigned_identity, portal, period_label, status, arn_number, "
-                "capture_method, raw_payload_json, created_at FROM tracker_dump").fetchall()
+                "capture_method, sera_payload(raw_payload_json) AS raw_payload_json, created_at "
+                "FROM tracker_dump").fetchall()
         by_key_ident: dict = {}
         for key, cid, ident, portal, period, status, arn, method, raw, created in rows:
             if pause:
