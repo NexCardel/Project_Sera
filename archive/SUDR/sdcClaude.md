@@ -354,7 +354,7 @@ drift), both sides import the same file:
 
 ---
 
-## 8. SUDR — Sera Unified Dialect Recognition (formal spec)
+## 8. archive/SUDR — Sera Unified Dialect Recognition (formal spec)
 
 This is the name for everything in §5–§6: the canonical envelope, the enforced `SDC.emit()`
 entry point, and the `event_types.json` registry, taken together as one system.
@@ -406,11 +406,11 @@ structure/selectors are real, portal-specific knowledge that has to be written o
 - ITR/GST crosshairs still emit only the legacy shape — migrating them onto `SDC.emit()` is
   §6.6 step 1–3, not started.
 - `timeline_decoder.py` doesn't yet read `event_types.json` for labels — its existing
-  `_translate_*` functions are untouched, since nothing live produces SUDR envelopes for
+  `_translate_*` functions are untouched, since nothing live produces archive/SUDR envelopes for
   portals it renders yet.
 - `gstin`/`tan` aren't first-class args to `insert_tracker_dump()` yet — only `pan` is used for
   identity resolution today; GSTIN/TAN-based matching would need
-  `_extract_identity_candidates_from_payload()` extended, not just the SUDR layer.
+  `_extract_identity_candidates_from_payload()` extended, not just the archive/SUDR layer.
 - No UI wiring for TRACES captures in `tracker_dump_window.py` yet — captures land in the DB
   but aren't surfaced in a Timeline tab until that window is taught to query TRACES the same
   way it queries ITR/GST today.

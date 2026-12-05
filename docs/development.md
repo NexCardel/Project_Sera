@@ -62,8 +62,8 @@ data.
 plan JSON (WPs, dependencies, model per WP), one fresh Claude Code CLI session per WP with a runner
 prompt, retries, usage-limit sleeps, questions by pop-up (default after 4 minutes), and status /
 runs / decisions / checks / questions CSVs viewed live in an Excel workbook through Power Query.
-Their files live in the project's `docs/<project>/` folder. Started by the `run_*.bat` files; watched
-with `watch_*_worker.bat`. They are development machinery, not part of the app.
+Their files live in the project's `docs/design/<project>/` folder. Started by the `scripts/dev/run_*.bat` files; watched
+with `scripts/dev/watch_*_worker.bat`. They are development machinery, not part of the app.
 
 ## UI rules
 
@@ -99,7 +99,7 @@ with `watch_*_worker.bat`. They are development machinery, not part of the app.
 
 | Folder | What it is |
 |--------|-----------|
-| `SUDR/` | An old snapshot of the app entry point and the SDC extension scripts (native-host era). Not imported. |
+| `archive/SUDR/` | An old snapshot of the app entry point and the SDC extension scripts (native-host era). Not imported. |
 | `.restore_points/` | Copies of old files kept as restore points (`pre_crosshair_5_fix`, `ready_for_use`). Not imported. |
 | `tracker_dump_parser/` | Stages A–H of a parser for old text tracker dumps, plus `mcl_enricher.py` / `name_resolver.py` used for enrichment. |
 | `artifacts/`, `installer_output/`, `package_*` | Build outputs. |

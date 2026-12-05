@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "_comment": "Sera Unified Dialect Recognition (SUDR) — canonical event vocabulary. This is the ONLY file that should change when adapting SUDR to a new portal or a new kind of event. Every protocol.js and every downstream consumer (timeline_decoder.py, main.py) reads from this file — neither side should hardcode a copy of this table.",
+  "_comment": "Sera Unified Dialect Recognition (archive/SUDR) — canonical event vocabulary. This is the ONLY file that should change when adapting archive/SUDR to a new portal or a new kind of event. Every protocol.js and every downstream consumer (timeline_decoder.py, main.py) reads from this file — neither side should hardcode a copy of this table.",
 
   "event_types": {
     "LOGIN_SUCCESS": {
@@ -48,6 +48,6 @@
   "identity_fields": ["pan", "gstin", "tan", "cin", "legal_name"],
 
   "_change_log": [
-    { "schema_version": "1.0", "note": "Initial SUDR vocabulary, derived from live ITR + GST crosshair statuses and mapped onto TRACES." }
+    { "schema_version": "1.0", "note": "Initial archive/SUDR vocabulary, derived from live ITR + GST crosshair statuses and mapped onto TRACES." }
   ]
 }

@@ -32,7 +32,7 @@
   const SDC_VERSION = '1.0.0';
   console.log(`⚡ Sera SDC (DOM Crosshair v${SDC_VERSION}): core loaded.`);
 
-  // ─── SUDR: Sera Unified Dialect Recognition ─────────────────────────────────
+  // ─── archive/SUDR: Sera Unified Dialect Recognition ─────────────────────────────────
   // Single source of truth for the canonical event vocabulary lives in
   // event_types.json (web-accessible resource). Loaded once, cached, with a
   // small built-in fallback so a fetch failure can't take crosshairs down.
@@ -56,10 +56,10 @@
       if (data && data.event_types) {
         _sudrEventTypes = data.event_types;
         _sudrLoaded = true;
-        console.log(`⚡ Sera SDC: SUDR vocabulary loaded (schema v${data.schema_version}, ${Object.keys(data.event_types).length} event types).`);
+        console.log(`⚡ Sera SDC: archive/SUDR vocabulary loaded (schema v${data.schema_version}, ${Object.keys(data.event_types).length} event types).`);
       }
     } catch (err) {
-      console.warn('⚡ Sera SDC: SUDR event_types.json failed to load, using built-in fallback vocabulary.', err);
+      console.warn('⚡ Sera SDC: archive/SUDR event_types.json failed to load, using built-in fallback vocabulary.', err);
     }
   }
   _loadSudrEventTypes();
@@ -67,7 +67,7 @@
   /**
    * deriveStatus(eventType)
    * Status is NEVER chosen by a protocol — it's mechanically derived from
-   * event.type via the SUDR registry, so no two protocols can disagree on
+   * event.type via the archive/SUDR registry, so no two protocols can disagree on
    * what "pending" vs "success" means for the same kind of event.
    */
   function deriveStatus(eventType) {
@@ -416,7 +416,7 @@
 
     /**
      * emit(protocolName, crosshairId, eventType, identity, fields)
-     * SUDR enforcement point. This is the ONLY way a protocol may send a
+     * archive/SUDR enforcement point. This is the ONLY way a protocol may send a
      * capture in the canonical envelope shape — protocols hand over
      * ingredients (what happened, who it's about, extra scraped fields),
      * this function builds the envelope. A protocol can never construct or
@@ -444,7 +444,7 @@
         evidence: { url: window.location.href, page_title: document.title }
       };
 
-      console.log(`⚡ Sera SDC (SUDR) CAPTURE [${crosshairId} → ${eventType}]:`, JSON.stringify(envelope).substring(0, 300));
+      console.log(`⚡ Sera SDC (archive/SUDR) CAPTURE [${crosshairId} → ${eventType}]:`, JSON.stringify(envelope).substring(0, 300));
 
       try {
         if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {

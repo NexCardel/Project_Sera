@@ -22,7 +22,7 @@ This document is written so a work package (WP) can be handed to an implementing
 5. **Don't bump version numbers, build installers, publish releases or `git push`.** Ask the owner first, every time. The owner does releases (versions in `version.py`, `build_tools/installer_setup.iss` and both extension manifests must agree, and `version.json` must not move before a release is published).
 6. **New libraries are imported lazily** (inside the function that needs them), never at module top level in `main.py`/`database.py`. Start-up speed is a tracked requirement.
 7. **`sera_sync/peer.py` and every new `sync_*.py` module must not import PySide6.** UI talks to them through callbacks, as today (`main.py` wires Qt signals).
-8. **`SUDR/` is not shipped. Don't edit it**, even though `SUDR/main.py` contains an old copy of the sync wiring. Only `main.py` at the repo root matters.
+8. **`archive/SUDR/` is not shipped. Don't edit it**, even though `archive/SUDR/main.py` contains an old copy of the sync wiring. Only `main.py` at the repo root matters.
 9. `source_2/`, `backups/`, `.restore_points/`, `build/`, `package_*` are old copies. Don't edit them.
 10. At the end of every WP run the full suite, **deselecting the known pre-existing failures** (none of them touch sync code; re-running them every WP just burns 10+ minutes for the same answer):
     ```
@@ -93,7 +93,7 @@ Evidence on the owner's PC: on 2026-08-29 there were five full-DB overwrites in 
 - **D7** (2026-09-23, v1.1) **Every `app_settings` key is office-wide.** There are no per-PC settings. **Any PC in admin mode (PIN) can change them** (owner decision v1.2); they replicate as normal field-level changes, the latest edit wins, and no admin-PC signature is needed. Consequence the owner accepted: theme and window mode also apply to every PC, and a PIN change (`admin_pin_hash`) made on any PC applies everywhere.
 - **D8** (v1.1) **New client ID tokens get a per-PC letter prefix**: `A-1`, `A-2` … on the admin PC, `B-1` … on the next PC, and so on. Tokens can never collide without the PCs talking to each other, and staff can see which PC created the client. Existing numeric tokens stay as they are. Letters are handed out by the admin PC at pairing (P2-2) and never reused, not even after a PC is removed.
 - **D9** (v1.1) **Restoring a backup on one PC becomes the new state on every PC.** It's admin-only and shows a confirmation with counts. Edits made anywhere **after** the restore still win normally (P4-3b).
-- **D10** (v1.1) `SUDR/` is not shipped and is ignored.
+- **D10** (v1.1) `archive/SUDR/` is not shipped and is ignored.
 
 ---
 

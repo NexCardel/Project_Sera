@@ -119,6 +119,6 @@ continuously; use Sera Sync.
 | File | Purpose |
 |------|---------|
 | `start_sera.bat` | Start the app from the venv with `pythonw` (no console). |
-| `run_sdis.bat`, `run_os_assist.bat`, `run_autofill_tweaks.bat`, `run_sgt_never_miss.bat`, `run_sgt_overhaul.bat` | Development dispatchers that run a project's work packages one by one with Claude Code CLI sessions (see development.md). Not part of the app. |
-| `watch_*_worker.bat` | Live view of the current dispatcher worker. |
-| `count_loc.bat` | Lines of code by extension. |
+| `scripts/dev/run_*.bat` (sdis, os_assist, autofill_tweaks, sgt_never_miss, sgt_overhaul) | Development dispatchers that run a project's work packages one by one with Claude Code CLI sessions (see development.md). Not part of the app. |
+| `scripts/dev/watch_*_worker.bat` | Live view of the current dispatcher worker. |
+| `scripts/count_loc.bat` | Lines of code by extension. |

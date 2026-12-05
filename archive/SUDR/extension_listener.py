@@ -12,7 +12,7 @@ class ExtensionListener(QThread):
     sca_fill_result_received = Signal(dict)
     session_started_received = Signal(dict)
     sdc_timeline_received = Signal(dict)
-    sudr_capture_received = Signal(dict)  # SUDR canonical envelope (see sdcClaude.md §6)
+    sudr_capture_received = Signal(dict)  # archive/SUDR canonical envelope (see sdcClaude.md §6)
 
     def __init__(self, parent=None):
         super().__init__(parent)

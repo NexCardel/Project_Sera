@@ -13,7 +13,10 @@ sca_protocol.py         Sera Clipboard Assist protocol v2 (message names, UID no
 clipboard_watch.py      SCA desktop side: clipboard watcher, arms, password grants
 automation.py           sends Autofill / SMTI / MECP / SCC / SCK payloads to the extension or OS cards
 version.py, version.json   app version; in-app GitHub update check (fallback updater)
-sync_*.py               Sera Sync v3 (20 modules; no Qt inside any of them)
+start_sera.bat          start the app from the venv without a console
+
+sera_sync/              Sera Sync v3 (21 modules: engine, peer, transport, apply, capture, …;
+                        no Qt inside any of them). Imported as `from sera_sync import engine as sync_engine`
 
 core/
   capture/              UI Automation reading of the browser: reader lanes, scope gate, window
@@ -49,10 +52,13 @@ native/capture_worker/                      C# capture worker (SeraCaptureWorker
 tracker_dump_parser/                        staged parser for old text tracker dumps + MCL enricher
 build_tools/                                PyInstaller spec, build scripts, installer, updater agent
 tools/                                      CLIs, probes, dispatchers (not shipped)
+scripts/                                    count_loc.bat; scripts/dev/ holds the dispatcher launchers
 tests/                                      ~280 test modules (pytest)
-docs/                                       old design documents (see legacy-docs-map.md)
-docs/mockups/                                    HTML design mockups and rendered PNGs of the UI
-SUDR/, .restore_points/                     frozen old copies (not used by the app)
+docs/                                       this documentation
+docs/design/                                older design documents and dispatcher tracking files
+                                            (see legacy-docs-map.md)
+docs/mockups/                               HTML design mockups and rendered PNGs of the UI
+archive/                                    frozen old copies (not used by the app)
 ```
 
 ## Processes

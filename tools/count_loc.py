@@ -8,7 +8,7 @@ EXCLUDE_DIRS = {
     ".git", ".hg", ".svn", "__pycache__", "node_modules", "venv", ".venv",
     ".build_venv", "env", "build", "dist", "artifacts", "installer_output",
     "package_build", "package_dist", ".idea", ".vscode", "site-packages",
-    ".restore_points", "source_2", "tests", "tools", "SUDR", "backups",
+    ".restore_points", "source_2", "tests", "tools", "archive", "backups",
     "scratch", "build_tools", ".claude", ".pytest_cache", ".ruff_cache",
     "package_assets", "data", "temp_cache", "docs",
     "tracker_dump_parser",

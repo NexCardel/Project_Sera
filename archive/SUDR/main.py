@@ -604,7 +604,7 @@ class SeraApp:
 
     def _handle_sudr_capture(self, msg: dict):
         """
-        Handles the SUDR canonical envelope (see sdcClaude.md §6). Portal-agnostic
+        Handles the archive/SUDR canonical envelope (see sdcClaude.md §6). Portal-agnostic
         by design: reads only msg['event']['type'] and msg['identity'] — never
         branches on msg['source']['protocol']. This one function is meant to work
         unchanged for ITR, GST, TRACES, or any future portal, as long as that

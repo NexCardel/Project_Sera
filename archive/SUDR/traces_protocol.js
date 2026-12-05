@@ -2,7 +2,7 @@
  * traces_protocol.js — SDC TRACES (TDS) Portal Protocol
  * =============================================================
  * Crosshairs for the TDS CPC portal (tdscpc.gov.in / TRACES 2.0).
- * Built entirely on SUDR (SDC.emit) — no legacy 'filing_result' shape,
+ * Built entirely on archive/SUDR (SDC.emit) — no legacy 'filing_result' shape,
  * since nothing downstream depended on TRACES before this existed.
  * See sdcClaude.md §2 for TRACES-vs-ITR-vs-GST similarity mapping this
  * crosshair map is derived from.

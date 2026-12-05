@@ -1,9 +1,9 @@
-# Project Sera — Documentation v2
+# Project Sera — Documentation
 
 Written 2026-11-28 against the code at commit `825968f` (app version **2.13.9**, extension **2.13.9**).
-It describes the app **as it is now**. The older `docs/` folder is a mix of plans, blueprints and
-reports written while features were being built; many of them describe designs that were later
-changed or removed. Where an old document is still the best deep reference for one subsystem, the
+It describes the app **as it is now**. The older documents in [design/](design/) are a mix of plans,
+blueprints and reports written while features were being built; many of them describe designs that
+were later changed or removed. Where an old document is still the best deep reference for one subsystem, the
 chapters here link to it. [legacy-docs-map.md](legacy-docs-map.md) lists which old documents are
 current, which are history, and which are wrong.
 
