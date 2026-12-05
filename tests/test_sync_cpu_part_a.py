@@ -1,4 +1,4 @@
-"""Sync CPU blueprint Part A (docv2/Blueprint/sync-cpu-blueprint.md): cheap beacon counts (A1),
+"""Sync CPU blueprint Part A (docs/Blueprint/sync-cpu-blueprint.md): cheap beacon counts (A1),
 one kept-open connection per thread (A2), own vectors kept in memory (A3), back-off for an
 unreachable PC (A4) and the stall check once per round (A5).
 

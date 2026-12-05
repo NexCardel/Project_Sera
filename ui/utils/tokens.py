@@ -1,5 +1,5 @@
 """
-Design tokens from the :root block of Mockups/fleet/index.html.
+Design tokens from the :root block of docs/mockups/fleet/index.html.
 
 Keys are the CSS names without the leading dashes, with dashes turned into underscores
 (--g-bg is "g_bg"). Colours are upper-case hex; sizes are ints in px.
@@ -309,7 +309,7 @@ KIT = {
     "pad_sb_bot": 10,
     "gap_nav": 10,
     "gap_brand": 9,
-    # polish (P-1, Mockups/fleet/polish/POLISH-PLAN.md section 2): icon boxes (svg.i / .s / .l) and
+    # polish (P-1, docs/mockups/fleet/polish/POLISH-PLAN.md section 2): icon boxes (svg.i / .s / .l) and
     # qtawesome's 0.875 glyph factor undone; page rhythm (.main, .set-main); boxes sized by line-height
     "d_icon": 16,
     "d_icon_s": 14,

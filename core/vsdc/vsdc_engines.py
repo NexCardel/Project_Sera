@@ -52,7 +52,7 @@ SCC_DETECT_SETTING = "scc_detect_mode"
 SCC_DETECT_DEFAULT = "off"
 SCC_DETECT_MODES = ("off", "on")
 
-# UCW (docs/ucw/ucw-plan.md): where SGT's UI Automation reads run. "csharp" (default) = the capture worker
+# UCW (docs/design/ucw/ucw-plan.md): where SGT's UI Automation reads run. "csharp" (default) = the capture worker
 # written in C# (core/capture/cs_worker, native/capture_worker; no fallback to Python);
 # "process" = the Python capture worker
 # (core/capture/worker_main); "inproc" = the reader inside Sera, as before UCW. A kill switch, not a

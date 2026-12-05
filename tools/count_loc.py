@@ -10,7 +10,7 @@ EXCLUDE_DIRS = {
     "package_build", "package_dist", ".idea", ".vscode", "site-packages",
     ".restore_points", "source_2", "tests", "tools", "SUDR", "backups",
     "scratch", "build_tools", ".claude", ".pytest_cache", ".ruff_cache",
-    "package_assets", "data", "temp_cache", "docs", "Mockups",
+    "package_assets", "data", "temp_cache", "docs",
     "tracker_dump_parser",
 }
 

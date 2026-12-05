@@ -1,7 +1,7 @@
 """
 display_scale_dialog.py
 -----------------------
-Per-PC display scale picker (plan: docs/ui-scale-adaptive-layout-plan.md, A3).
+Per-PC display scale picker (plan: docs/design/ui-scale-adaptive-layout-plan.md, A3).
 
 Used in two places: the General page of Settings (admin only) and the sidebar's Display entry, which
 ordinary staff can open. The choice is saved in QSettings on this PC only and applies at the next start.

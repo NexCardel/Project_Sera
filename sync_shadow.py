@@ -1712,7 +1712,7 @@ def open_admin_session(engine, db, app_dir=None):
 # replicas (which already contain everyone's merged changes) as the live DBs. Set mode=live."
 # Staging runs in the app (``stage_go_live``); the swap runs at start-up before any database is
 # opened (``apply_pending_go_live``, journaled like the P3-7b start). The reviewed problems of
-# an earlier, unmerged attempt (docs/sera-sync-v3-open-problems.txt) are handled here: the
+# an earlier, unmerged attempt (docs/design/sera-sync-v3-open-problems.txt) are handled here: the
 # replicas are exported consistently under ``_REPLICA_LOCK``, never copied raw (F4); mode
 # ``live`` is written into the staged files, so no separate switch can be skipped by a crash;
 # old files are moved aside, never deleted (§0 rule 3); per-PC local tables are carried over;

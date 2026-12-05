@@ -8,7 +8,7 @@ Blueprint §5 P3-9:
 
 §5 gives no "Accept:" list for P3-9, so these tests follow the two sentences above plus the
 items earlier WPs handed to P3-9 (§9 P3-7, P3-7b review #4 and #8) and the reviewed problems of
-an earlier, unmerged P3-9 attempt (docs/sera-sync-v3-open-problems.txt C3, S2, S3, S4, S6).
+an earlier, unmerged P3-9 attempt (docs/design/sera-sync-v3-open-problems.txt C3, S2, S3, S4, S6).
 
 Nodes are real harness nodes on 127.0.0.1 (P2-4 pairing, P2-3 mutual TLS). tmp_path only
 (§0 rule 2); invented data only (§0 rule 12).

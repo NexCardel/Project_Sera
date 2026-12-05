@@ -1,5 +1,5 @@
 """
-core/capture - the UIA-only half of reading the browser (UCW, docs/ucw/ucw-plan.md)
+core/capture - the UIA-only half of reading the browser (UCW, docs/design/ucw/ucw-plan.md)
 ===================================================================================
 reader (lanes, PageReader), uia_text (helpers), scope (portal URLs) and windows (which browser windows
 are watched) are what the capture worker process needs; they never import core.vsdc, Qt or the

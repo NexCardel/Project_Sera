@@ -1,5 +1,5 @@
 """
-tools/pre_dev/os_assist/fill_spike.py - OS Assist WP0 spike (docs/os_assist/os-assist-blueprint.md)
+tools/pre_dev/os_assist/fill_spike.py - OS Assist WP0 spike (docs/design/os_assist/os-assist-blueprint.md)
 =====================================================================================================
 EXPERIMENT ONLY. Fills a login page's boxes from OUTSIDE the browser, with no extension:
 

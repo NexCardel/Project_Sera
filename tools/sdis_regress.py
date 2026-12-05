@@ -10,7 +10,7 @@ both client orders) over a folder of captures and prints numbers: never a text, 
   per link     (2+ clients) each client's matched %, the verdict counts, 'orders agree'
 
     python tools/sdis_regress.py                          # ../APP/tools/pre_dev/class_diff/output
-    python tools/sdis_regress.py --captures DIR --save docs/sdis/sdis-regress-baseline.txt
+    python tools/sdis_regress.py --captures DIR --save docs/design/sdis/sdis-regress-baseline.txt
     python tools/sdis_regress.py --state                  # also through core.sdis.mine (Part O), must agree
 
 The captures are read in place and never copied. Every WP runs this before and after its change.

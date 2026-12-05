@@ -1,7 +1,7 @@
 """
 tools/pre_dev/os_assist/render_cards.py
 ---------------------------------------
-Renders every OS Assist card state offscreen to PNG (docs/os_assist/shots/) for the look-alike
+Renders every OS Assist card state offscreen to PNG (docs/design/os_assist/shots/) for the look-alike
 check against the extension's in-page cards. No window is shown, no browser is touched, no UIA.
 Fictional data only.
 
@@ -81,7 +81,7 @@ def _shot(card, path: str, timer_left: float = 0.7) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", default=os.path.join(ROOT, "docs", "os_assist", "shots"))
+    ap.add_argument("--out", default=os.path.join(ROOT, "docs", "design", "os_assist", "shots"))
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     QApplication.instance() or QApplication([])

@@ -17,7 +17,7 @@ TCP server on `sync_port`:
     master.db + sera.salt, the `inv_frames` sovereign-master/LAN-freeze
     rules, Rev Score / `sync_revision`, bootstrap quarantine, tracker-dump
     and audit-log telemetry broadcasts) was removed in P4-1 once Sera Sync
-    v3 went live on every PC (P3-9). See docs/sera-sync-v3-blueprint.md §5.
+    v3 went live on every PC (P3-9). See docs/design/sera-sync-v3-blueprint.md §5.
   - `apply_pending_swap()` (staged-swap installer) is kept only to finish
     applying a legacy swap staged by a pre-P4-1 build.
 
@@ -493,7 +493,7 @@ class SyncPeerService:
     P2-6 snapshot service). The legacy v2 whole-database push/pull protocol
     (push_database, request_database_pull, push_tracker_dump, push_audit_log,
     inv_frames, Rev Score / sync_revision) was removed in P4-1 once Sera Sync
-    v3 went live on every PC (P3-9); see docs/sera-sync-v3-blueprint.md §5.
+    v3 went live on every PC (P3-9); see docs/design/sera-sync-v3-blueprint.md §5.
     """
 
     def __init__(
@@ -1103,7 +1103,7 @@ class SyncPeerService:
                 # the ordinary rollout case, not necessarily an attack. Surface that as a
                 # hint (not the protocol `reason`, which callers/tests key off) so whoever
                 # is watching the Sera Sync panel during a staggered upgrade knows to check
-                # versions rather than suspect foul play. See docs/sera-sync-v3-blueprint.md
+                # versions rather than suspect foul play. See docs/design/sera-sync-v3-blueprint.md
                 # §6/§7: this release must reach every PC before push/pull is relied on again.
                 looks_outdated = auth_reject_reason == "UNAUTHENTICATED" and not header.get("mac")
                 hint = (
@@ -1243,7 +1243,7 @@ class SyncPeerService:
     # push_to, push_audit_logs_to_host, push_tracker_dumps_to_host, broadcast_tracker_dumps,
     # broadcast_audit_logs, push_to_all and request_pull_from (the legacy v2 whole-database
     # push/pull protocol and its telemetry broadcasts) were removed in P4-1 once Sera Sync v3
-    # went live on every PC (P3-9). See docs/sera-sync-v3-blueprint.md §5.
+    # went live on every PC (P3-9). See docs/design/sera-sync-v3-blueprint.md §5.
 
 
     def _safe_call(self, cb, *args):

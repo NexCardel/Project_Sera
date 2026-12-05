@@ -1,7 +1,7 @@
 """
 WSBridge checks (2026-09-22). Replaces native messaging (native_host/) and the port-49152 HTTP
 listener (ui/extension_listener.py, ipc_auth.py) with one local WebSocket - see
-docs/app-extension-communication-report.md and the WebSocket-bridge decision in project memory
+docs/design/app-extension-communication-report.md and the WebSocket-bridge decision in project memory
 for why. Identifiers and passwords below are fictional.
 """
 import base64

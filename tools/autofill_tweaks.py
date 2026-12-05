@@ -2,14 +2,14 @@
 tools/autofill_tweaks.py
 ------------------------
 Tracker and dispatcher for the Autofill tweaks project
-(docs/autofill_tweaks/autofill-tweaks-blueprint.md).
+(docs/design/autofill_tweaks/autofill-tweaks-blueprint.md).
 
 The same machinery as the SGT overhaul (tools/sgt_overhaul.py), pointed at this project's folder:
 one fresh CLI session per work package, model per WP, retries, usage-limit sleeps with a live timer,
 questions by pop-up (4 minutes, then the default), decisions and hands-on checks in CSVs, a live
 Excel viewer.
 
-Files (all in docs/autofill_tweaks/):
+Files (all in docs/design/autofill_tweaks/):
   autofill-tweaks-plan.json       fixed plan: WPs, deps, models, CLI permissions   (edit by hand)
   autofill-tweaks-runner.md       the prompt every worker session gets              (edit by hand)
   autofill-tweaks-status.csv / -runs.csv / -decisions.csv / -checks.csv / -questions.csv   (this tool only)
@@ -31,7 +31,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sgt_overhaul as dispatcher  # noqa: E402
 
-dispatcher.use_project(docs=dispatcher.REPO / "docs" / "autofill_tweaks", prefix="autofill-tweaks",
+dispatcher.use_project(docs=dispatcher.REPO / "docs" / "design" / "autofill_tweaks", prefix="autofill-tweaks",
                        title="Autofill tweaks", cli="tools/autofill_tweaks.py")
 
 if __name__ == "__main__":

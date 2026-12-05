@@ -1,5 +1,5 @@
 """
-core/sca/uid_clean.py - the UID inside a picked node's text (docs/sca-uid-node-plan.md WP5)
+core/sca/uid_clean.py - the UID inside a picked node's text (docs/design/sca-uid-node-plan.md WP5)
 ==========================================================================================
 A picked node can hold more than the UID: "GSTIN: 27ABCDE1234F1Z5", "Welcome abc@gmail.com". A rule FINDS
 the UID in the text; the result is sca_protocol.normalize_uid'd, so it is the same key the client index uses.

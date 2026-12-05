@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import sgt_overhaul as so  # noqa: E402
 
-FOLDER = Path(__file__).resolve().parent.parent / "docs" / "autofill_tweaks"
+FOLDER = Path(__file__).resolve().parent.parent / "docs" / "design" / "autofill_tweaks"
 PREFIX = "autofill-tweaks"
 
 
@@ -55,4 +55,4 @@ def test_prompt_uses_this_projects_runner(project):
 
 
 def test_sgt_defaults_are_unchanged():
-    assert so.PREFIX == "sgt-overhaul" and so.DOCS == so.REPO / "docs"
+    assert so.PREFIX == "sgt-overhaul" and so.DOCS == so.REPO / "docs" / "design"

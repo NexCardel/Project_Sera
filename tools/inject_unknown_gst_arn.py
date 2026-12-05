@@ -1,7 +1,7 @@
 """
 tools/inject_unknown_gst_arn.py - test rows for the GST ARN recovery tool
 ==========================================================================
-Plan: docs/gst_arn_recovery/injector-plan.md. On a PC with real GST pages but no real ARN pages,
+Plan: docs/design/gst_arn_recovery/injector-plan.md. On a PC with real GST pages but no real ARN pages,
 this makes three failed GST rows dated 6 Oct 2026 (the way SGT wrote them live) and a copy of that
 day's SDIS capture with synthetic ARN pages added, so the recovery tool can be built and scored.
 

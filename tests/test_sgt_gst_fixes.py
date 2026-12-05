@@ -1,5 +1,5 @@
 """
-GST fixes of 2026-10-06 (docs/sgt-gst-fixes-plan.md). The sequences are the ones in the SGT log:
+GST fixes of 2026-10-06 (docs/design/sgt-gst-fixes-plan.md). The sequences are the ones in the SGT log:
 a finished June GSTR-3B row must never be rewritten to another period by a dashboard dropdown, a
 status read for one return must never land on another, OCR on the GST portal only ever adds (it was
 banned there until the never-miss blueprint's source policy), and a quarter is recorded by its end month.

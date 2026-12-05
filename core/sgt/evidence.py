@@ -25,7 +25,7 @@ read to absorbing it, when LAG_NOTED_SEC or more).
 
 Privacy: PAN / GSTIN, page paths without host or query, short tab ids and times. Never page text.
 The block is never identity evidence: the tracker's candidate scan skips it (sera_db/srpf.py).
-No Qt import. Design: docs/sgt_v2/sgtv2-design.md, section 6.
+No Qt import. Design: docs/design/sgt_v2/sgtv2-design.md, section 6.
 """
 
 import json

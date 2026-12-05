@@ -1,4 +1,4 @@
-"""UCW (docs/ucw/ucw-plan.md): the capture worker, its frames and RemoteReader's supervisor.
+"""UCW (docs/design/ucw/ucw-plan.md): the capture worker, its frames and RemoteReader's supervisor.
 
 WP1 frames and the worker process; WP2 restart, backoff and local answers; WP3 statuses that are never
 blind; WP4 a stalled worker never holds the tick; WP5 the SDIS raw read; WP7 page events;

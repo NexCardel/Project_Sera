@@ -55,7 +55,7 @@ def bump_versions(new_version="2.9.4"):
             print(f"Updated {p}")
 
     # 5. Update docs
-    for doc in [r'docs\Blueprints\SDC_Blueprint.md', r'docs\browser-automation-extension.md']:
+    for doc in [r'docs\design\Blueprints\SDC_Blueprint.md', r'docs\browser-automation-extension.md']:
         if os.path.exists(doc):
             with open(doc, 'r', encoding='utf-8') as f:
                 c = f.read()

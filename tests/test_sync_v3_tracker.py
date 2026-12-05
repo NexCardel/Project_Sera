@@ -15,7 +15,7 @@ import sync_v3_tracker as tracker  # noqa: E402
 
 @pytest.fixture
 def docs(tmp_path):
-    shutil.copy(REPO / "docs" / "sera-sync-v3-blueprint.md", tmp_path / "sera-sync-v3-blueprint.md")
+    shutil.copy(REPO / "docs" / "design" / "sera-sync-v3-blueprint.md", tmp_path / "sera-sync-v3-blueprint.md")
     assert builder.main(["--docs", str(tmp_path), "--no-excel"]) == 0
     return tmp_path
 

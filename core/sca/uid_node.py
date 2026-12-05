@@ -1,5 +1,5 @@
 """
-core/sca/uid_node.py - the picked UID node: its fingerprint, and finding it again (docs/sca-uid-node-plan.md)
+core/sca/uid_node.py - the picked UID node: its fingerprint, and finding it again (docs/design/sca-uid-node-plan.md)
 ============================================================================================================
 The picker saves one fingerprint per service (services.uid_node, JSON). The watcher finds that node on every
 read of the service's UID page and reads ONLY it.

@@ -6,8 +6,8 @@ from ui.utils import theme
 from ui.utils.tokens import KIT, TOKENS
 
 ROOT = Path(__file__).resolve().parents[1]
-MOCKUP = ROOT / "Mockups" / "fleet" / "index.html"
-README = ROOT / "Mockups" / "fleet" / "README.md"
+MOCKUP = ROOT / "docs" / "mockups" / "fleet" / "index.html"
+README = ROOT / "docs" / "mockups" / "fleet" / "README.md"
 
 
 def _mockup_root_tokens():

@@ -1,7 +1,7 @@
 """
 tools/ucw_probe.py - UCW WP0: measure the capture worker's costs on an office PC
 ================================================================================
-docs/ucw/ucw-plan.md, WP0. A one-off tool the owner runs on an office PC with a few portal pages open
+docs/design/ucw/ucw-plan.md, WP0. A one-off tool the owner runs on an office PC with a few portal pages open
 in the browser (nothing is clicked, typed or focused: property reads only). It measures:
 
   1. start: a new capture worker process, from launch to "UIA ready" (the same exe Sera starts:

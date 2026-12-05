@@ -514,7 +514,7 @@ class UnifiedSettingsDialog(QDialog):
         self._mask_row.set_sub(f"How passwords are obscured in the Client Detail view. Example: {masked}")
 
     def _on_pick_uid(self, service_id, service_name: str) -> None:
-        """Pick UID (docs/sca-uid-node-plan.md WP2-3): wait for the page, read it once, open the picker page."""
+        """Pick UID (docs/design/sca-uid-node-plan.md WP2-3): wait for the page, read it once, open the picker page."""
         link = self._sca_uid_edits[service_id].text().strip()
         if not link:
             MessageBox.information(self, "Pick UID", "Paste the UID page link first.")
@@ -578,7 +578,7 @@ class UnifiedSettingsDialog(QDialog):
     def _build_uid_sources_box(self) -> QWidget:
         """One row per registered service: the link of its UID page (the login page that shows the password
         box with the UID already set) and "Pick UID", which registers the node that shows the UID
-        (docs/sca-uid-node-plan.md). While that page is in front, Sera reads only that node (UIA) and arms
+        (docs/design/sca-uid-node-plan.md). While that page is in front, Sera reads only that node (UIA) and arms
         SCA for the client whose UID it shows, for that service only. Empty = none."""
         box = QWidget()
         v = QVBoxLayout(box)

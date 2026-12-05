@@ -1,7 +1,7 @@
 """
 tools/build_ltt_tracker.py
 --------------------------
-Builds the LTT tracker workbook, in the same style as docs/sera-sync-v3-agents.xlsx:
+Builds the LTT tracker workbook, in the same style as docs/design/sera-sync-v3-agents.xlsx:
 
   ltt_feed.csv      the data. Written by the app (Tracker Dump window > Tools > Update LTT sheet).
   ltt_tracker.xlsx  a read-only viewer. Excel's Power Query pulls the CSV in, refreshing when the

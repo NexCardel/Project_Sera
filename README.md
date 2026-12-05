@@ -2,12 +2,12 @@
 
 Internal credential vault, browser autofill tool, and File Submission Tracker for Aman Associates.
 
-**The current documentation is in [docv2/](docv2/README.md)** (written 2026-11-28 against v2.13.9).
+**The current documentation is in [docv2/](docs/README.md)** (written 2026-11-28 against v2.13.9).
 The `docs/` folder keeps only the deep design references the code cites and the project-tracking
-files the dev tools read; [docv2/legacy-docs-map.md](docv2/legacy-docs-map.md) says which is which.
+files the dev tools read; [docs/legacy-docs-map.md](docs/legacy-docs-map.md) says which is which.
 
 > The feature notes below are from v2.9.9 and are out of date (the extension no longer captures
-> filings; SGT is the capture engine). See [docv2/overview.md](docv2/overview.md).
+> filings; SGT is the capture engine). See [docs/overview.md](docs/overview.md).
 
 ---
 
@@ -76,7 +76,7 @@ Project Sera stores encrypted vault data and session state in the user profile d
 `-- Vsdc_Captures\             # Local diagnostic captures (redirected from Program Files)
 ```
 
-Both databases are encrypted with the office key. Staff workstations share data through **Sera Sync** (Admin → Sera Sync), which copies changes field by field over the LAN; see [Operations & LAN Synchronization](docs/operations-sync.md). Don't copy the database files with Syncthing or cloud-sync tools. Old installs may still have `sera.key` / `sera.salt` from before the office key; only **Rejoin office** reads them.
+Both databases are encrypted with the office key. Staff workstations share data through **Sera Sync** (Admin → Sera Sync), which copies changes field by field over the LAN; see [Operations & LAN Synchronization](docs/design/operations-sync.md). Don't copy the database files with Syncthing or cloud-sync tools. Old installs may still have `sera.key` / `sera.salt` from before the office key; only **Rejoin office** reads them.
 
 ---
 

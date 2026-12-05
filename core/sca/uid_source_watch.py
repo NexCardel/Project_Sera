@@ -1,7 +1,7 @@
 """
 core/sca/uid_source_watch.py - read the picked UID node of a service's UID page, and hand the UID over
 =====================================================================================================
-docs/sca-uid-node-plan.md WP4. Settings -> SCA: each service can have a UID page (services.uid_page_link,
+docs/design/sca-uid-node-plan.md WP4. Settings -> SCA: each service can have a UID page (services.uid_page_link,
 the login page that shows the password box with the UID already set) and the node on it that shows the
 UID (services.uid_node, picked once with "Pick UID"; core/sca/uid_node). A daemon thread with its own UIA
 object (core/sca/page_nodes.UiaReader). Each tick:

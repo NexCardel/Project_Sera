@@ -25,7 +25,7 @@ is enforced by checking the WebSocket handshake's Origin, exactly as the old HTT
 for its direct-fetch path (see origin_kind() there before this rewrite) - a browser will not let
 ordinary page content lie about its Origin, so a malicious website cannot pass this check. It is
 not a defence against another program already running as the same Windows user account; that is
-a stronger threat than this bridge is trying to solve (see docs/app-extension-communication-report.md
+a stronger threat than this bridge is trying to solve (see docs/design/app-extension-communication-report.md
 and the WebSocket-bridge decision in project memory for the fuller comparison).
 
 Chrome's extension id is derived from the manifest's public "key" (deterministic, see
@@ -56,7 +56,7 @@ FIREFOX_ORIGIN_PREFIX = "moz-extension://"
 
 # Unlike the old HTTP listener, nothing here answers a "portal" origin (a content script on the
 # tax portal itself) any more - every SDC capture now goes through the extension's own
-# background page first (see docs/app-extension-communication-report.md for why the direct-fetch
+# background page first (see docs/design/app-extension-communication-report.md for why the direct-fetch
 # path was unreliable). So a connection that reaches dispatch() at all has already passed
 # _origin_allowed() as the genuine extension - there is no second, more-sensitive tier of
 # messages to gate further, the way the old SENSITIVE_TYPES set had to.

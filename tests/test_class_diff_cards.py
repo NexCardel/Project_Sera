@@ -1,5 +1,5 @@
 """
-SDIS pre-dev: cards and rows (tools/pre_dev/class_diff/cards.py, plan docs/cards_rows/plan.md section 7).
+SDIS pre-dev: cards and rows (tools/pre_dev/class_diff/cards.py, plan docs/design/cards_rows/plan.md section 7).
 
 Fictional fixtures only: the node lists are built in this file. The thresholds are passed in by the tests
 (theta=0.5, rho=0.4): they are test values, NOT the measured THETA / RHO. RHO is not set yet (plan 9.7).

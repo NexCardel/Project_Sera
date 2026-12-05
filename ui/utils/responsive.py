@@ -1,7 +1,7 @@
 """
 responsive.py
 -------------
-Width modes for pages that rearrange themselves in a narrow window (plan: docs/ui-scale-adaptive-layout-plan.md).
+Width modes for pages that rearrange themselves in a narrow window (plan: docs/design/ui-scale-adaptive-layout-plan.md).
 
 Pages measure their own width (not the screen) and call mode_for() from resizeEvent. The two
 thresholds leave a gap, so a page sitting near the edge does not flip between modes on every resize.

@@ -3,7 +3,7 @@ ui/dialogs/sdis_dialog.py - Tracker dump -> Tools -> Distill... (SDIS Part L), a
 ============================================================================================
 A calm, non-modal window: the datapoints Sera Distill found (one row each, the pages it was found
 on as collapsible children), the "Please check" list, and the containers on the right. Built to
-docs/sdis/distill-dialog-mockup.html, frames A-E. What the user decides is saved at once to the
+docs/design/sdis/distill-dialog-mockup.html, frames A-E. What the user decides is saved at once to the
 synced sdis_decisions / sdis_fields / sdis_mcl / sdis_config tables (core/sdis/distill.py holds the
 logic, core/sdis/register.py and config.py the writes) and is never overwritten by a later run.
 Find datapoints opens the application-modal loading dialog; mining runs in its own process

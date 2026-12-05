@@ -1,4 +1,4 @@
-"""Sync CPU blueprint Part B (docv2/Blueprint/sync-cpu-blueprint.md): sync only when something
+"""Sync CPU blueprint Part B (docs/Blueprint/sync-cpu-blueprint.md): sync only when something
 changed. The v3 beacon carries a fingerprint ``vh`` of this PC's sync data (B1); the timer round
 skips a PC whose fresh beacon shows the same fingerprint (B2); pokes are unchanged (B3); a full
 session still runs with every PC at least every SAFETY_NET_SECONDS (B4); a changed fingerprint

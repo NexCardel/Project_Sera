@@ -1,5 +1,5 @@
 """
-core/capture/protocol.py - frames between Sera and the capture worker (UCW, docs/ucw/ucw-plan.md)
+core/capture/protocol.py - frames between Sera and the capture worker (UCW, docs/design/ucw/ucw-plan.md)
 ================================================================================================
 A frame is a 4-byte little-endian length and a pickled message. Both ends are Sera's own code (the
 worker is the app's own exe with --capture-worker), so pickle is safe here; the pipe is the child's

@@ -1,6 +1,6 @@
 """Tests for sync_discovery.py (Sera Sync v3, WP P2-5): Discovery v3, address book, gossip.
 
-Accept requirements from docs/sera-sync-v3-blueprint.md §5 P2-5 and review resolutions:
+Accept requirements from docs/design/sera-sync-v3-blueprint.md §5 P2-5 and review resolutions:
 - Tests for the address ordering (local_ok comes first, other known newest first, beacon last)
 - Tests for gossip merge (7-day filter, future-date clamp, never touches local_ok_at)
 - Localhost test: discovery with broadcast disabled

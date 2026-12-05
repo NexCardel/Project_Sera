@@ -1,5 +1,5 @@
 """
-core/capture/worker_main.py - the capture worker process (UCW, docs/ucw/ucw-plan.md)
+core/capture/worker_main.py - the capture worker process (UCW, docs/design/ucw/ucw-plan.md)
 ====================================================================================
 Started by Sera as the app's own exe with --capture-worker (main.py dispatches it before Qt or the
 database), or `python main.py --capture-worker` from source. It does every UI Automation read of the

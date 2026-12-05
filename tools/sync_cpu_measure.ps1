@@ -7,7 +7,7 @@
   second for -Minutes, then reads logs\sync.log for the same time window. Writes a per-second
   CSV and a summary (JSON + text) to -OutDir and prints the summary.
 
-  Same procedure as docs/sync-cpu-investigation-2026-11-30.md section 6, so "before" and "after"
+  Same procedure as docs/design/sync-cpu-investigation-2026-11-30.md section 6, so "before" and "after"
   runs can be compared with -Compare.
 
   Single file on purpose: copy it to an office PC that has no source checkout.

@@ -1,5 +1,5 @@
 """
-SDIS pre-dev: the UIA render (tools/pre_dev/class_diff/render.py, plan docs/uia_render/plan.md section 6).
+SDIS pre-dev: the UIA render (tools/pre_dev/class_diff/render.py, plan docs/design/uia_render/plan.md section 6).
 
 Fictional fixtures only: the node lists are built in this file. Each test checks one rule of the plan.
 """

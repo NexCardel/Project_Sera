@@ -2340,7 +2340,7 @@ class TrackerDumpWindow(QWidget):
 
     def _apply_width_mode(self, mode: WidthMode):
         """WIDE is the layout Tracker Dump has always had. COMPACT trims the header and filters for a
-        narrow page (see the plan, docs/ui-scale-adaptive-layout-plan.md, B2)."""
+        narrow page (see the plan, docs/design/ui-scale-adaptive-layout-plan.md, B2)."""
         self._width_mode = mode
         compact = mode is WidthMode.COMPACT
         if getattr(self, "_page_layout", None) is not None:

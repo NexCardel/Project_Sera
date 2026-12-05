@@ -6,7 +6,7 @@ Windows Firewall blocks the LAN discovery broadcast (F10) on networks marked
 "Public" (coffee shops, phone hotspots, unrecognised networks). Nothing here
 changes firewall behaviour — it only detects the situation so the Sera Sync
 panel can tell the user how to fix it themselves (Settings > Network > set to
-Private). No PySide6 import (see docs/sera-sync-v3-blueprint.md §0 rule 7):
+Private). No PySide6 import (see docs/design/sera-sync-v3-blueprint.md §0 rule 7):
 UI wiring happens in sync_peer.py / ui/dialogs/sera_sync_dialog.py.
 
 Primary path: the NetworkListManager COM object (comtypes, already a
