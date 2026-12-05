@@ -10,7 +10,7 @@ A session runs over a mutual-TLS ``sync_transport.Session`` (P2-3). Frames (``"t
   bye     {reason, ...}              reason: done | schema | proto | office | identity | busy |
                                              bad_batch | apply_failed | protocol
   members {records: [...]}           signed member / office_admin records (P2-2)
-  changes {stream: "master"|"raw", items: [...]}   at most 500 changes / about 1 MB
+  changes {stream: "master"|"raw", items: [...]}   at most 500 changes / about 256 KB
   ack     {vectors}                  after each applied batch
   done    {}                         end of one side's changes
   need_snapshot {streams: [...]}     peer is below our compaction floor (P4-4)
@@ -112,7 +112,8 @@ POKE_PORT = 49156                 # the beacon port (P2-5); DiscoveryService pas
 POKE_MAGIC = "sera-sync-v3"
 MAX_POKE_BYTES = 512
 MAX_BATCH_CHANGES = 500
-MAX_BATCH_BYTES = 1024 * 1024
+MAX_BATCH_BYTES = 256 * 1024      # Lean Sync Q4: row data per frame, and in memory across all streams
+MIN_REFILL_BYTES = 16 * 1024      # least a stream reads ahead per refill (a row bigger than this still goes)
 MAX_RECEIVED_BATCH = 1000         # accepted from a peer (a sender sends at most 500)
 MAX_TOTAL_SESSIONS = 3
 MAX_VECTOR_ENTRIES = 10000
@@ -130,6 +131,11 @@ UNREACHABLE_BACKOFF_MAX_SECONDS = 600.0  # an unreachable PC is dialled 40 s, 80
 ACTIVITY_LOG_SECONDS = 300.0             # one "sync activity" line in sync.log this often (Part E)
 # Sync only when something changed (sync CPU blueprint Part B).
 FINGERPRINT_REFRESH_SECONDS = 5.0        # the scheduler re-reads this PC's fingerprint this often (B1)
+# Lean Sync Q3: the fingerprint is recomputed when something changed it (a local seal, a session
+# that moved data) and otherwise only this often, as a safety check. LEAN_EVENT_FINGERPRINT = False
+# restores the 5 s refresh.
+LEAN_EVENT_FINGERPRINT = True
+FINGERPRINT_SAFETY_SECONDS = 60.0
 FINGERPRINT_BEACON_MAX_AGE_SECONDS = 30.0  # a peer's fingerprint counts only from a beacon this fresh (B2)
 SAFETY_NET_SECONDS = 300.0               # a full session with every PC at least this often, matching or not (B4)
 LOCK_RETRIES = 3                         # a batch that hit a locked database is retried this often (C3)
@@ -259,11 +265,13 @@ class _SendCursor:
     def to_refill(self) -> list:
         return [o for o in self.read_to if not self.buf[o] and o not in self.ended]
 
-    def fill(self, origin: str, rows: list, limit: int) -> None:
+    def fill(self, origin: str, rows: list, limit: int, complete: Optional[bool] = None) -> None:
+        """``complete``: the read reached the end of the stream (default: fewer rows than ``limit``).
+        A read stopped early by the byte budget (Q4) is not complete."""
         self.buf[origin] = deque(rows)
         if rows:
             self.read_to[origin] = rows[-1]["origin_seq"]
-        if len(rows) < limit:
+        if len(rows) < limit if complete is None else complete:
             self.ended.add(origin)
 
     def peek(self) -> Optional[dict]:
@@ -347,6 +355,8 @@ class SyncEngine:
         self._on_fingerprint_changed = on_fingerprint_changed
         self._fingerprint: Optional[str] = None
         self._fp_master = None                      # (connection, stamp, members_rev, schema) memo
+        self._fp_soon = False                       # Lean Sync Q3: refresh_fingerprint_soon() asked
+        self.hub_policy = None                      # Lean Sync H3: sync_hub.HubPolicy, None = mesh
         self._last_full: dict[str, float] = {}      # device_id -> last completed session (monotonic)
         self.interval = interval
         self.jitter = jitter
@@ -722,6 +732,20 @@ class SyncEngine:
         with self._conn("master") as conn:
             return sync_discovery.get_connect_order(conn, device_id, beacon_addr=beacon)
 
+    def round_targets(self, members: list) -> list:
+        """Lean Sync H3: the members a timer round dials and a poke reaches (all of them in
+        mesh, or on the hub; the hub (+ old builds, + another hub) on a spoke)."""
+        policy = self.hub_policy
+        if policy is None:
+            return list(members)
+        try:
+            with self._lock:
+                states = {d: dict(self._peer(d)) for d in members}
+            return policy.targets(members, lambda d: states.get(d, {}))
+        except Exception:
+            _log.exception("hub policy failed; syncing with every member")
+            return list(members)
+
     def reachable_members(self) -> list:
         """Active members other than this PC that have at least one address to try."""
         out = []
@@ -1042,9 +1066,17 @@ class SyncEngine:
         elif result.error not in ("busy", "backoff", "not_a_member", "no_address"):
             _log.info("sync with %s did not complete: %s", result.device_id, result.error)
             self._event("sync_failed", device_id=result.device_id, reason=result.error)
+        if result.ok and (result.received or result.sent or result.applied or result.members_changed):
+            self.refresh_fingerprint_soon()          # Lean Sync Q3: this PC's data changed
         if result.received:
             # Checked once per scheduler round, not after every session that received data (A5).
             self._stalls_due = True
+        if result.ok and result.received and self.hub_policy is not None:
+            try:
+                if self.hub_policy.is_hub():
+                    self._wake_poke_sender()         # H3: the hub forwards a spoke's changes at once
+            except Exception:
+                pass
         if result.emitted:
             # A merge decision made while applying a REMOTE batch (natural-key merge, P3-4) needs
             # forwarding, so wake the poke sender -- but this is not this PC's own edit, so it
@@ -1270,11 +1302,22 @@ class SyncEngine:
         with self._conn(which) as conn:
             while len(items) < MAX_BATCH_CHANGES:
                 for origin in cursor.to_refill():
-                    rows = conn.execute(
+                    # Q4: one byte budget shared by all streams, so reading ahead holds about one
+                    # frame of rows in memory however many streams there are.
+                    share = max(MIN_REFILL_BYTES, MAX_BATCH_BYTES // max(1, len(cursor.streams())))
+                    cur = conn.execute(
                         "SELECT origin, origin_seq, hlc, tbl, row_key, op, data, sig FROM _sync_changes "
                         "WHERE origin = ? AND origin_seq > ? ORDER BY origin_seq LIMIT ?",
-                        (origin, cursor.read_to[origin], MAX_BATCH_CHANGES)).fetchall()
-                    cursor.fill(origin, [dict(zip(_CHANGE_COLS, r)) for r in rows], MAX_BATCH_CHANGES)
+                        (origin, cursor.read_to[origin], MAX_BATCH_CHANGES))
+                    rows, read, complete = [], 0, True
+                    for r in cur:
+                        rows.append(dict(zip(_CHANGE_COLS, r)))
+                        read += len(r[6] or "") + len(r[7] or "") + 120
+                        if read >= share:
+                            complete = False
+                            break
+                    cur.close()
+                    cursor.fill(origin, rows, MAX_BATCH_CHANGES, complete and len(rows) < MAX_BATCH_CHANGES)
                 item = cursor.peek()
                 if item is None:
                     break
@@ -1677,7 +1720,21 @@ class SyncEngine:
         sender too (``_finish``), but through ``_wake_poke_sender`` directly, since that isn't
         this PC's own edit (review finding #3, P3-7a)."""
         self._last_local_change_at = time.time()
+        self.refresh_fingerprint_soon()
         self._wake_poke_sender()
+
+    def refresh_fingerprint_soon(self) -> None:
+        """Lean Sync Q3: the scheduler recomputes the fingerprint at its next wake-up (now)."""
+        self._fp_soon = True
+        try:
+            with self._cond:
+                self._cond.notify_all()
+        except Exception:
+            pass
+
+    @staticmethod
+    def _fp_interval() -> float:
+        return FINGERPRINT_SAFETY_SECONDS if LEAN_EVENT_FINGERPRINT else FINGERPRINT_REFRESH_SECONDS
 
     def _wake_poke_sender(self) -> None:
         if self._running:
@@ -1701,9 +1758,8 @@ class SyncEngine:
             if self._poke_dests and time.monotonic() - self._poke_dests_at < 30.0:
                 return list(self._poke_dests)
         dests = []
-        for dev in sorted(self.transport.members.device_ids):
-            if dev == self.device_id:
-                continue
+        others = [d for d in sorted(self.transport.members.device_ids) if d != self.device_id]
+        for dev in self.round_targets(others):
             try:
                 order = self.connect_order(dev)
             except Exception:
@@ -1821,11 +1877,13 @@ class SyncEngine:
     def _schedule_rounds(self) -> None:
         next_round = time.monotonic() + self._next_round_delay()
         self.refresh_fingerprint()
-        next_fp = time.monotonic() + FINGERPRINT_REFRESH_SECONDS
+        next_fp = time.monotonic() + self._fp_interval()
         while True:
             with self._cond:
                 while not self._stop.is_set():
                     now = time.monotonic()
+                    if getattr(self, "_fp_soon", False):
+                        next_fp = now
                     due = min([next_round, next_fp] + list(self._poke_due.values()))
                     if due <= now:
                         break
@@ -1842,12 +1900,13 @@ class SyncEngine:
             if poked or round_due or time.monotonic() >= next_fp:
                 # Kept-open connections and the A3 memo make this a few PRAGMA reads when
                 # nothing changed. Fresh right before the round, so a skip compares today's data.
+                self._fp_soon = False
                 self.refresh_fingerprint()
-                next_fp = time.monotonic() + FINGERPRINT_REFRESH_SECONDS
+                next_fp = time.monotonic() + self._fp_interval()
             if round_due:
                 next_round = time.monotonic() + self._next_round_delay()
                 try:
-                    members = self.reachable_members()
+                    members = self.round_targets(self.reachable_members())
                 except Exception:
                     _log.exception("could not list members to sync with")
                     members = []

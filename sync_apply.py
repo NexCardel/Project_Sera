@@ -1167,7 +1167,7 @@ def apply_batch(db_path: str, hex_key: str, db_name: str, changes, *,
                 master_path: Optional[str] = None, admin_pubkey: Optional[str] = None,
                 get_signer: Optional[Callable[[], object]] = None, seq_state: Optional[str] = None,
                 now_ms: Optional[int] = None, timeout: float = 5.0, emit: bool = True,
-                retry_parked: bool = True) -> ApplyResult:
+                retry_parked: bool = True, conn=None) -> ApplyResult:
     """Applies ``changes`` (dicts as in ``_sync_changes``; ``data`` as a dict or JSON text) to one
     DB file in one transaction, then retries parked changes. See the module docstring.
 
@@ -1181,12 +1181,16 @@ def apply_batch(db_path: str, hex_key: str, db_name: str, changes, *,
     ``retry_parked()`` itself later (sync CPU blueprint C5: once per session, not per batch).
     Raises ``ApplyError`` for a malformed change (nothing applied) and re-raises any database
     error after rolling the whole batch back.
+    ``conn``: an open autocommit connection to ``db_path`` with foreign keys on (the Lean Sync G
+    writer's); it is left open. None opens a private one.
     """
     if db_name not in (MASTER_DB, RAW_DB):
         raise ValueError(f"unknown database {db_name!r}")
     parsed = [_normalise_change(c) for c in changes]
     result = ApplyResult()
-    conn = _open(db_path, hex_key, timeout)
+    own = conn is None
+    if own:
+        conn = _open(db_path, hex_key, timeout)
     master = None
     try:
         if not parsed and conn.execute("SELECT 1 FROM _sync_parked LIMIT 1").fetchone() is None:
@@ -1229,7 +1233,8 @@ def apply_batch(db_path: str, hex_key: str, db_name: str, changes, *,
             pass
         if master is not None:
             master.close()
-        conn.close()
+        if own:
+            conn.close()
 
 
 def retry_parked(db_path: str, hex_key: str, db_name: str, **kw) -> ApplyResult:
@@ -1244,56 +1249,77 @@ def run_raw_repoints(master_path: str, raw_path: str, hex_key: str, timeout: flo
     master.db and rawPayload.db are separate files, so this runs after the master transaction
     committed. Jobs stay in master.db's ``_sync_meta`` until rawPayload.db has committed, and
     re-running a job is harmless (AUTOINCREMENT ids are never reused). Returns the jobs done.
+    The three steps (``repoint_jobs``, ``repoint_raw``, ``repoint_done``) are separate so the
+    Lean Sync G writers can run each on their own connection.
     """
     m = sync_capture._open(master_path, hex_key, timeout)
     try:
-        jobs = json.loads(sync_capture._meta(m, REPOINT_META_KEY) or "[]")
+        jobs = repoint_jobs(m)
     finally:
         m.close()
     if not jobs:
         return 0
     r = _open(raw_path, hex_key, timeout)
     try:
-        live = {x[0] for x in r.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        r.execute("BEGIN IMMEDIATE")
-        try:
-            r.execute("UPDATE _sync_flags SET value = 1 WHERE name = 'applying'")
-            for table, old_id, new_id, new_gid in jobs:
-                for spec in sync_schema.tables_for(RAW_DB):
-                    if spec.name not in live:
-                        continue
-                    for col, target in spec.fk.items():
-                        if target != table:
-                            continue
-                        key_cols = list(spec.row_key)
-                        rows = r.execute(
-                            f"SELECT {', '.join(_q(c) for c in key_cols)} FROM {_q(spec.name)} "
-                            f"WHERE {_q(col)} = ?", (old_id,)).fetchall() if key_cols else []
-                        if old_id != new_id:
-                            r.execute(f"UPDATE {_q(spec.name)} SET {_q(col)} = ? WHERE {_q(col)} = ?",
-                                      (new_id, old_id))
-                        if spec.mode == LOCAL:
-                            continue
-                        for key in rows:
-                            r.execute("UPDATE _sync_clock SET vhash = ? WHERE tbl = ? AND row_key = ? AND col = ?",
-                                      (vhash(new_gid), spec.name, key_text(list(key)), col))
-            r.execute("UPDATE _sync_flags SET value = 0 WHERE name = 'applying'")
-            r.execute("COMMIT")
-        except BaseException:
-            r.execute("ROLLBACK")
-            raise
+        repoint_raw(r, jobs)
     finally:
         r.close()
     m = sync_capture._open(master_path, hex_key, timeout)
     try:
-        m.execute("BEGIN IMMEDIATE")
+        repoint_done(m, jobs)
+    finally:
+        m.close()
+    return len(jobs)
+
+
+def repoint_jobs(master_conn) -> list:
+    """The re-pointing jobs waiting in master.db's ``_sync_meta``."""
+    return json.loads(sync_capture._meta(master_conn, REPOINT_META_KEY) or "[]")
+
+
+def repoint_raw(r, jobs: list) -> None:
+    """Applies ``jobs`` to rawPayload.db in one transaction (``r``: an autocommit connection)."""
+    live = {x[0] for x in r.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    r.execute("BEGIN IMMEDIATE")
+    try:
+        r.execute("UPDATE _sync_flags SET value = 1 WHERE name = 'applying'")
+        for table, old_id, new_id, new_gid in jobs:
+            for spec in sync_schema.tables_for(RAW_DB):
+                if spec.name not in live:
+                    continue
+                for col, target in spec.fk.items():
+                    if target != table:
+                        continue
+                    key_cols = list(spec.row_key)
+                    rows = r.execute(
+                        f"SELECT {', '.join(_q(c) for c in key_cols)} FROM {_q(spec.name)} "
+                        f"WHERE {_q(col)} = ?", (old_id,)).fetchall() if key_cols else []
+                    if old_id != new_id:
+                        r.execute(f"UPDATE {_q(spec.name)} SET {_q(col)} = ? WHERE {_q(col)} = ?",
+                                  (new_id, old_id))
+                    if spec.mode == LOCAL:
+                        continue
+                    for key in rows:
+                        r.execute("UPDATE _sync_clock SET vhash = ? WHERE tbl = ? AND row_key = ? AND col = ?",
+                                  (vhash(new_gid), spec.name, key_text(list(key)), col))
+        r.execute("UPDATE _sync_flags SET value = 0 WHERE name = 'applying'")
+        r.execute("COMMIT")
+    except BaseException:
+        r.execute("ROLLBACK")
+        raise
+
+
+def repoint_done(m, jobs: list) -> None:
+    """Removes the finished ``jobs`` from master.db's queue (``m``: an autocommit connection)."""
+    m.execute("BEGIN IMMEDIATE")
+    try:
         now = json.loads(sync_capture._meta(m, REPOINT_META_KEY) or "[]")
         rest = now[len(jobs):] if now[:len(jobs)] == jobs else [j for j in now if j not in jobs]
         sync_capture._set_meta(m, REPOINT_META_KEY, json.dumps(rest))
         m.execute("COMMIT")
-    finally:
-        m.close()
-    return len(jobs)
+    except BaseException:
+        m.execute("ROLLBACK")
+        raise
 
 
 def parked_changes(db_path: str, hex_key: str, older_than_seconds: Optional[float] = None,

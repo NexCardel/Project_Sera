@@ -105,7 +105,7 @@ class Target:
 
 
 _ROW_COLUMNS = ("id, client_id, portal, period_label, arn_number, capture_method, status, "
-                "raw_payload_json, captured_by, created_at, dataset_key")
+                "sera_payload(raw_payload_json) AS raw_payload_json, captured_by, created_at, dataset_key")
 
 
 def find_targets(db: Any, arn_re: "re.Pattern[str]", date_from: Optional[date] = None,
@@ -647,7 +647,7 @@ def apply_report(app_dir: Path, db_factory: Callable[[], Any], report: Path, inc
     for r, vals, _why in todo:
         rid = int(r["row_id"])
         with db._connect_raw() as conn:
-            cur = conn.execute("SELECT arn_number, dataset_key, capture_method, created_at, raw_payload_json, captured_by, "
+            cur = conn.execute("SELECT arn_number, dataset_key, capture_method, created_at, sera_payload(raw_payload_json) AS raw_payload_json, captured_by, "
                                "status FROM tracker_dump WHERE id = ?", (rid,)).fetchone()
         if cur is None or (cur[0], cur[1], cur[2]) != (r["arn"], r["old_dataset_key"], r["capture_method"]):
             counts["changed"] += 1

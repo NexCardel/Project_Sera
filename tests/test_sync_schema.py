@@ -57,6 +57,7 @@ def test_registry_covers_expected_tables():
     expected_raw = {
         "tracker_dump", "sdc_session_timelines", "client_raw_containers",
         "client_raw_container_light", "client_container_notes",
+        "tracker_dump_facts", "tracker_dump_fact_cands", "tracker_identity_map",
         "sdis_fields", "sdis_decisions", "sdis_mcl", "sdis_config", "filing_events",
     }
 

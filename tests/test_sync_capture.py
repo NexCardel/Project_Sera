@@ -931,7 +931,9 @@ def test_replaced_db_file_never_reuses_sequence_numbers(tmp_path):
     state = json.loads((tmp_path / "pc" / "keys" / "sync_seq.json").read_text(encoding="utf-8"))
     assert state[stream] == top
 
-    # restore the older file (as restore_from / a staged swap would)
+    # restore the older file (as restore_from / a staged swap would; Sera closed: the Lean Sync G
+    # writers hold their connections open until the database is closed)
+    d.close()
     for s in ("-wal", "-shm"):
         for name in ("master.db", "rawPayload.db"):
             p = tmp_path / "pc" / (name + s)

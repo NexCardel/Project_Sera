@@ -329,7 +329,10 @@ def test_save_tracker_dump_media_updates_raw_payload_json(tmp_path):
 
     class TestDB(TrackerDumpMixin):
         def _connect_raw(self):
-            return sqlite3.connect(db_file)
+            from sera_db import payload_codec
+            c = sqlite3.connect(db_file)
+            payload_codec.register(c)        # what SeraDatabase._connect_raw does (Lean Sync P2)
+            return c
 
     conn = sqlite3.connect(db_file)
     conn.execute("CREATE TABLE tracker_dump (id INTEGER PRIMARY KEY, notes TEXT, screenshot_path TEXT, raw_payload_json TEXT)")
@@ -546,7 +549,10 @@ def test_srpf_and_tracker_dump_original_author_flow(tmp_path):
 
     class TestFullDB(SrpfMixin, TrackerDumpMixin):
         def _connect_raw(self):
-            return sqlite3.connect(db_file)
+            from sera_db import payload_codec
+            c = sqlite3.connect(db_file)
+            payload_codec.register(c)        # what SeraDatabase._connect_raw does (Lean Sync P2)
+            return c
         def _connect(self):
             return sqlite3.connect(master_file)
 

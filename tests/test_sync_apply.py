@@ -884,6 +884,8 @@ def test_raw_repoint_job_survives_until_rawpayload_commits(nodes, monkeypatch):
     dump = _add_tracker(holder.db, client_id=_client_id(holder, loser))
     real = sync_apply.run_raw_repoints
     monkeypatch.setattr(sync_apply, "run_raw_repoints", lambda *a, **k: 0)
+    import database
+    monkeypatch.setattr(database.SeraDatabase, "_run_raw_repoints", lambda self: 0)   # the writer path
     pull(holder, receiver)                       # holder merges; raw re-point "crashes"
     assert json.loads(_q1(holder, "SELECT value FROM _sync_meta WHERE key = ?", (sync_apply.REPOINT_META_KEY,)))
     monkeypatch.setattr(sync_apply, "run_raw_repoints", real)

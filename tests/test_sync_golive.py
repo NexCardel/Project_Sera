@@ -107,7 +107,7 @@ def _start_non_admin(node, admin, server):
         session.close()
     sync_shadow.stage_shadow_start(node.app_dir, plan)
     node.db.set_seal_listener(None)
-    node._db = None
+    node.drop_db()
     assert sync_shadow.apply_pending_shadow_start(node.app_dir) is not None
     sync_shadow.skip_shadow_salvage(node.app_dir)      # the start-up salvage offer, answered
     _wire(node)
@@ -130,7 +130,7 @@ def _restart(node):
     """What a restart does: nothing holds the DB open, the staged go-live is installed before
     the DB is opened again, then the app re-wires the engine."""
     node.db.set_seal_listener(None)
-    node._db = None
+    node.drop_db()
     outcome = sync_shadow.apply_pending_go_live(node.app_dir)
     _wire(node)
     return outcome
@@ -476,7 +476,7 @@ def test_tampered_staged_file_is_refused_and_the_pc_stays_in_shadow_mode(cluster
         f.write(b"\0" * 16)
     live_before = _live_file_digest(b)
     b.db.set_seal_listener(None)
-    b._db = None
+    b.drop_db()
     with pytest.raises(sync_shadow.GoLiveError):
         sync_shadow.apply_pending_go_live(b.app_dir)
     assert _live_file_digest(b) == live_before
@@ -499,7 +499,7 @@ def test_install_waits_while_the_old_process_still_holds_a_file(cluster, monkeyp
     b = h.nodes[1]
     sync_shadow.stage_go_live(b.db, b.app_dir)
     b.db.set_seal_listener(None)
-    b._db = None
+    b.drop_db()
     import sync_shadow as ss
     real_replace = ss.os.replace
     locked = {"n": 0}
@@ -522,7 +522,7 @@ def test_install_still_locked_after_the_wait_is_put_back(cluster, monkeypatch):
     b = h.nodes[1]
     sync_shadow.stage_go_live(b.db, b.app_dir)
     b.db.set_seal_listener(None)
-    b._db = None
+    b.drop_db()
     before = _live_file_digest(b)
     import sync_shadow as ss
     real_replace = ss.os.replace
@@ -550,7 +550,7 @@ def test_install_waits_for_the_process_that_staged_it_to_exit(cluster):
     b = h.nodes[1]
     sync_shadow.stage_go_live(b.db, b.app_dir)
     b.db.set_seal_listener(None)
-    b._db = None
+    b.drop_db()
     pending_path = Path(b.app_dir) / "incoming" / "golive" / "pending.json"
     pending = json.loads(pending_path.read_text(encoding="utf-8"))
     assert pending["pid"] == os.getpid()
@@ -586,7 +586,7 @@ def test_crash_after_the_files_moved_is_finished_at_the_next_start(cluster, monk
     b = h.nodes[1]
     sync_shadow.stage_go_live(b.db, b.app_dir)
     b.db.set_seal_listener(None)
-    b._db = None
+    b.drop_db()
     import sync_shadow as ss
     real = ss._finish_go_live
     monkeypatch.setattr(ss, "_finish_go_live", lambda *a, **k: (_ for _ in ()).throw(KeyboardInterrupt()))
@@ -605,7 +605,7 @@ def test_crash_halfway_through_the_moves_is_put_back_at_the_next_start(cluster, 
     b = h.nodes[1]
     sync_shadow.stage_go_live(b.db, b.app_dir)
     b.db.set_seal_listener(None)
-    b._db = None
+    b.drop_db()
     live_before = _live_file_digest(b)
     import os as _os
     import sync_shadow as ss

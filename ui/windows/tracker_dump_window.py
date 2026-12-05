@@ -2737,6 +2737,53 @@ class TrackerDumpWindow(QWidget):
             MessageBox.critical(self, "Error Loading Dumps", f"Could not load tracker dumps: {e}")
 
     REUSE_DATA_FOR_S = 60.0
+    PATCH_MAX_ITEMS = 200          # Lean Sync L2: above this, a patch is a full reload
+
+    def patch_rows(self, keys=None, row_ids=None) -> bool:
+        """Lean Sync L2: after a sync rebuilt only some containers, update just those in the open
+        list (grouped view: container ``keys``; raw view: tracker_dump ``row_ids``) instead of
+        reloading everything. Falls back to load_data() when it cannot patch: nothing loaded yet,
+        no keys for the current view, or too many. Returns True when it patched."""
+        try:
+            is_grouped = (self.cmb_view_mode.currentIndex() == 0)
+            items = keys if is_grouped else row_ids
+            cache = getattr(self, "_dumps_cache", None)
+            if cache is None or getattr(self, "_loaded_state", None) is None or items is None                     or len(items) > self.PATCH_MAX_ITEMS:
+                self.load_data()
+                return False
+            if not items:
+                return True
+            if is_grouped:
+                wanted = {str(k).strip().upper() for k in items}
+                fresh = []
+                for k in wanted:
+                    fresh.extend(self.db.get_srpf_containers(limit=1, slim=True, identity_key=k))
+                kept = [c for c in cache if str(c.get("identity_key") or "").strip().upper() not in wanted]
+                kept.extend(fresh)
+                kept.sort(key=lambda c: str(c.get("last_updated") or ""), reverse=True)
+            else:
+                wanted = {int(i) for i in items}
+                fresh = []
+                for i in wanted:
+                    fresh.extend(self.db.get_tracker_dumps(limit=1, slim=True, dump_id=i))
+                kept = [r for r in cache if r.get("id") not in wanted]
+                kept.extend(fresh)
+                kept.sort(key=lambda r: (str(r.get("created_at") or ""), r.get("id") or 0), reverse=True)
+            self._dumps_cache = kept
+            v_val = self.table.verticalScrollBar().value()
+            self._update_summary()
+            self._apply_filters()
+            if v_val > 0:
+                self.table.verticalScrollBar().setValue(v_val)
+            state = self._loaded_state
+            gen = self.db.data_generation() if hasattr(self.db, "data_generation") else None
+            raw_gen = self.db.raw_generation() if hasattr(self.db, "raw_generation") else None
+            self._loaded_state = (gen, raw_gen, state[2], time.monotonic())
+            return True
+        except Exception as e:
+            print(f"[tracker] patch after sync failed, reloading: {e}")
+            self.load_data()
+            return False
 
     def set_sidebar_collapsed(self, collapsed):
         """The title-row sidebar button shows only while the sidebar is collapsed."""

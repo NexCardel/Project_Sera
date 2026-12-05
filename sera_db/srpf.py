@@ -772,7 +772,7 @@ class SrpfMixin:
                     owned_ids = [int(m.group(1))]
                 else:
                     rows = conn.execute(
-                        "SELECT id, unassigned_identity, arn_number, raw_payload_json FROM tracker_dump "
+                        "SELECT id, unassigned_identity, arn_number, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump "
                         "WHERE client_id IS NULL OR client_id = 0"
                     ).fetchall()
                     for rid, unassigned, arn, payload in rows:
@@ -808,7 +808,7 @@ class SrpfMixin:
                 # 1. If session_id is provided, search specifically for it first
                 if session_id:
                     cur = r_conn.execute(
-                        f"SELECT arn_number, unassigned_identity, raw_payload_json, created_at, client_id FROM tracker_dump WHERE raw_payload_json LIKE ? ORDER BY created_at DESC, {order_sec}, id DESC LIMIT 50",
+                        f"SELECT arn_number, unassigned_identity, sera_payload(raw_payload_json) AS raw_payload_json, created_at, client_id FROM tracker_dump WHERE sera_payload(raw_payload_json) LIKE ? ORDER BY created_at DESC, {order_sec}, id DESC LIMIT 50",
                         (f'%"{session_id}"%',)
                     )
                     for arn_num, unassigned_id, raw_json, c_at, cid in cur.fetchall():
@@ -831,7 +831,7 @@ class SrpfMixin:
 
                 # 2. Fallback to time-based proximity matching (ordered by (created_at, gid) descending)
                 cur = r_conn.execute(
-                    f"""SELECT arn_number, unassigned_identity, raw_payload_json, created_at, portal, client_id 
+                    f"""SELECT arn_number, unassigned_identity, sera_payload(raw_payload_json) AS raw_payload_json, created_at, portal, client_id 
                        FROM tracker_dump 
                        WHERE created_at IS NOT NULL 
                        ORDER BY created_at DESC, {order_sec}, id DESC LIMIT 100"""
@@ -1030,7 +1030,7 @@ class SrpfMixin:
         mcl_cols = self.get_mcl_columns()
         with self._connect_raw() as conn:
             rows = conn.execute(
-                "SELECT raw_payload_json FROM tracker_dump WHERE raw_payload_json IS NOT NULL "
+                "SELECT sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE sera_payload(raw_payload_json) IS NOT NULL "
                 "ORDER BY created_at DESC LIMIT ?", (limit,)
             ).fetchall()
         points: dict[str, dict] = {}
@@ -1128,8 +1128,8 @@ class SrpfMixin:
         record (oldest first, so the newest capture's improvements win). Returns clients changed."""
         with self._connect_raw() as conn:
             rows = conn.execute(
-                "SELECT client_id, raw_payload_json FROM tracker_dump "
-                "WHERE client_id IS NOT NULL AND client_id != 0 AND raw_payload_json IS NOT NULL "
+                "SELECT client_id, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump "
+                "WHERE client_id IS NOT NULL AND client_id != 0 AND sera_payload(raw_payload_json) IS NOT NULL "
                 "ORDER BY created_at"
             ).fetchall()
         changed = set()

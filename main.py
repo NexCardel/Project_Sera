@@ -260,6 +260,8 @@ class SeraApp:
         self.sync_bridge.engine_alert_signal.connect(
             lambda text, level: getattr(self, "shell", None) and self.shell.show_alert(text, level=level, duration=0))
         self._synced_tables_lock = threading.Lock()
+        self._tracker_patch_lock = threading.Lock()
+        self._tracker_patch = None          # Lean Sync L2: see _note_tracker_patch
         self._synced_tables_pending = set()
         self._synced_tables_last_emit = 0.0
         self._synced_tables_flush_timer = None
@@ -435,22 +437,14 @@ class SeraApp:
             self.clipboard_watcher.actor = self.actor
         loading_dlg.show()
 
-        # Start Sera Sync LAN peer service
+        # Start Sera Sync LAN peer service. Lean Sync Q1: an office-mode PC runs Sera Sync v3 only;
+        # the legacy SyncPeerService (five threads, v2 beacons) is replaced below by
+        # sync_status.SyncStatusHub once discovery listens on the beacon port itself. A PC on a
+        # legacy key (no v3) keeps the old service. LEAN_RETIRE_PEER_SERVICE = False restores it.
         loading_dlg.set_status("Starting Sera Sync LAN discovery...")
-        from sync_peer import SyncPeerService
-        self.sync_service = SyncPeerService(
-            db_path=self.db_path,
-            salt_path=self.salt_path,
-            username=self.actor_alias,
-            db=self.db,
-            hex_key=hex_key,
-            key_id=self.key_id,
-            on_sync_received=self._on_sync_received,
-            on_live_sync_received=self._on_live_sync_received,
-            on_error=lambda msg: print(f"[Sera Sync] {msg}"),
-            on_join_approval_requested=self._on_join_approval_requested,
-        )
-        self.sync_service.start()
+        self.sync_service = None
+        if not (self.LEAN_RETIRE_PEER_SERVICE and self.key_mode == "office"):
+            self._start_legacy_peer_service(hex_key)
 
         # Sera Sync v3 LAN discovery (P2-5/P2-7), office mode only. Shares the beacon socket
         # with the legacy (v2) listener above via on_v3_beacon (P2-5's design) instead of
@@ -483,12 +477,23 @@ class SeraApp:
                         office_tag=sync_discovery.compute_office_tag(bytes.fromhex(hex_key)),
                         device_id=own_identity.device_id,
                         device_name=self.actor_alias,
-                        listen=False,
+                        listen=self.sync_service is None,     # Q1: discovery owns the beacon port
                     )
-                    self.sync_service.on_v3_beacon = self.discovery_service.handle_datagram
+                    if self.sync_service is not None:
+                        self.sync_service.on_v3_beacon = self.discovery_service.handle_datagram
+                    else:
+                        import sync_status
+                        self.sync_service = sync_status.SyncStatusHub(
+                            db=self.db, db_path=self.db_path, key_id=self.key_id,
+                            discovery=self.discovery_service)
                     self.discovery_service.start()
+                    if not hasattr(self.sync_service, "on_v3_beacon"):
+                        self.sync_service.start()          # loads the manual peers into discovery
             except Exception as exc:
                 print(f"[Sera Sync] v3 discovery service failed to start: {exc}")
+        if self.sync_service is None:
+            # No v3 discovery after all: keep the legacy service so the beacon port is served.
+            self._start_legacy_peer_service(hex_key)
 
         # Sera Sync v3 session engine (P3-5) + shadow mode (P3-7), office mode only. The engine
         # runs in every sync mode: idle in "off" (still exchanges HELLO/membership so P2-2
@@ -531,6 +536,37 @@ class SeraApp:
                     interval=resource_governor.sync_interval(sync_engine.SYNC_INTERVAL_SECONDS),
                 )
                 self.discovery_service.fingerprint_fn = self.sync_engine.fingerprint
+                # Lean Sync H1: this PC's hub score and tier travel in its beacon (nothing elects a
+                # hub yet; that is H2). The score comes from hardware, screen-time history and load.
+                try:
+                    import sync_hub_score
+                    from core import screentime as _screentime
+
+                    def _own_screentime_rows(_db=self.db, _app_dir=self.app_dir):
+                        pc = _screentime.pc_name(_app_dir)
+                        return [r for r in _screentime.read_office(_db, limit=2000) if r["pc"] == pc]
+
+                    _disc = self.discovery_service
+                    self.hub_scorer = sync_hub_score.HubScorer(
+                        sessions_fn=_own_screentime_rows,
+                        only_pc_online_fn=lambda: not _disc.get_all_beacon_sightings(30.0),
+                    )
+                    _disc.hub_score_fn = self.hub_scorer.score
+                    _disc.tier_fn = self.hub_scorer.tier
+                    # Lean Sync H2/H3: hub election from the beacons; the office setting
+                    # sync_topology (mesh | hub, default mesh) decides whether it routes traffic.
+                    import sync_hub
+                    # The policy caches the setting; reload() re-reads it (settings synced in, or
+                    # the Sera Sync panel's switch).
+                    _elector = sync_hub.HubElector(
+                        self.sync_engine.device_id, self.hub_scorer.score, _disc.get_all_beacon_sightings)
+                    _policy = sync_hub.HubPolicy(
+                        self.sync_engine.device_id, _elector, self._read_sync_topology,
+                        _disc.get_all_beacon_sightings)
+                    self.sync_engine.hub_policy = _policy
+                    _disc.hub_fn = _policy.hub
+                except Exception as exc:
+                    print(f"[Sera Sync] hub score unavailable: {exc}")
                 self._sync_engine_server = self.sync_transport.serve(
                     lambda session: sync_office.dispatch_session(session, self.app_dir, self.sync_engine),
                     host="0.0.0.0",
@@ -554,6 +590,7 @@ class SeraApp:
                         target=sync_shadow.mirror_own_changes_to_replica, args=(self.db, self.app_dir),
                         name="shadow-mirror-catch-up", daemon=True).start()
                 self.db.set_seal_timing_callback(_seal_timing_cb)
+                self.db.set_writer_event_callback(self._on_db_writer_event)
                 # SDIS excavator: on its own timer, sends unsent capture files to the admin PC (or parks
                 # them with a live line in the sync panel); on the admin PC it checks what arrived.
                 from core.sdis.excavator import Excavator
@@ -2661,16 +2698,56 @@ class SeraApp:
             self._deferred_refreshes = {}
         self._deferred_refreshes[key] = fn
 
+    # Lean Sync L2 off switch: False = the tracker window reloads everything after a sync.
+    LEAN_PATCH_WINDOWS = True
+
+    def _patch_lock(self):
+        lock = getattr(self, "_tracker_patch_lock", None)
+        if lock is None:
+            lock = self._tracker_patch_lock = threading.Lock()
+        return lock
+
+    def _note_tracker_patch(self, result) -> None:
+        """Collects what the incremental rebuilds changed (background thread) until the tracker
+        window takes it. ``result`` None (a full rebuild) means "reload everything"."""
+        with self._patch_lock():
+            pending = getattr(self, "_tracker_patch", None)
+            if result is None or pending == "full":
+                self._tracker_patch = "full"
+            elif pending is None:
+                self._tracker_patch = {"keys": set(result.get("keys") or ()),
+                                       "ids": set(result.get("changed_ids") or ())}
+            else:
+                pending["keys"] |= set(result.get("keys") or ())
+                pending["ids"] |= set(result.get("changed_ids") or ())
+
+    def _take_tracker_patch(self):
+        """What changed since the last take: a {"keys", "ids"} dict, or None = reload everything."""
+        with self._patch_lock():
+            patch, self._tracker_patch = getattr(self, "_tracker_patch", None), None
+        return patch if isinstance(patch, dict) else None
+
+    def _refresh_tracker_after_sync(self) -> None:
+        win = getattr(self, "tracker_dump_win", None)
+        if win is None:
+            return
+        patch = self._take_tracker_patch()
+        if self.LEAN_PATCH_WINDOWS and patch is not None and win.isVisible() and hasattr(win, "patch_rows"):
+            win.patch_rows(keys=patch["keys"], row_ids=patch["ids"])
+        else:
+            win.load_data()
+
     def _refresh_synced_screens(self, targets) -> None:
         """Refreshes the named screens after synced data arrived, via _refresh_when_seen."""
         refreshers = {
             "dashboard_win": "refresh", "search_win": "refresh", "admin_win": "refresh",
-            "tracker_dump_win": "load_data",
         }
         for name, method in refreshers.items():
             win = getattr(self, name, None)
             if name in targets and win:
                 self._refresh_when_seen(name, getattr(win, method))
+        if "tracker_dump_win" in targets and getattr(self, "tracker_dump_win", None):
+            self._refresh_when_seen("tracker_dump_win", self._refresh_tracker_after_sync)
         detail = getattr(self, "detail_win", None)
         if "detail_win" in targets and detail is not None:
             def _reload_detail(d=detail):
@@ -3183,6 +3260,33 @@ class SeraApp:
         finally:
             event.set()
 
+    LEAN_RETIRE_PEER_SERVICE = True
+
+    def _read_sync_topology(self) -> str:
+        """Office setting sync_topology (Lean Sync H3): "hub" or "mesh" (default)."""
+        import sync_hub
+        try:
+            value = (self.db.get_setting(sync_hub.TOPOLOGY_SETTING, sync_hub.DEFAULT_TOPOLOGY) or "").strip().lower()
+        except Exception:
+            value = ""
+        return sync_hub.HUB if value == sync_hub.HUB else sync_hub.MESH
+
+    def _start_legacy_peer_service(self, hex_key) -> None:
+        from sync_peer import SyncPeerService
+        self.sync_service = SyncPeerService(
+            db_path=self.db_path,
+            salt_path=self.salt_path,
+            username=self.actor_alias,
+            db=self.db,
+            hex_key=hex_key,
+            key_id=self.key_id,
+            on_sync_received=self._on_sync_received,
+            on_live_sync_received=self._on_live_sync_received,
+            on_error=lambda msg: print(f"[Sera Sync] {msg}"),
+            on_join_approval_requested=self._on_join_approval_requested,
+        )
+        self.sync_service.start()
+
     def _handle_live_sync_received_main_thread(self, sender_username: str, sender_host: str):
         """Main thread GUI handler for live auto-sync without app restart."""
         try:
@@ -3193,9 +3297,11 @@ class SeraApp:
             if hasattr(self, "shell") and self.shell:
                 self.shell.show_alert(f"🔄 Database & Tracker auto-synced live from {sender_username} ({sender_host})", level="success", duration=4500)
 
-            # Re-sync allied reports & workbooks in background thread
+            # Re-sync allied reports & workbooks in background thread (Lean Sync Q1: the
+            # incremental rebuild, not a second full one)
+            from core.ltt import monthly as _ltt_monthly
             threading.Thread(
-                target=lambda: (self.db.re_resolve_all_tracker_dumps(),),
+                target=lambda: _ltt_monthly.rebuild_containers(self.db),
                 name="sync-live-allied-reports",
                 daemon=True
             ).start()
@@ -3207,6 +3313,19 @@ class SeraApp:
     # callback SyncEngine's public API expects (P3-5 notes); P3-7 passes it in when the
     # engine is wired into the app. It runs on the engine's background thread.
     # ------------------------------------------------------------------
+
+    def _on_db_writer_event(self, what: str, which: str, why: str) -> None:
+        """Lean Sync G: a database writer restarted, or stopped after too many restarts (any
+        thread; the alert is shown on the GUI thread)."""
+        name = "the office database" if which == "master" else "the portal pages database"
+        if what == "stopped":
+            self.sync_bridge.engine_alert_signal.emit(
+                f"Sera stopped writing to {name} after repeated errors. Save nothing more and "
+                "restart Sera.", "error")
+        else:
+            self.sync_bridge.engine_alert_signal.emit(
+                f"Sera's writer for {name} restarted ({why}). Nothing was lost; if this keeps "
+                "happening, restart Sera.", "warning")
 
     def on_sync_engine_event(self, kind: str, info: dict):
         if kind == "catch_up_staged":
@@ -3225,6 +3344,12 @@ class SeraApp:
             if db is not None and db.get_sync_mode() != "live":
                 return
             self._queue_synced_tables(info.get("tables") or ())
+            if "app_settings" in (info.get("tables") or ()):
+                if hasattr(self.sync_service, "reload_manual_peers"):
+                    self.sync_service.reload_manual_peers()   # Q1: another PC edited the manual peer list
+                policy = getattr(getattr(self, "sync_engine", None), "hub_policy", None)
+                if policy is not None:
+                    policy.reload()   # H3: mesh | hub, office-wide
             if "sdis_fields" in (info.get("tables") or ()):
                 self._write_sdis_fields()   # SDIS Part Q: another PC registered/renamed/retired a field
             if "sdis_config" in (info.get("tables") or ()):
@@ -3240,9 +3365,11 @@ class SeraApp:
                     except Exception:
                         pass
                     from core.ltt import monthly as _ltt_monthly
-                    _ltt_monthly.refresh_after_sync(
-                        db, on_done=lambda: self.sync_bridge.engine_synced_signal.emit(
-                            ["tracker_dump", "client_raw_containers"]))
+                    def _rebuilt(result):
+                        self._note_tracker_patch(result)
+                        self.sync_bridge.engine_synced_signal.emit(["tracker_dump", "client_raw_containers"])
+
+                    _ltt_monthly.refresh_after_sync(db, on_done=_rebuilt)
                 except Exception as e:
                     print(f"[ltt] could not schedule the refresh after sync: {e}")
         elif kind == "clock_ahead":

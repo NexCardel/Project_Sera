@@ -20,6 +20,14 @@ SKELETON_NAME_REGEX = re.compile(
 )
 
 
+def _loads_payload(raw_payload_json):
+    """The payload as an object, from text or the packed SZ1 form (Lean Sync P1/P2); a dict passes."""
+    if isinstance(raw_payload_json, (bytes, bytearray, memoryview)):
+        from sera_db.payload_codec import decode
+        raw_payload_json = decode(raw_payload_json)
+    return json.loads(raw_payload_json) if isinstance(raw_payload_json, str) else raw_payload_json
+
+
 def is_sgt_capture(capture_method) -> bool:
     """A row SGT wrote (SGT_live / SGT_shadow / SGT_sdis_info). SGT names a row's client only from what
     its own session read; a row it sends without a PAN/GSTIN must never borrow one from another row."""
@@ -30,7 +38,7 @@ def payload_device_name(raw_payload_json) -> str:
     """The PC a capture came from (core/vsdc/vsdc_alerts.stamp_device_name puts it at the payload's top
     level and inside raw_payload), or "" when the payload does not say."""
     try:
-        p = json.loads(raw_payload_json) if isinstance(raw_payload_json, str) else raw_payload_json
+        p = _loads_payload(raw_payload_json)
     except (TypeError, ValueError):
         return ""
     if not isinstance(p, dict):
@@ -42,7 +50,7 @@ def payload_device_name(raw_payload_json) -> str:
 def payload_original_author(raw_payload_json) -> str:
     """The PC that filed the return and captured the ARN live, or "" when not known."""
     try:
-        p = json.loads(raw_payload_json) if isinstance(raw_payload_json, str) else raw_payload_json
+        p = _loads_payload(raw_payload_json)
     except (TypeError, ValueError):
         return ""
     if not isinstance(p, dict):
@@ -76,7 +84,7 @@ def stamp_payload_original_author(raw_payload_json, author: str):
     if not author:
         return raw_payload_json
     try:
-        p = json.loads(raw_payload_json) if isinstance(raw_payload_json, str) else raw_payload_json
+        p = _loads_payload(raw_payload_json)
     except (TypeError, ValueError):
         return raw_payload_json
     if not isinstance(p, dict):

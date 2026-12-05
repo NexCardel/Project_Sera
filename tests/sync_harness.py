@@ -406,6 +406,13 @@ class HarnessNode:
         """Returns the database digest of this node."""
         return digest(self)
 
+    def drop_db(self) -> None:
+        """Forgets this node's SeraDatabase as a quitting Sera would: closed first (its Lean Sync G
+        writers hold their connections open until then), so the files can be moved."""
+        db, self._db = self._db, None
+        if db is not None:
+            db.close()
+
     def connect(self, peer: "HarnessNode | str", **kw) -> Session:
         """Opens a verified mutual-TLS connection to peer, checking harness partitions."""
         peer_node = self.harness.get_node(peer)
@@ -741,7 +748,7 @@ class SyncHarness:
         what ``before_open`` returned. The mode is left as the DB says unless ``set_live``."""
         node = self.get_node(node)
         node.close()
-        node._db = None
+        node.drop_db()
         node.events.clear()
         result = before_open(node) if before_open is not None else None
         self._start_node(node, set_live=set_live)

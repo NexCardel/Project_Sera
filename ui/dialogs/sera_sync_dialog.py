@@ -30,6 +30,8 @@ from ui.components.kit import (
     EmptyState,
     LabelledAction,
     LogView,
+    SettingRow,
+    Switch,
     Tabs,
     StatusStrip,
     ask_confirm,
@@ -549,6 +551,24 @@ class SeraSyncDialog(QDialog):
         summary.add_widget(self.sync_status_warning_label)
         lay.addWidget(summary)
 
+        # Lean Sync H3: office setting sync_topology. Off = mesh (every PC syncs with every
+        # PC); on = one elected PC carries the traffic and the others sync only with it.
+        routing = Card("Sync routing")
+        self.hub_switch = Switch(tooltip="Route sync through one hub PC")
+        self.hub_switch.toggled.connect(self._on_hub_switch_toggled)
+        routing.add_row(SettingRow(
+            "Route sync through one hub PC",
+            "Office-wide. Off: every PC syncs with every other PC. On: the PC best suited to it "
+            "(plugged in, idle, a fast disk) carries the traffic; the others fall back to syncing "
+            "with everyone if it stops answering.",
+            control=self.hub_switch))
+        self.hub_label = QLabel("")
+        self.hub_label.setProperty("class", "HintText")
+        self.hub_label.setWordWrap(True)
+        routing.add_widget(self.hub_label)
+        lay.addWidget(routing)
+        self._refresh_hub_switch()
+
         # Turning shadow mode on / resetting it (P3-7b). Admin mode (PIN) is asked for again.
         shadow = Card("Shadow mode")
         self.shadow_mode_label = QLabel("Shadow mode: off")
@@ -946,6 +966,7 @@ class SeraSyncDialog(QDialog):
         if stalled:
             summary += f"   •   Stalled: {stalled} stream(s)"
         self.sync_status_summary_label.setText(summary)
+        self._refresh_hub_switch()
 
         # The tab's count badge (POLISH-PLAN P-13): what needs a person -- conflicts to settle and
         # stalled streams -- amber; otherwise the changes still waiting to go out, neutral.
@@ -1062,6 +1083,80 @@ class SeraSyncDialog(QDialog):
         "into the data staff work with. Sera checks the copies every 30 minutes.\n\n"
         "Going live needs 7 days in a row with: no capture-check mismatch, equal replicas on all "
         "PCs within 2 minutes of quiet, and no parked change older than 1 hour.")
+
+    def _hub_policy(self):
+        return getattr(self.sync_engine, "hub_policy", None) if self.sync_engine is not None else None
+
+    def _refresh_hub_switch(self):
+        """Shows the stored sync_topology and, when routing through a hub, which PC it is."""
+        if not hasattr(self, "hub_switch"):
+            return
+        import sync_hub
+        policy = self._hub_policy()
+        if policy is not None:
+            on = policy.mode() == sync_hub.HUB
+        else:
+            try:
+                stored = self.db.get_setting(sync_hub.TOPOLOGY_SETTING, sync_hub.DEFAULT_TOPOLOGY) if self.db else ""
+                on = (stored or "").strip().lower() == sync_hub.HUB
+            except Exception:
+                on = False
+        if self.hub_switch.isChecked() != on:
+            self.hub_switch.blockSignals(True)
+            self.hub_switch.setChecked(on)
+            self.hub_switch.blockSignals(False)
+            self.hub_switch.update()
+        self.hub_switch.setEnabled(self.db is not None)
+        if not on:
+            self.hub_label.setText("Every PC syncs with every other PC (mesh).")
+        elif policy is None:
+            self.hub_label.setText("On. This PC's sync engine is not running, so no hub is shown.")
+        else:
+            try:
+                hub = policy.hub()
+            except Exception:
+                hub = None
+            own_device_id, _ = self._own_identity()
+            if hub and hub == own_device_id:
+                self.hub_label.setText("This PC is the hub now.")
+            elif hub:
+                name = next((m.get("name") for m in (getattr(self, "_members_cache", None) or [])
+                             if m.get("device_id") == hub and m.get("name")), None)
+                self.hub_label.setText(f"Hub now: {name or hub[:8]}.")
+            else:
+                self.hub_label.setText("Electing a hub…")
+
+    def _on_hub_switch_toggled(self, on):
+        """Stores sync_topology (office-wide: it reaches the other PCs on their next sync) and
+        applies it on this PC at once."""
+        import sync_hub
+        if self.db is None:
+            return
+        value = sync_hub.HUB if on else sync_hub.MESH
+        text = ("Route Sera Sync through one hub PC?\n\nThis applies to every PC in the office. "
+                "If the hub stops answering, the others go back to syncing with everyone."
+                if on else "Go back to every PC syncing with every other PC?\n\n"
+                           "This applies to every PC in the office.")
+        if MessageBox.question(self, "Sync Routing", text, QMessageBox.Yes | QMessageBox.No,
+                               QMessageBox.No) != QMessageBox.Yes:
+            self._refresh_hub_switch()
+            return
+        try:
+            self.db.set_setting(sync_hub.TOPOLOGY_SETTING, value)
+        except Exception as exc:
+            MessageBox.warning(self, "Sync Routing", f"The setting was not saved: {exc}")
+            self._refresh_hub_switch()
+            return
+        policy = self._hub_policy()
+        if policy is not None:
+            policy.reload()
+        if self.sync_service is not None and hasattr(self.sync_service, "log_activity"):
+            try:
+                self.sync_service.log_activity("NETWORK", f"Sync routing: {value}",
+                                               "hub: one PC carries the traffic" if on else "mesh: every PC with every PC")
+            except Exception:
+                pass
+        self._refresh_hub_switch()
 
     def _on_start_shadow_mode(self):
         if self.db is None:

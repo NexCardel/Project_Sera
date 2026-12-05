@@ -231,7 +231,7 @@ class SchemaMixin:
                     # unknown, "ARN_<n>" for a dataset known only by its ARN). Recomputing them
                     # from the row would break SGT's supersede-by-key and, for shadow rows, fold
                     # them into another engine's row in the purge below - so they are left alone.
-                    rows_to_update = conn.execute("SELECT id, portal, client_id, unassigned_identity, period_label, raw_payload_json, dataset_key FROM tracker_dump "
+                    rows_to_update = conn.execute("SELECT id, portal, client_id, unassigned_identity, period_label, sera_payload(raw_payload_json) AS raw_payload_json, dataset_key FROM tracker_dump "
                                                   "WHERE capture_method IS NULL OR capture_method NOT LIKE 'SGT%'").fetchall()
                     for r_id, r_port, r_cid, r_unassigned, r_period, r_json, r_dkey in rows_to_update:
                         client_gid = cid_to_gid.get(r_cid) if r_cid else None
@@ -260,9 +260,9 @@ class SchemaMixin:
                     # newest row, which may be another PC's later re-capture of the same filing.
                     author_by_key = {}
                     for d_key_row, r_status, r_arn, p_json in conn.execute(
-                        f"SELECT dataset_key, status, arn_number, raw_payload_json FROM tracker_dump "
+                        f"SELECT dataset_key, status, arn_number, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump "
                         f"WHERE dataset_key IS NOT NULL AND dataset_key != '' "
-                        f"AND raw_payload_json LIKE '%original_author%' "
+                        f"AND sera_payload(raw_payload_json) LIKE '%original_author%' "
                         f"ORDER BY created_at ASC, {order_sec}"
                     ):
                         author = payload_original_author(p_json)
@@ -286,7 +286,7 @@ class SchemaMixin:
 
                     for d_key_row, author in author_by_key.items():
                         survivor = conn.execute(
-                            f"SELECT id, raw_payload_json FROM tracker_dump WHERE dataset_key = ? "
+                            f"SELECT id, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE dataset_key = ? "
                             f"ORDER BY created_at DESC, {order_sec}, id DESC LIMIT 1",
                             (d_key_row,)
                         ).fetchone()
@@ -309,7 +309,7 @@ class SchemaMixin:
                            OR status = 'FY -' 
                            OR portal LIKE '%Status -%'
                            OR (period_label = 'Current Period' AND status = 'Initiated')
-                           OR raw_payload_json LIKE '%Indicates Mandatory Fields%';
+                           OR sera_payload(raw_payload_json) LIKE '%Indicates Mandatory Fields%';
                     """)
             except Exception as e:
                 print(f"[database] startup deduplication notice: {e}")
@@ -483,6 +483,10 @@ class SchemaMixin:
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS idx_filing_events_key ON filing_events(dataset_key, rank);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_filing_events_client ON filing_events(client_id);")
+
+            # Lean Sync L1: per-row facts for the incremental container rebuild, kept fresh by triggers.
+            from sera_db import tracker_facts
+            tracker_facts.ensure_tables(conn)
 
             import sync_tables
             sync_tables.ensure_sync_infrastructure(conn, "raw", device_id=self._device_id)

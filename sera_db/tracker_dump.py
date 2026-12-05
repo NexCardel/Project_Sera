@@ -48,6 +48,10 @@ RECOVERED_NAME_MARK = "/-"      # follows the client name of a row the ARN fixer
 COMPLETE_RANK = 4               # "Submitted & Verified" and above (get_status_rank)
 
 
+class _NeedFull(Exception):
+    """The incremental rebuild cannot decide exactly; the full rebuild runs instead."""
+
+
 def is_complete(status, arn) -> bool:
     """A complete dataset: it has an ARN and its status is verified or processed. Derived from the row, so
     it needs no column and every existing row is covered. Such a row is never lowered by a re-read of the
@@ -99,7 +103,7 @@ class TrackerDumpMixin:
         updated = 0
         with self._connect_raw() as r_conn:
             rows = r_conn.execute(
-                "SELECT id, raw_payload_json FROM tracker_dump "
+                "SELECT id, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump "
                 "WHERE capture_method LIKE 'SGT%' AND UPPER(TRIM(arn_number)) = ?",
                 (clean_arn,),
             ).fetchall()
@@ -133,7 +137,7 @@ class TrackerDumpMixin:
             return 0
         with self._connect_raw() as r_conn:
             row = r_conn.execute(
-                "SELECT arn_number, raw_payload_json, capture_method FROM tracker_dump WHERE id = ?",
+                "SELECT arn_number, sera_payload(raw_payload_json) AS raw_payload_json, capture_method FROM tracker_dump WHERE id = ?",
                 (row_id,),
             ).fetchone()
             if not row:
@@ -231,7 +235,7 @@ class TrackerDumpMixin:
         """
         from core.vsdc.vsdc_assembler import get_status_rank
         rows = conn.execute(
-            "SELECT id, portal, period_label, arn_number, status, raw_payload_json, created_at, dataset_key, unassigned_identity "
+            "SELECT id, portal, period_label, arn_number, status, sera_payload(raw_payload_json) AS raw_payload_json, created_at, dataset_key, unassigned_identity "
             "FROM tracker_dump WHERE capture_method = 'SGT_shadow' ORDER BY created_at, id").fetchall()
         converted = 0
         for r_id, r_port, r_period, r_arn, r_status, r_json, r_created, r_key, r_unassigned in rows:
@@ -472,7 +476,7 @@ class TrackerDumpMixin:
                 except Exception:
                     pass
                 ex_row = r_conn.execute(
-                    f"SELECT status, arn_number, raw_payload_json FROM tracker_dump WHERE dataset_key = ? ORDER BY created_at DESC, {order_sec}, id DESC LIMIT 1",
+                    f"SELECT status, arn_number, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE dataset_key = ? ORDER BY created_at DESC, {order_sec}, id DESC LIMIT 1",
                     (final_dataset_key,)
                 ).fetchone()
                 if ex_row:
@@ -605,7 +609,7 @@ class TrackerDumpMixin:
                     id_clauses.append("unassigned_identity = ?")
                     id_vals.append(unassigned_identity)
                 if id_clauses:
-                    url_sql = (f"SELECT id, raw_payload_json FROM tracker_dump WHERE ({' OR '.join(id_clauses)}) "
+                    url_sql = (f"SELECT id, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE ({' OR '.join(id_clauses)}) "
                                f"AND {same_engine} ORDER BY created_at DESC, {order_sec}, id DESC")
                     cur = r_conn.execute(url_sql, id_vals)
                     for r_id, r_json in cur.fetchall():
@@ -726,10 +730,10 @@ class TrackerDumpMixin:
             # become the "original author" of a return that PC never filed.
             author_by_key = {}
             for d_key, r_status, r_arn, r_json in r_conn.execute(
-                f"SELECT dataset_key, status, arn_number, raw_payload_json FROM tracker_dump "
+                f"SELECT dataset_key, status, arn_number, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump "
                 f"WHERE dataset_key IS NOT NULL AND dataset_key != '' "
                 f"AND dataset_key NOT LIKE '%:UNKNOWN:FORM:CURRENT' "
-                f"AND raw_payload_json LIKE '%original_author%' "
+                f"AND sera_payload(raw_payload_json) LIKE '%original_author%' "
                 f"ORDER BY created_at ASC, {order_sec}"
             ):
                 author = payload_original_author(r_json)
@@ -737,9 +741,9 @@ class TrackerDumpMixin:
                     author_by_key[d_key] = author
             author_by_arn = {}
             for portal, arn, r_status, r_json in r_conn.execute(
-                f"SELECT portal, arn_number, status, raw_payload_json FROM tracker_dump "
+                f"SELECT portal, arn_number, status, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump "
                 f"WHERE arn_number IS NOT NULL AND arn_number != '' AND arn_number != 'N/A' "
-                f"AND raw_payload_json LIKE '%original_author%' "
+                f"AND sera_payload(raw_payload_json) LIKE '%original_author%' "
                 f"ORDER BY created_at ASC, {order_sec}"
             ):
                 author = payload_original_author(r_json)
@@ -830,7 +834,7 @@ class TrackerDumpMixin:
             # Re-stamp the surviving rows with the dataset's first live author.
             for d_key, author in author_by_key.items():
                 survivor = r_conn.execute(
-                    f"SELECT id, raw_payload_json FROM tracker_dump WHERE dataset_key = ? "
+                    f"SELECT id, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE dataset_key = ? "
                     f"ORDER BY created_at DESC, {order_sec}, id DESC LIMIT 1",
                     (d_key,)
                 ).fetchone()
@@ -842,7 +846,7 @@ class TrackerDumpMixin:
                             (new_json, survivor[0]))
             for (portal, arn), author in author_by_arn.items():
                 survivor = r_conn.execute(
-                    f"SELECT id, raw_payload_json FROM tracker_dump "
+                    f"SELECT id, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump "
                     f"WHERE portal = ? AND arn_number = ? "
                     f"ORDER BY created_at DESC, {order_sec}, id DESC LIMIT 1",
                     (portal, arn)
@@ -881,7 +885,7 @@ class TrackerDumpMixin:
                 if dataset_key and not dataset_key.endswith(":UNKNOWN:FORM:CURRENT"):
                     td_cols = {r[1] for r in r_conn.execute("PRAGMA table_info(tracker_dump)").fetchall()}
                     order_sec = "gid DESC" if "gid" in td_cols else "id DESC"
-                    cur = r_conn.execute(f"SELECT id, created_at, status, arn_number, raw_payload_json FROM tracker_dump WHERE dataset_key = ? ORDER BY created_at DESC, {order_sec}, id DESC", (dataset_key,))
+                    cur = r_conn.execute(f"SELECT id, created_at, status, arn_number, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE dataset_key = ? ORDER BY created_at DESC, {order_sec}, id DESC", (dataset_key,))
                     existing = cur.fetchall()
                     if existing:
                         # A complete dataset here is not replaced by a lower view of it from another PC, however
@@ -1069,7 +1073,7 @@ class TrackerDumpMixin:
                      AND (
                        UPPER(TRIM(unassigned_identity)) = ?
                        OR UPPER(TRIM(arn_number)) LIKE ?
-                       OR UPPER(raw_payload_json) LIKE ?
+                       OR UPPER(sera_payload(raw_payload_json)) LIKE ?
                      )""",
                 (client_id, clean, f"%{clean}%", f"%{clean}%")
             )
@@ -1078,50 +1082,27 @@ class TrackerDumpMixin:
             conn.execute("UPDATE client_raw_containers SET client_id = ? WHERE UPPER(identity_key) = ?", (client_id, clean))
             return count
 
-    def re_resolve_all_tracker_dumps(self) -> int:
-        """Scans all rows in tracker_dump (rawPayload.db), matches true PAN/GSTIN/TAN against master.db, and rebuilds unified containers."""
-        updated_count = 0
-        with self._connect_raw() as r_conn:
-            cur = r_conn.execute("SELECT id, client_id, unassigned_identity, portal, period_label, arn_number, capture_method, status, raw_payload_json, captured_by, created_at FROM tracker_dump ORDER BY created_at")
-            dumps = [dict(zip([col[0] for col in cur.description], row)) for row in cur.fetchall()]
+    # ---------------------------------------------------------------- container rebuild (Lean Sync L1)
 
-        if not dumps:
-            return 0
+    _NOTES_UPSERT = """
+        INSERT INTO client_container_notes (identity_key, client_id, notes, screenshot_path, screenshot_path_2, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(identity_key) DO UPDATE SET
+            client_id = COALESCE(excluded.client_id, client_container_notes.client_id),
+            notes = CASE WHEN client_container_notes.notes IS NULL OR client_container_notes.notes = '' THEN excluded.notes ELSE client_container_notes.notes END,
+            screenshot_path = CASE WHEN client_container_notes.screenshot_path IS NULL OR client_container_notes.screenshot_path = '' THEN excluded.screenshot_path ELSE client_container_notes.screenshot_path END,
+            screenshot_path_2 = CASE WHEN client_container_notes.screenshot_path_2 IS NULL OR client_container_notes.screenshot_path_2 = '' THEN excluded.screenshot_path_2 ELSE client_container_notes.screenshot_path_2 END,
+            updated_at = excluded.updated_at
+    """
+    _NOTES_WHERE = ("((notes IS NOT NULL AND notes != '') OR (screenshot_path IS NOT NULL AND screenshot_path != '') "
+                    "OR (screenshot_path_2 IS NOT NULL AND screenshot_path_2 != ''))")
+    _DUMP_COLS = ("id, client_id, unassigned_identity, portal, period_label, arn_number, capture_method, status, "
+                  "sera_payload(raw_payload_json) AS raw_payload_json, captured_by, created_at")
 
-        from datetime import datetime
-
-        # 1. Proximity matching for wizard submissions with empty candidates.
-        # Never for SGT (as in insert_tracker_dump): a row it sends without a PAN/GSTIN is one whose
-        # client it has NOT identified, and it re-sends the row under its client once it reads it.
-        # This loop used to give such a row the client of whatever row came before it on the
-        # portal - from ANY PC, since the tracker is office-wide - so a filing done on one PC sat on
-        # the client open on another PC until SGT re-sent it (2026-10-13), and for good when the
-        # session ended without the client. For the other engines: only a row of the SAME PC.
-        resolved_dumps = []
-        for i, d in enumerate(dumps):
-            cands = self._extract_identity_candidates_from_payload(arn_number=d["arn_number"], raw_payload_json=d["raw_payload_json"])
-            device = payload_device_name(d.get("raw_payload_json"))
-            if not cands and d.get("created_at") and device and not is_sgt_capture(d.get("capture_method")):
-                try:
-                    t0 = datetime.fromisoformat(d["created_at"])
-                    for nearby in (reversed(dumps[:i]) if i > 0 else []):
-                        if nearby.get("portal") == d.get("portal") and nearby.get("created_at") \
-                                and payload_device_name(nearby.get("raw_payload_json")) == device:
-                            tn = datetime.fromisoformat(nearby["created_at"])
-                            if abs((t0 - tn).total_seconds()) <= 900:
-                                nb_cands = self._extract_identity_candidates_from_payload(arn_number=nearby["arn_number"], raw_payload_json=nearby["raw_payload_json"])
-                                if nb_cands:
-                                    cands = nb_cands
-                                    break
-                except Exception:
-                    pass
-            d["effective_candidates"] = cands
-            resolved_dumps.append(d)
-
-        # 2. Build Identity -> client_id lookup from master.db
+    def _identity_map_now(self) -> tuple:
+        """(unarchived client ids -> token, identity -> client id) from master.db, as the rebuild uses them."""
         with self._connect() as m_conn:
-            cur_cls = m_conn.execute("SELECT id, client_id_token FROM clients WHERE is_archived = 0")
-            all_clients = {r[0]: r[1] for r in cur_cls.fetchall()}
+            all_clients = {r[0]: r[1] for r in m_conn.execute("SELECT id, client_id_token FROM clients WHERE is_archived = 0").fetchall()}
             identity_to_cid = {}
             for cid in all_clients:
                 cdata = self._fetch_client_full(m_conn, cid)
@@ -1133,144 +1114,321 @@ class TrackerDumpMixin:
                                 identity_to_cid[clean_v] = cid
                                 if len(clean_v) == 15:
                                     identity_to_cid[clean_v[2:12]] = cid
+        return all_clients, identity_to_cid
 
-        # 3. Update tracker_dump and rebuild client_raw_containers cleanly
+    def _preserved_notes(self, r_conn, keys=None) -> dict:
+        """identity_key -> (notes, screenshot, screenshot 2, client id) to carry across a rebuild;
+        ``keys``: only these keys (None = all)."""
+        preserved = {}
+        for table in ("client_container_notes", "client_raw_containers"):
+            try:
+                for row in r_conn.execute(
+                        f"SELECT identity_key, notes, screenshot_path, screenshot_path_2, client_id FROM {table} WHERE {self._NOTES_WHERE}"):
+                    if (keys is None or str(row[0]).strip().upper() in keys) and row[0] not in preserved:
+                        preserved[row[0]] = (row[1], row[2], row[3], row[4])
+            except Exception:
+                pass
+        return preserved
+
+    def _migrate_container_notes(self, r_conn, preserved: dict, old_ckey: str, c_key: str, new_cid) -> None:
+        """A row's container key changed (e.g. PAN -> CLI-00005): its old key's notes move to the new key."""
+        if old_ckey == c_key or old_ckey not in preserved:
+            return
+        old_n, old_s, old_s2, _ = preserved.pop(old_ckey)
+        if c_key not in preserved:
+            preserved[c_key] = (old_n, old_s, old_s2, new_cid)
+        from datetime import datetime
+        try:
+            r_conn.execute("DELETE FROM client_container_notes WHERE identity_key = ?", (old_ckey,))
+            r_conn.execute(self._NOTES_UPSERT, (c_key, new_cid, old_n, old_s, old_s2, datetime.now().isoformat()))
+            print(f"[database] re_resolve_all_tracker_dumps: notes/screenshot for identity_key={old_ckey!r} "
+                  f"could not be carried over under the old key (migrated to {c_key}); preserved in client_container_notes.")
+        except Exception:
+            pass
+
+    def _restore_container_notes(self, r_conn, preserved: dict) -> None:
+        from datetime import datetime
+        now_iso = datetime.now().isoformat()
+        for identity_key, val in preserved.items():
+            notes, screenshot_path, screenshot_path_2 = val[0], val[1], val[2]
+            cid = val[3] if len(val) > 3 else None
+            try:
+                r_conn.execute(self._NOTES_UPSERT, (identity_key, cid, notes, screenshot_path, screenshot_path_2, now_iso))
+            except Exception:
+                pass
+            cur = r_conn.execute(
+                "UPDATE client_raw_containers SET notes = ?, screenshot_path = ?, screenshot_path_2 = ? WHERE identity_key = ?",
+                (notes, screenshot_path, screenshot_path_2, identity_key))
+            r_conn.execute("UPDATE client_raw_container_light SET notes = ? WHERE identity_key = ?", (notes, identity_key))
+            if cur.rowcount == 0:
+                print(f"[database] re_resolve_all_tracker_dumps: notes/screenshot for identity_key={identity_key!r} "
+                      f"could not be carried over (no container has that key after the rebuild); safely preserved in client_container_notes.")
+
+    def _fold_row(self, r_conn, c_key: str, new_cid, d: dict) -> None:
+        self._update_srpf_container(
+            r_conn, identity_key=c_key, client_id=new_cid,
+            dump_row={"portal": d["portal"], "period_label": d["period_label"], "arn_number": d["arn_number"],
+                      "capture_method": d["capture_method"], "status": d.get("status"),
+                      "raw_payload_json": d["raw_payload_json"], "captured_by": d.get("captured_by"),
+                      "created_at": d["created_at"]})
+
+    def _direct_facts(self, d: dict) -> tuple:
+        """(identity candidates, capturing PC) read from one row's payload."""
+        return (self._extract_identity_candidates_from_payload(arn_number=d["arn_number"], raw_payload_json=d["raw_payload_json"]),
+                payload_device_name(d.get("raw_payload_json")))
+
+    def re_resolve_all_tracker_dumps(self) -> int:
+        """Scans all rows in tracker_dump (rawPayload.db), matches true PAN/GSTIN/TAN against master.db, and rebuilds unified containers.
+        Also refills every row's facts (Lean Sync L1), so later rebuilds can be incremental."""
+        from sera_db import tracker_facts as tf
+        updated_count = 0
+        all_clients, identity_to_cid = self._identity_map_now()
         with self._connect_raw() as r_conn:
+            tf.ensure_tables(r_conn)
+            # One write transaction from the read to the facts: a row changed by another writer
+            # meanwhile cannot get facts marked fresh that describe its old content.
+            r_conn.execute("BEGIN IMMEDIATE")
+            cur = r_conn.execute(f"SELECT {self._DUMP_COLS} FROM tracker_dump ORDER BY created_at, id")
+            dumps = [dict(zip([col[0] for col in cur.description], row)) for row in cur.fetchall()]
+            r_conn.execute("DELETE FROM tracker_dump_facts")
+            r_conn.execute("DELETE FROM tracker_dump_fact_cands")
+            if not dumps:
+                tf.store_identity_map(r_conn, identity_to_cid, all_clients)
+                return 0
+
+            # 1. Proximity matching for wizard submissions with empty candidates.
+            # Never for SGT (as in insert_tracker_dump): a row it sends without a PAN/GSTIN is one whose
+            # client it has NOT identified, and it re-sends the row under its client once it reads it.
+            # This loop used to give such a row the client of whatever row came before it on the
+            # portal - from ANY PC, since the tracker is office-wide - so a filing done on one PC sat on
+            # the client open on another PC until SGT re-sent it (2026-10-13), and for good when the
+            # session ended without the client. For the other engines: only a row of the SAME PC.
+            earlier = {}          # (portal, device) -> rows so far, in rebuild order
+            for d in dumps:
+                d["cands"], d["device_name"] = self._direct_facts(d)
+                group = earlier.setdefault((d.get("portal"), d["device_name"]), [])
+                d["effective_candidates"] = tf.effective_candidates(
+                    d["cands"], d, group, is_sgt_capture(d.get("capture_method")))
+                group.append(d)
+
+            # 2. Update tracker_dump and rebuild client_raw_containers cleanly.
             # notes/screenshots are user-entered, not derived from tracker_dump.
             # Preserve from client_container_notes (stable primary table) and client_raw_containers (cache).
-            preserved_notes = {}
-            try:
-                for row in r_conn.execute(
-                    "SELECT identity_key, notes, screenshot_path, screenshot_path_2, client_id FROM client_container_notes "
-                    "WHERE (notes IS NOT NULL AND notes != '') OR (screenshot_path IS NOT NULL AND screenshot_path != '') "
-                    "OR (screenshot_path_2 IS NOT NULL AND screenshot_path_2 != '')"
-                ).fetchall():
-                    preserved_notes[row[0]] = (row[1], row[2], row[3], row[4])
-            except Exception:
-                pass
-
-            try:
-                for row in r_conn.execute(
-                    "SELECT identity_key, notes, screenshot_path, screenshot_path_2, client_id FROM client_raw_containers "
-                    "WHERE (notes IS NOT NULL AND notes != '') OR (screenshot_path IS NOT NULL AND screenshot_path != '') "
-                    "OR (screenshot_path_2 IS NOT NULL AND screenshot_path_2 != '')"
-                ).fetchall():
-                    if row[0] not in preserved_notes:
-                        preserved_notes[row[0]] = (row[1], row[2], row[3], row[4])
-            except Exception:
-                pass
-
+            preserved_notes = self._preserved_notes(r_conn)
             r_conn.execute("DELETE FROM client_raw_containers")
             r_conn.execute("DELETE FROM client_raw_container_light")
-            for d in resolved_dumps:
+            for d in dumps:
                 cands = d["effective_candidates"]
-                matched_id = None
-                for cand in cands:
-                    if cand in identity_to_cid:
-                        matched_id = identity_to_cid[cand]
-                        break
-
-                if not matched_id and d.get("client_id") and d["client_id"] in all_clients:
-                    matched_id = d["client_id"]
-
-                new_cid = matched_id
-                new_unassigned = None if matched_id else (cands[0] if cands else d.get("unassigned_identity"))
-
+                new_cid, new_unassigned, c_key, old_ckey = tf.resolve(d, cands, identity_to_cid, all_clients)
                 if d["client_id"] != new_cid or d["unassigned_identity"] != new_unassigned:
-                    r_conn.execute(
-                        "UPDATE tracker_dump SET client_id = ?, unassigned_identity = ? WHERE id = ?",
-                        (new_cid, new_unassigned, d["id"])
-                    )
+                    r_conn.execute("UPDATE tracker_dump SET client_id = ?, unassigned_identity = ? WHERE id = ?",
+                                   (new_cid, new_unassigned, d["id"]))
                     updated_count += 1
+                self._migrate_container_notes(r_conn, preserved_notes, old_ckey, c_key, new_cid)
+                self._fold_row(r_conn, c_key, new_cid, d)
+                tf.write_facts(r_conn, d["id"], d["cands"], d["device_name"], d.get("portal"),
+                               d.get("created_at"), d.get("capture_method"), c_key)
 
-                # Prior container key before re-resolution
-                old_ckey = f"CLI-{d['client_id']:05d}" if d.get("client_id") else (d.get("unassigned_identity") or f"UNASSIGNED_{d['id']}")
-
-                # Container key: single key per registered client or candidate
-                if new_cid:
-                    c_key = f"CLI-{new_cid:05d}"
-                elif cands:
-                    c_key = cands[0]
-                else:
-                    c_key = new_unassigned or f"UNASSIGNED_{d['id']}"
-
-                # Key migration in client_container_notes: if container key changed (e.g. PAN -> CLI-00005)
-                # and old key had notes/media while new key has none, carry over to new key.
-                if old_ckey != c_key and old_ckey in preserved_notes:
-                    old_n, old_s, old_s2, _ = preserved_notes.pop(old_ckey)
-                    if c_key not in preserved_notes:
-                        preserved_notes[c_key] = (old_n, old_s, old_s2, new_cid)
-                    from datetime import datetime
-                    now_iso = datetime.now().isoformat()
-                    try:
-                        r_conn.execute("DELETE FROM client_container_notes WHERE identity_key = ?", (old_ckey,))
-                        r_conn.execute("""
-                            INSERT INTO client_container_notes (identity_key, client_id, notes, screenshot_path, screenshot_path_2, updated_at)
-                            VALUES (?, ?, ?, ?, ?, ?)
-                            ON CONFLICT(identity_key) DO UPDATE SET
-                                client_id = COALESCE(excluded.client_id, client_container_notes.client_id),
-                                notes = CASE WHEN client_container_notes.notes IS NULL OR client_container_notes.notes = '' THEN excluded.notes ELSE client_container_notes.notes END,
-                                screenshot_path = CASE WHEN client_container_notes.screenshot_path IS NULL OR client_container_notes.screenshot_path = '' THEN excluded.screenshot_path ELSE client_container_notes.screenshot_path END,
-                                screenshot_path_2 = CASE WHEN client_container_notes.screenshot_path_2 IS NULL OR client_container_notes.screenshot_path_2 = '' THEN excluded.screenshot_path_2 ELSE client_container_notes.screenshot_path_2 END,
-                                updated_at = excluded.updated_at
-                        """, (c_key, new_cid, old_n, old_s, old_s2, now_iso))
-                        print(f"[database] re_resolve_all_tracker_dumps: notes/screenshot for identity_key={old_ckey!r} "
-                              f"could not be carried over under the old key (migrated to {c_key}); preserved in client_container_notes.")
-                    except Exception:
-                        pass
-
-                self._update_srpf_container(
-                    r_conn,
-                    identity_key=c_key,
-                    client_id=new_cid,
-                    dump_row={
-                        "portal": d["portal"],
-                        "period_label": d["period_label"],
-                        "arn_number": d["arn_number"],
-                        "capture_method": d["capture_method"],
-                        "status": d.get("status"),
-                        "raw_payload_json": d["raw_payload_json"],
-                        "captured_by": d.get("captured_by"),
-                        "created_at": d["created_at"]
-                    }
-                )
-
-            from datetime import datetime
-            now_iso = datetime.now().isoformat()
-            for identity_key, val in preserved_notes.items():
-                notes, screenshot_path, screenshot_path_2 = val[0], val[1], val[2]
-                cid = val[3] if len(val) > 3 else None
-                try:
-                    r_conn.execute("""
-                        INSERT INTO client_container_notes (identity_key, client_id, notes, screenshot_path, screenshot_path_2, updated_at)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                        ON CONFLICT(identity_key) DO UPDATE SET
-                            client_id = COALESCE(excluded.client_id, client_container_notes.client_id),
-                            notes = CASE WHEN client_container_notes.notes IS NULL OR client_container_notes.notes = '' THEN excluded.notes ELSE client_container_notes.notes END,
-                            screenshot_path = CASE WHEN client_container_notes.screenshot_path IS NULL OR client_container_notes.screenshot_path = '' THEN excluded.screenshot_path ELSE client_container_notes.screenshot_path END,
-                            screenshot_path_2 = CASE WHEN client_container_notes.screenshot_path_2 IS NULL OR client_container_notes.screenshot_path_2 = '' THEN excluded.screenshot_path_2 ELSE client_container_notes.screenshot_path_2 END,
-                            updated_at = excluded.updated_at
-                    """, (identity_key, cid, notes, screenshot_path, screenshot_path_2, now_iso))
-                except Exception:
-                    pass
-
-                cur = r_conn.execute(
-                    "UPDATE client_raw_containers SET notes = ?, screenshot_path = ?, screenshot_path_2 = ? WHERE identity_key = ?",
-                    (notes, screenshot_path, screenshot_path_2, identity_key)
-                )
-                r_conn.execute("UPDATE client_raw_container_light SET notes = ? WHERE identity_key = ?", (notes, identity_key))
-                if cur.rowcount == 0:
-                    print(f"[database] re_resolve_all_tracker_dumps: notes/screenshot for identity_key={identity_key!r} "
-                          f"could not be carried over (no container has that key after the rebuild); safely preserved in client_container_notes.")
-
+            self._restore_container_notes(r_conn, preserved_notes)
+            tf.store_identity_map(r_conn, identity_to_cid, all_clients)
+        self.last_rebuild = {"mode": "full", "rows": len(dumps), "containers": None, "keys": None}
         return updated_count
+
+    def re_resolve_tracker_dumps(self) -> dict | None:
+        """Lean Sync L1: rebuilds only the containers touched since the last rebuild, giving exactly
+        what re_resolve_all_tracker_dumps() would. Affected rows = rows whose facts are stale (any
+        insert / update / delete since, from any writer) + their nearby rows (same portal and PC,
+        within 15 minutes) + rows whose identities or client changed in master.db + every row of
+        every container those rows were in before or are in after.
+
+        Returns {"rows", "containers", "keys", "updated"} or None when the full rebuild must run
+        instead (rows without facts, an old FACTS_VERSION, no stored identity map, or more than
+        MAX_INCREMENTAL_ROWS affected rows). Writes nothing when it returns None."""
+        from sera_db import tracker_facts as tf
+        norm = tf.norm_key
+        all_clients, identity_to_cid = self._identity_map_now()
+        with self._connect_raw() as r_conn:
+            tf.ensure_tables(r_conn)
+            r_conn.execute("BEGIN IMMEDIATE")
+            if tf.needs_full(r_conn):
+                return None
+            old_ident, old_clients = tf.load_identity_map(r_conn)
+            if old_ident is None and (identity_to_cid or all_clients):
+                return None
+
+            def facts_of(ids) -> dict:
+                out = {}
+                ids = list(ids)
+                for i in range(0, len(ids), 500):
+                    part = ids[i:i + 500]
+                    for r in r_conn.execute(
+                            "SELECT id, stale, container_key, candidates_json, device_name, portal, created_at, capture_method "
+                            f"FROM tracker_dump_facts WHERE id IN ({','.join('?' * len(part))})", part):
+                        out[r[0]] = {"id": r[0], "stale": r[1], "container_key": r[2],
+                                     "cands": json.loads(r[3]) if r[3] else [], "device_name": r[4] or "",
+                                     "portal": r[5], "created_at": r[6], "capture_method": r[7]}
+                return out
+
+            def rows_of(ids) -> dict:
+                out = {}
+                ids = list(ids)
+                for i in range(0, len(ids), 500):
+                    part = ids[i:i + 500]
+                    cur = r_conn.execute(f"SELECT {self._DUMP_COLS} FROM tracker_dump WHERE id IN ({','.join('?' * len(part))})", part)
+                    names = [c[0] for c in cur.description]
+                    for r in cur.fetchall():
+                        out[r[0]] = dict(zip(names, r))
+                return out
+
+            def neighbours(f) -> set:
+                """Rows of the same portal and PC within the nearby window of ``f`` (a facts dict)."""
+                if not f.get("created_at") or not f.get("device_name"):
+                    return set()
+                try:
+                    t0 = tf.parse_ts(f["created_at"])
+                except Exception:
+                    raise _NeedFull()
+                out = set()
+                for rid, ca in r_conn.execute(
+                        "SELECT id, created_at FROM tracker_dump_facts WHERE device_name = ? AND portal IS ?",
+                        (f["device_name"], f.get("portal"))):
+                    try:
+                        if ca and abs((tf.parse_ts(ca) - t0).total_seconds()) <= tf.NEARBY_SECONDS:
+                            out.add(rid)
+                    except Exception:
+                        raise _NeedFull()
+                return out
+
+            try:
+                # 1. Stale rows: refresh their facts from the payload (only these are parsed).
+                stale = {r[0]: r[1] for r in r_conn.execute("SELECT id, stale FROM tracker_dump_facts WHERE stale > 0")}
+                if len(stale) > tf.MAX_INCREMENTAL_ROWS:
+                    return None
+                before = facts_of(stale)
+                current = rows_of(stale)
+                rows, keys = set(), set()
+                fresh = {}                        # id -> facts dict for rows whose facts are recomputed
+                for rid, f in before.items():
+                    if f["container_key"]:
+                        keys.add(norm(f["container_key"]))
+                    rows |= neighbours(f)
+                    d = current.get(rid)
+                    if d is None:
+                        continue                  # deleted: its old container and neighbours are rebuilt
+                    cands, device = self._direct_facts(d)
+                    nf = {"id": rid, "cands": cands, "device_name": device, "portal": d.get("portal"),
+                          "created_at": d.get("created_at"), "capture_method": d.get("capture_method")}
+                    fresh[rid] = nf
+                    rows.add(rid)
+                    rows |= neighbours(nf)
+                    keys.add(norm(tf.stored_key(d)))
+                    if cands:
+                        keys.add(norm(cands[0]))        # where insert_tracker_dump may have folded a new row
+                deleted = [rid for rid in before if rid not in current]
+
+                # 2. Clients whose identities or archive state changed in master.db.
+                changed_cids, changed_idents = set(), set()
+                for ident in set(old_ident or {}) | set(identity_to_cid):
+                    a, b = (old_ident or {}).get(ident), identity_to_cid.get(ident)
+                    if a != b:
+                        changed_idents.add(ident)
+                        changed_cids |= {c for c in (a, b) if c}
+                changed_cids |= set(old_clients or ()) ^ set(all_clients)
+                for ident in changed_idents:
+                    rows |= {r[0] for r in r_conn.execute("SELECT id FROM tracker_dump_fact_cands WHERE cand = ?", (ident,))}
+                for cid in changed_cids:
+                    keys.add(norm(f"CLI-{cid:05d}"))
+                    rows |= {r[0] for r in r_conn.execute("SELECT id FROM tracker_dump WHERE client_id = ?", (cid,))}
+                rows -= set(deleted)
+
+                # 3. Close over containers: every row of every key before / after.
+                facts = facts_of(rows)
+                facts.update(fresh)
+                expanded, resolved = set(), {}
+                data = {}
+                while True:
+                    todo_keys = keys - expanded
+                    for k in todo_keys:
+                        rows |= {r[0] for r in r_conn.execute("SELECT id FROM tracker_dump_facts WHERE container_key = ?", (k,))}  # stored normalised
+                    expanded |= todo_keys
+                    rows -= set(deleted)
+                    if len(rows) > tf.MAX_INCREMENTAL_ROWS:
+                        return None
+                    missing = rows - set(data)
+                    if missing:
+                        data.update(rows_of(missing))
+                        facts.update(facts_of(missing - set(facts)))
+                        rows &= set(data) & set(facts)   # a row gone without a facts change (should not happen)
+                    # resolve rows not resolved yet
+                    for rid in sorted(rows - set(resolved)):
+                        d, f = data[rid], facts[rid]
+                        d["device_name"] = f["device_name"]
+                        group = self._earlier_rows(r_conn, f, fresh, facts_of)
+                        eff = tf.effective_candidates(f["cands"], d, group, is_sgt_capture(d.get("capture_method")))
+                        resolved[rid] = tf.resolve(d, eff, identity_to_cid, all_clients)
+                        keys |= {norm(resolved[rid][2]), norm(resolved[rid][3])}
+                        if f.get("container_key"):
+                            keys.add(norm(f["container_key"]))
+                    if not (keys - expanded) and not (rows - set(resolved)):
+                        break
+            except _NeedFull:
+                return None
+
+            # 4. Write: tracker_dump columns, notes moves, then the containers of every key, from scratch.
+            order = sorted(rows, key=lambda rid: (data[rid].get("created_at") is not None, data[rid].get("created_at") or "", rid))
+            preserved = self._preserved_notes(r_conn, keys)
+            for k in keys:
+                r_conn.execute("DELETE FROM client_raw_containers WHERE identity_key = ?", (k,))
+                r_conn.execute("DELETE FROM client_raw_container_light WHERE identity_key = ?", (k,))
+            updated = 0
+            for rid in order:
+                d = data[rid]
+                new_cid, new_unassigned, c_key, old_ckey = resolved[rid]
+                if d["client_id"] != new_cid or d["unassigned_identity"] != new_unassigned:
+                    r_conn.execute("UPDATE tracker_dump SET client_id = ?, unassigned_identity = ? WHERE id = ?",
+                                   (new_cid, new_unassigned, rid))
+                    updated += 1
+                self._migrate_container_notes(r_conn, preserved, old_ckey, c_key, new_cid)
+                self._fold_row(r_conn, c_key, new_cid, d)
+            for rid in order:
+                f = facts[rid]
+                tf.write_facts(r_conn, rid, f["cands"], f["device_name"], f.get("portal"),
+                               f.get("created_at"), f.get("capture_method"), resolved[rid][2])
+            for rid in deleted:
+                r_conn.execute("DELETE FROM tracker_dump_facts WHERE id = ?", (rid,))
+                r_conn.execute("DELETE FROM tracker_dump_fact_cands WHERE id = ?", (rid,))
+            self._restore_container_notes(r_conn, preserved)
+            if changed_idents or changed_cids:
+                tf.store_identity_map(r_conn, identity_to_cid, all_clients)
+        result = {"rows": len(rows), "containers": len(keys), "keys": sorted(keys), "updated": updated,
+                  "changed_ids": sorted(rows | set(deleted))}
+        self.last_rebuild = dict(result, mode="incremental")
+        return result
+
+    def _earlier_rows(self, r_conn, f: dict, fresh: dict, facts_of) -> list:
+        """Rows of ``f``'s portal and PC that come before it in rebuild order (created_at, id), each
+        {created_at, cands}; facts recomputed in this run win over stored ones."""
+        if not f.get("created_at") or not f.get("device_name"):
+            return []
+        ids = [r[0] for r in r_conn.execute(
+            "SELECT f.id FROM tracker_dump_facts f JOIN tracker_dump t ON t.id = f.id "
+            "WHERE f.device_name = ? AND f.portal IS ?", (f["device_name"], f.get("portal")))]
+        got = facts_of(ids)
+        got.update(fresh)                 # a changed row's new PC / portal counts, not its stored one
+        key = (f.get("created_at") is not None, f.get("created_at") or "", f["id"])
+        group = [g for g in got.values()
+                 if g["device_name"] == f["device_name"] and g.get("portal") == f.get("portal")
+                 and (g.get("created_at") is not None, g.get("created_at") or "", g["id"]) < key]
+        group.sort(key=lambda g: (g.get("created_at") is not None, g.get("created_at") or "", g["id"]))
+        return group
+
 
     @staticmethod
     def _payload_field_sql(*paths: str) -> str:
         """SQL that reads the first non-empty of some JSON paths out of raw_payload_json (NULL when the
         payload is not JSON at all, so one bad row cannot fail the whole list query)."""
-        parts = [f"NULLIF(json_extract(raw_payload_json, '{p}'), '')" for p in paths]
-        return f"CASE WHEN json_valid(raw_payload_json) THEN COALESCE({', '.join(parts)}) END"
+        parts = [f"NULLIF(json_extract(sera_payload(raw_payload_json), '{p}'), '')" for p in paths]
+        return f"CASE WHEN json_valid(sera_payload(raw_payload_json)) THEN COALESCE({', '.join(parts)}) END"
 
     def get_tracker_dumps(self, client_id: int = None, limit: int = 200, search_query: str = None,
                           slim: bool = False, dump_id: int = None) -> list[dict]:
@@ -1291,7 +1449,7 @@ class TrackerDumpMixin:
                          + " AS payload_name"
                          + ", " + self._payload_field_sql("$.raw_payload.recovered_by.tool", "$.recovered_by.tool") + " AS recovered_tool"
                          + ", " + self._payload_field_sql("$.original_author", "$.raw_payload.original_author") + " AS payload_original_author")
-            payload_col = "''" if slim else "raw_payload_json"
+            payload_col = "''" if slim else "sera_payload(raw_payload_json) AS raw_payload_json"
             sql = ("SELECT id, client_id, unassigned_identity, service_id, portal, "
                    "period_label, arn_number, capture_method, status, "
                    f"{payload_col}, captured_by, created_at, dataset_key, notes{extra} "
@@ -1431,7 +1589,7 @@ class TrackerDumpMixin:
         """The unredacted `sck_login` block (user_id, identity, name_found, password) of an
         SCK_Login row, for creating the client from it. {} for any other row."""
         with self._connect_raw() as conn:
-            row = conn.execute("SELECT capture_method, raw_payload_json FROM tracker_dump WHERE id = ?",
+            row = conn.execute("SELECT capture_method, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE id = ?",
                                (dump_id,)).fetchone()
         if not row or row[0] != SCK_LOGIN:
             return {}
@@ -1445,7 +1603,7 @@ class TrackerDumpMixin:
     def strip_sck_password(self, dump_id: int) -> bool:
         """Remove `sck_login.password` from the row once the client was saved with it."""
         with self._connect_raw() as conn:
-            row = conn.execute("SELECT raw_payload_json FROM tracker_dump WHERE id = ? AND capture_method = ?",
+            row = conn.execute("SELECT sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE id = ? AND capture_method = ?",
                                (dump_id, SCK_LOGIN)).fetchone()
             if not row:
                 return False
@@ -1466,7 +1624,7 @@ class TrackerDumpMixin:
     # ── SGT evidence (core/sgt/evidence.py) ──────────────────────────────────
     def is_tracker_dump_marked_wrong(self, dump_id: int) -> bool:
         with self._connect_raw() as conn:
-            row = conn.execute("SELECT raw_payload_json FROM tracker_dump WHERE id = ?", (dump_id,)).fetchone()
+            row = conn.execute("SELECT sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE id = ?", (dump_id,)).fetchone()
         from core.sgt import evidence
         return bool(row) and evidence.is_marked_wrong(row[0] or "")
 
@@ -1476,7 +1634,7 @@ class TrackerDumpMixin:
         from core.sgt import evidence
         from core.vsdc.vsdc_alerts import device_name
         with self._connect_raw() as conn:
-            row = conn.execute("SELECT raw_payload_json FROM tracker_dump WHERE id = ?", (dump_id,)).fetchone()
+            row = conn.execute("SELECT sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE id = ?", (dump_id,)).fetchone()
             if not row:
                 return False
             new_json = evidence.set_wrong_mark(row[0], wrong, device_name(),
@@ -1530,7 +1688,7 @@ class TrackerDumpMixin:
             # (or its payload JSON) every second. Only a changed notes value touches
             # raw_payload_json; screenshot paths alone are two cheap columns.
             row = conn.execute(
-                "SELECT notes, screenshot_path, raw_payload_json FROM tracker_dump WHERE id = ?",
+                "SELECT notes, screenshot_path, sera_payload(raw_payload_json) AS raw_payload_json FROM tracker_dump WHERE id = ?",
                 (dump_id,)
             ).fetchone()
             old_notes = (row[0] if row else "") or ""

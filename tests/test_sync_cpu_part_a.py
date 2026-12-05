@@ -169,7 +169,7 @@ def test_nothing_holds_the_db_files_between_sessions(cluster):
     with n0.engine._conn("master"):
         pass
     n0.db.set_seal_listener(None)
-    n0._db = None
+    n0.drop_db()
     path = n0.engine.db.db_path
     os.replace(path, path + ".moved")                       # PermissionError if anything held it
     os.replace(path + ".moved", path)

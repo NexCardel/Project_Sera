@@ -53,6 +53,7 @@ OFFICE_TAG_LEN = 16
 BEACON_INTERVAL_SECONDS = 10.0
 BEACON_SOON_MIN_GAP_SECONDS = 1.0   # an early beacon (fingerprint changed, B5) at most this often
 _FINGERPRINT_RE = re.compile(r"^[0-9a-f]{16,64}$")
+_VALID_TIERS = ("low", "mid", "high")
 ADDRESS_BOOK_TABLE = "_local_addresses"
 GOSSIP_MAX_AGE_DAYS = 7
 GOSSIP_MAX_ENTRIES = 500
@@ -163,9 +164,14 @@ def make_beacon_payload(
     beacon_port: int = BEACON_PORT,
     host_name: str | None = None,
     fingerprint: str | None = None,
+    hub_score: int | None = None,
+    tier: str | None = None,
+    hub: str | None = None,
 ) -> dict:
     """Builds a Sera Sync v3 beacon payload. ``fingerprint`` (optional field ``vh``, sync CPU
-    blueprint B1): a short hash of this PC's sync data; older builds ignore it."""
+    blueprint B1): a short hash of this PC's sync data; older builds ignore it.
+    ``hub_score`` / ``tier`` (optional fields ``hs`` 0-100 and ``tier`` low|mid|high, Lean Sync H1):
+    this PC's hub score and performance tier; older builds ignore them."""
     payload = {
         "magic": BEACON_V3_MAGIC,
         "office": str(office_tag),
@@ -181,6 +187,12 @@ def make_beacon_payload(
         payload["host"] = str(host_name)[:MAX_STRING_LEN]
     if isinstance(fingerprint, str) and _FINGERPRINT_RE.match(fingerprint):
         payload["vh"] = fingerprint
+    if isinstance(hub_score, int) and not isinstance(hub_score, bool) and 0 <= hub_score <= 100:
+        payload["hs"] = hub_score
+    if tier in _VALID_TIERS:
+        payload["tier"] = tier
+    if isinstance(hub, str) and _HEX32.match(hub):
+        payload["hub"] = hub                    # Lean Sync H2: the hub this PC follows
     if pair:
         if office_name is not None:
             payload["office_name"] = str(office_name)[:MAX_STRING_LEN]
@@ -253,6 +265,16 @@ def parse_beacon(data: bytes, sender_ip: str | None = None) -> dict | None:
     if isinstance(vh, str) and _FINGERPRINT_RE.match(vh):
         res["vh"] = vh
 
+    hs = payload.get("hs")
+    if isinstance(hs, int) and not isinstance(hs, bool) and 0 <= hs <= 100:
+        res["hs"] = hs
+    tier = payload.get("tier")
+    if tier in _VALID_TIERS:
+        res["tier"] = tier
+    hub = payload.get("hub")
+    if isinstance(hub, str) and _HEX32.match(hub):
+        res["hub"] = hub
+
     if pair:
         office_name = payload.get("office_name")
         if isinstance(office_name, str) and len(office_name) <= MAX_STRING_LEN:
@@ -291,10 +313,29 @@ def get_hostnames(conn) -> dict:
 
 # ---------------------------------------------------------------- Address book (master.db)
 
+# Lean Sync Q2: counts every change to the address book made through this module, so a beacon
+# sender can keep the destinations in memory and read the database only after a change.
+_address_book_generation = 0
+_address_book_generation_lock = threading.Lock()
+
+
+def _bump_address_book_generation() -> None:
+    global _address_book_generation
+    with _address_book_generation_lock:
+        _address_book_generation += 1
+
+
+def address_book_generation() -> int:
+    return _address_book_generation
+
+
 @contextmanager
 def _transaction(conn):
     if getattr(conn, "in_transaction", False):
-        yield
+        try:
+            yield
+        finally:
+            _bump_address_book_generation()
         return
     conn.execute("BEGIN IMMEDIATE")
     try:
@@ -303,6 +344,7 @@ def _transaction(conn):
         conn.rollback()
         raise
     conn.commit()
+    _bump_address_book_generation()
 
 
 def ensure_address_book_table(conn) -> None:
@@ -842,6 +884,8 @@ class DiscoveryService:
         listen: bool = True,
         on_poke: Callable[[bytes, str], Any] | None = None,
         fingerprint_fn: Callable[[], str | None] | None = None,
+        hub_score_fn: Callable[[], int | None] | None = None,
+        tier_fn: Callable[[], str | None] | None = None,
     ):
         self.db_conn = db_conn
         self.open_db = open_db
@@ -864,6 +908,10 @@ class DiscoveryService:
         self.on_poke = on_poke
         # Sync CPU blueprint B1: fingerprint_fn() -> this PC's "vh" (SyncEngine.fingerprint).
         self.fingerprint_fn = fingerprint_fn
+        # Lean Sync H1: this PC's hub score (sync_hub_score.HubScorer.score) and performance tier.
+        self.hub_score_fn = hub_score_fn
+        self.tier_fn = tier_fn
+        self.hub_fn: Callable[[], str | None] | None = None      # Lean Sync H2: the hub followed
         self._beacon_soon = threading.Event()
 
         self.on_peer_discovered = on_peer_discovered
@@ -880,6 +928,10 @@ class DiscoveryService:
         # In-memory beacon sightings: device_id -> {"ip": str, "sync_port": int, "bport": int, "seen_at": float}
         self._sightings_lock = threading.Lock()
         self._beacon_sightings: dict[str, dict] = {}
+
+        # Lean Sync Q2: address-book IPs kept in memory (see _address_book_ips).
+        self._ab_ips: set[str] | None = None
+        self._ab_generation = -1
 
         self._reply_lock = threading.Lock()
         self._unicast_reply_cooldown: dict[str, float] = {}
@@ -924,6 +976,29 @@ class DiscoveryService:
             return self.fingerprint_fn()
         except Exception:
             return None
+
+    def _own_hub(self):
+        if self.hub_fn is None:
+            return None
+        try:
+            return self.hub_fn()
+        except Exception:
+            return None
+
+    def _own_hub_fields(self) -> tuple:
+        """(hub score, tier) for this PC's beacon; None for a part that is unavailable."""
+        score = tier = None
+        if self.hub_score_fn is not None:
+            try:
+                score = self.hub_score_fn()
+            except Exception:
+                score = None
+        if self.tier_fn is not None:
+            try:
+                tier = self.tier_fn()
+            except Exception:
+                tier = None
+        return score, tier
 
     def add_manual_destination(self, ip: str, port: int):
         """Adds a manual (ip, port) destination for unicast beacons."""
@@ -1019,6 +1094,9 @@ class DiscoveryService:
                     "name": beacon["name"],
                     "host": beacon.get("host"),
                     "vh": beacon.get("vh"),
+                    "hs": beacon.get("hs"),
+                    "tier": beacon.get("tier"),
+                    "hub": beacon.get("hub"),
                     "seen_at": now_mono,
                 }
 
@@ -1056,6 +1134,7 @@ class DiscoveryService:
         if not self.office_tag and not self._pairing_open:
             return
         tag = self.office_tag or ("0" * OFFICE_TAG_LEN)
+        hub_score, tier = self._own_hub_fields()
         payload = make_beacon_payload(
             tag,
             self.device_id,
@@ -1067,6 +1146,9 @@ class DiscoveryService:
             beacon_port=self.beacon_port,
             host_name=self.host_name,
             fingerprint=self._own_fingerprint(),
+            hub_score=hub_score,
+            tier=tier,
+            hub=self._own_hub(),
         )
         packet = encode_beacon(payload)
         if sock:
@@ -1139,12 +1221,35 @@ class DiscoveryService:
         t.start()
         self._threads.append(t)
 
+    def _address_book_ips(self) -> set[str]:
+        """IPs of every known address, from memory; reloaded from the database only after a change."""
+        generation = address_book_generation()
+        if self._ab_ips is not None and self._ab_generation == generation:
+            return self._ab_ips
+        worker_db = None
+        try:
+            worker_db = self._get_worker_db()
+            if not worker_db:
+                return self._ab_ips or set()
+            self._ab_ips = {ip for ip, _ in get_all_destinations(worker_db)}
+            self._ab_generation = generation
+        except Exception:
+            pass  # keep what we had; try again on the next beacon
+        finally:
+            if worker_db is not None and self.open_db and worker_db is not self.db_conn:
+                try:
+                    worker_db.close()
+                except Exception:
+                    pass
+        return self._ab_ips or set()
+
     def send_beacons_now(self):
         """Sends a beacon v3 datagram to broadcast and known unicast destinations."""
         if not self.office_tag and not self._pairing_open:
             return
 
         tag = self.office_tag or ("0" * OFFICE_TAG_LEN)
+        hub_score, tier = self._own_hub_fields()
         payload = make_beacon_payload(
             tag,
             self.device_id,
@@ -1156,6 +1261,9 @@ class DiscoveryService:
             beacon_port=self.beacon_port,
             host_name=self.host_name,
             fingerprint=self._own_fingerprint(),
+            hub_score=hub_score,
+            tier=tier,
+            hub=self._own_hub(),
         )
         packet = encode_beacon(payload)
 
@@ -1185,21 +1293,11 @@ class DiscoveryService:
             for ip, b_port in self.manual_destinations:
                 destinations.add((ip, b_port))
 
-            # Database addresses specify (ip, sync_port) -> send to target's beacon_port
-            worker_db = self._get_worker_db()
-            if worker_db:
-                try:
-                    for ip, _ in get_all_destinations(worker_db):
-                        # Send to standard beacon port for that IP
-                        destinations.add((ip, self.beacon_port))
-                except Exception:
-                    pass
-                finally:
-                    if self.open_db and worker_db is not self.db_conn:
-                        try:
-                            worker_db.close()
-                        except Exception:
-                            pass
+            # Database addresses specify (ip, sync_port) -> send to target's beacon_port.
+            # Lean Sync Q2: kept in memory; the database is opened only when the address book
+            # has changed since the last read (or on the first beacon).
+            for ip in self._address_book_ips():
+                destinations.add((ip, self.beacon_port))
 
             own_ips = get_own_ips()
             for ip, port in destinations:

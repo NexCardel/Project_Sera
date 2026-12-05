@@ -151,6 +151,7 @@ def test_live_pc_shows_live_and_no_shadow_buttons(tmp_path, monkeypatch):
     _start_shadow(dlg)
     dlg._on_go_live()
     db.set_seal_listener(None)
+    db.close()                                   # Sera restarts: the old database is closed first
     assert sync_shadow.apply_pending_go_live(tmp_path) is not None
     from database import SeraDatabase
     new_db = SeraDatabase(str(tmp_path / "master.db"), db.hex_key, defer_startup_maintenance=True)

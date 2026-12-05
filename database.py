@@ -9,6 +9,7 @@ Version 2.0: Removes hardcoded GST/ITR columns in favor of an EAV
 schema driven by an admin-configurable Master Column List (MCL).
 """
 
+from sera_db import payload_codec
 import sqlcipher3.dbapi2 as sqlite3
 import os
 import time
@@ -43,6 +44,12 @@ _WRITE_GENERATION_LOCK = threading.Lock()
 # the capture outbox then retries the whole row for ~15 s. Explicit, so it is tunable
 # and the same for both databases.
 _SQLITE_TIMEOUT_SEC = 10.0
+
+# Lean Sync G (docv2/Blueprint/sync-lean-g0-gatekeeper-design.md): sealing and sync apply run on
+# one writer thread per database (sera_db/gatekeeper.py), and the after-commit seal is queued
+# there instead of running on the committing thread with a 0.25 s lock wait. False: as before.
+LEAN_GATEKEEPER = True
+AFTER_COMMIT_SEAL_WAIT = 0.25          # seconds the committing thread waits for its queued seal to start
 
 # get_sync_metrics(): display-only counts, recounted in the background at most this often.
 SYNC_METRICS_MAX_AGE_SEC = 300.0
@@ -86,6 +93,9 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         self._master_db_failed = False
         self._sync_mode = "off"  # read from _sync_meta in _init_schema
         self._seal_timer = None
+        self._gate = None                      # Lean Sync G writers, started on first use
+        self._gate_lock = threading.Lock()
+        self._writer_event_callback = None
         try:
             import sync_identity
             self._device_id = sync_identity.load_device_id_cheap(self.app_dir)
@@ -138,6 +148,7 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
             conn.execute(f"PRAGMA key = \"x'{self.hex_key}'\";")
             conn.execute("PRAGMA foreign_keys = ON;")
             conn.execute("PRAGMA journal_mode = WAL;")
+            conn.execute("PRAGMA journal_size_limit = 8388608;")   # cap the write log at 8 MB (Lean Sync Q5)
             conn.execute("PRAGMA synchronous = NORMAL;")
             conn.execute("PRAGMA cache_size = -8000;")        # 8MB RAM page cache
             conn.execute("PRAGMA temp_store = MEMORY;")        # In-memory temporary tables & sorts
@@ -228,9 +239,11 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
             conn.execute(f"PRAGMA key = \"x'{self.hex_key}'\";")
             conn.execute("PRAGMA foreign_keys = ON;")
             conn.execute("PRAGMA journal_mode = WAL;")
+            conn.execute("PRAGMA journal_size_limit = 8388608;")   # cap the write log at 8 MB (Lean Sync Q5)
             conn.execute("PRAGMA synchronous = NORMAL;")
             conn.execute("PRAGMA cache_size = -4000;")        # 4MB RAM page cache
             conn.execute("PRAGMA temp_store = MEMORY;")
+            payload_codec.register(conn)                      # sera_payload() (Lean Sync P2)
             yield conn
             conn.commit()
             if conn.total_changes:
@@ -275,18 +288,115 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
                 dirty = self._local.seal_dirty = set()
             dirty.add(which)
 
+    # ─── Lean Sync G: the database writers ────────────────────────────────────
+
+    def _gatekeeper(self):
+        """The writers (sera_db/gatekeeper.py), or None with LEAN_GATEKEEPER off."""
+        if not LEAN_GATEKEEPER:
+            return None
+        gate = self._gate
+        if gate is None:
+            with self._gate_lock:
+                if self._gate is None:
+                    self._gate = self._make_gatekeeper()
+                gate = self._gate
+        return gate
+
+    def _make_gatekeeper(self):
+        """The writers hold only a weak reference to this object, and a finalizer closes them
+        when it is dropped without close(): no writer thread or open file outlives its database
+        object (a restart that swaps the files, a short-lived SeraDatabase)."""
+        import weakref
+        from sera_db import gatekeeper
+        ref = weakref.ref(self)
+
+        def opener(which):
+            def open_():
+                db = ref()
+                if db is None:
+                    raise DatabaseError("the database was closed")
+                return db._open_writer_conn(which)
+            return open_
+
+        def on_event(*args):
+            db = ref()
+            if db is not None:
+                db._on_writer_event(*args)
+
+        def on_post_error(*args):
+            db = ref()
+            if db is not None:
+                db._on_writer_post_error(*args)
+
+        gate = gatekeeper.Gatekeeper({"master": opener("master"), "raw": opener("raw")},
+                                     on_event=on_event, on_post_error=on_post_error)
+        self._gate_finalizer = weakref.finalize(self, gate.close)
+        return gate
+
+    def _open_writer_conn(self, which: str):
+        """A writer's long-lived connection: autocommit (jobs run their own transactions),
+        foreign keys on, a 2 MB page cache."""
+        import sync_capture
+        path = self.db_path if which == "master" else self.raw_db_path
+        conn = sync_capture._open(path, self.hex_key, _SQLITE_TIMEOUT_SEC)
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA cache_size = -2000;")
+        conn.execute("PRAGMA temp_store = MEMORY;")
+        if which == "raw":
+            payload_codec.register(conn)
+        return conn
+
+    def set_writer_event_callback(self, fn) -> None:
+        """``fn(what, which, why)``: a writer ``"restarted"`` or ``"stopped"`` (then Sera must be
+        restarted). Runs on the thread that noticed; must be quick."""
+        self._writer_event_callback = fn
+
+    def _on_writer_event(self, what: str, which: str, why: str) -> None:
+        print(f"[database] {which} writer {what}: {why}")
+        cb = self._writer_event_callback
+        if cb is not None:
+            try:
+                cb(what, which, why)
+            except Exception:
+                pass
+
+    def _on_writer_post_error(self, which: str, error: BaseException) -> None:
+        # A queued after-commit seal failed: the committed write is safe; the watcher retries.
+        print(f"[database] Sync seal after commit deferred ({which}): {error}")
+        self.wake_seal_watch()
+
     def _seal_after_commit(self) -> None:
         dirty = getattr(self._local, "seal_dirty", None)
         if not dirty:
             return
         which = [w for w in ("master", "raw") if w in dirty]
         dirty.clear()
+        gate = self._gatekeeper()
+        if gate is not None:
+            # Queued on the writer (a seal already waiting in the queue covers this write too).
+            # As before, the committing thread (often the UI) waits up to AFTER_COMMIT_SEAL_WAIT
+            # for the seal to get going (it used to be the lock wait), then for the seal to
+            # finish, so a write returns sealed. A writer busy for longer keeps the seal queued:
+            # it is not lost, it runs next.
+            deadline = time.monotonic() + AFTER_COMMIT_SEAL_WAIT
+            for w in which:
+                try:
+                    job = gate.post(w, lambda conn, w=w: self._timed_seal_job(w, conn), key=("seal", w),
+                                    label=f"seal {w}")
+                except Exception as e:
+                    print(f"[database] Sync seal after commit deferred: {e}")
+                    self.wake_seal_watch()
+                    continue
+                if not gate.on_writer_thread() and job.started.wait(max(0.0, deadline - time.monotonic())):
+                    job.done.wait()
+            return
         t0 = time.perf_counter()
         try:
             self.seal_pending(which, timeout=0.25)
         except Exception as e:
             # Never break the caller's committed write; the timer seal retries.
             print(f"[database] Sync seal after commit deferred: {e}")
+            self.wake_seal_watch()
         finally:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             cb = getattr(self, "_seal_timing_callback", None)
@@ -331,28 +441,56 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
 
     def seal_pending(self, which=("master", "raw"), timeout: float = 5.0) -> dict:
         """Seals pending captured changes of master.db and/or rawPayload.db (master first, so
-        a tracker row's client is sealed before it). Returns {"master"|"raw": SealResult}."""
+        a tracker row's client is sealed before it). Returns {"master"|"raw": SealResult}.
+        With the Lean Sync G writers each seal runs on that database's writer (``timeout`` then
+        does not apply: the writer's connection waits up to _SQLITE_TIMEOUT_SEC for other
+        processes)."""
         if self.get_sync_mode() not in ("shadow", "live"):
             return {}
-        import sync_capture
+        gate = self._gatekeeper()
         results = {}
+        for w in ("master", "raw"):
+            if w in which:
+                if gate is not None:
+                    results[w] = gate.run(w, lambda conn, w=w: self._seal_one(w, timeout, conn), label=f"seal {w}")
+                else:
+                    results[w] = self._seal_one(w, timeout)
+        self._notify_seal_listener(results)
+        return results
+
+    def _seal_one(self, which: str, timeout: float, conn=None):
+        import sync_capture
         seq_state = sync_capture.seq_state_path(self.db_path)
-        if "master" in which:
-            results["master"] = sync_capture.seal(self.db_path, self.hex_key, "master",
-                                                  get_signer=self._admin_signer, timeout=timeout,
-                                                  seq_state=seq_state)
-        if "raw" in which:
-            results["raw"] = sync_capture.seal(self.raw_db_path, self.hex_key, "raw",
-                                               master_path=self.db_path,
-                                               get_signer=self._admin_signer, timeout=timeout,
-                                               seq_state=seq_state)
+        if which == "master":
+            return sync_capture.seal(self.db_path, self.hex_key, "master", get_signer=self._admin_signer,
+                                     timeout=timeout, seq_state=seq_state, conn=conn)
+        return sync_capture.seal(self.raw_db_path, self.hex_key, "raw", master_path=self.db_path,
+                                 get_signer=self._admin_signer, timeout=timeout, seq_state=seq_state,
+                                 conn=conn)
+
+    def _timed_seal_job(self, which: str, conn) -> None:
+        """The queued after-commit seal (writer thread): seal, tell the listener, report timing."""
+        if self.get_sync_mode() not in ("shadow", "live"):
+            return
+        t0 = time.perf_counter()
+        try:
+            result = self._seal_one(which, _SQLITE_TIMEOUT_SEC, conn)
+        finally:
+            cb = getattr(self, "_seal_timing_callback", None)
+            if cb is not None:
+                try:
+                    cb((time.perf_counter() - t0) * 1000.0)
+                except Exception:
+                    pass
+        self._notify_seal_listener({which: result})
+
+    def _notify_seal_listener(self, results: dict) -> None:
         listener = getattr(self, "_seal_listener", None)
         if listener is not None and any(r.changes for r in results.values()):
             try:
                 listener(results)
             except Exception as e:
                 print(f"[database] Sync seal listener failed: {e}")
-        return results
 
     def set_seal_listener(self, fn) -> None:
         """``fn(results)`` is called after a seal that produced changes (P3-5: the sync engine
@@ -386,15 +524,13 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
         kw = dict(admin_pubkey=admin_pubkey, get_signer=self._admin_signer,
                   seq_state=sync_capture.seq_state_path(self.db_path), now_ms=now_ms)
         if which == "master":
-            result = sync_apply.apply_batch(self.db_path, self.hex_key, "master", changes,
-                                            retry_parked=retry_parked, **kw)
+            result = self._apply_on_writer("master", changes, retry_parked=retry_parked, **kw)
             if result.applied or result.unparked or result.merges:
                 self._note_write()
             if retry_parked or result.raw_repoints:
-                sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
+                self._run_raw_repoints()
             if retry_parked:
-                raw = sync_apply.retry_parked(self.raw_db_path, self.hex_key, "raw",
-                                              master_path=self.db_path, **kw)
+                raw = self._apply_on_writer("raw", [], retry_parked=True, **kw)
                 result.tables |= raw.tables
                 result.unparked += raw.unparked
 
@@ -417,9 +553,36 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
 
             return result
         if retry_parked:
-            sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
-        return sync_apply.apply_batch(self.raw_db_path, self.hex_key, "raw", changes,
-                                      master_path=self.db_path, retry_parked=retry_parked, **kw)
+            self._run_raw_repoints()
+        return self._apply_on_writer("raw", changes, retry_parked=retry_parked, **kw)
+
+    def _apply_on_writer(self, which: str, changes, **kw):
+        """sync_apply.apply_batch on that database's writer (Lean Sync G), or on a private
+        connection with LEAN_GATEKEEPER off. A raw batch reads master.db through its own
+        read-only connection, as before."""
+        import sync_apply
+        path = self.db_path if which == "master" else self.raw_db_path
+        if which == "raw":
+            kw["master_path"] = self.db_path
+        gate = self._gatekeeper()
+        if gate is None:
+            return sync_apply.apply_batch(path, self.hex_key, which, changes, **kw)
+        return gate.run(which, lambda conn: sync_apply.apply_batch(path, self.hex_key, which, changes,
+                                                                   conn=conn, **kw), label=f"apply {which}")
+
+    def _run_raw_repoints(self) -> int:
+        """sync_apply.run_raw_repoints, each step on its database's writer (Lean Sync G):
+        read the jobs (master), re-point (raw), mark them done (master) -- never nested."""
+        import sync_apply
+        gate = self._gatekeeper()
+        if gate is None:
+            return sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
+        jobs = gate.run("master", sync_apply.repoint_jobs, label="repoint jobs")
+        if not jobs:
+            return 0
+        gate.run("raw", lambda conn: sync_apply.repoint_raw(conn, jobs), label="repoint raw")
+        gate.run("master", lambda conn: sync_apply.repoint_done(conn, jobs), label="repoint done")
+        return len(jobs)
 
     def retry_parked_changes(self, admin_pubkey: str = None, now_ms: int = None):
         """Retries the parked changes of both DB files and finishes any rawPayload.db
@@ -432,24 +595,37 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
             admin_pubkey = self._office_admin_pubkey()
         kw = dict(admin_pubkey=admin_pubkey, get_signer=self._admin_signer,
                   seq_state=sync_capture.seq_state_path(self.db_path), now_ms=now_ms)
-        result = sync_apply.retry_parked(self.db_path, self.hex_key, "master", **kw)
+        result = self._apply_on_writer("master", [], retry_parked=True, **kw)
         if result.unparked or result.merges:
             self._note_write()
-        sync_apply.run_raw_repoints(self.db_path, self.raw_db_path, self.hex_key)
-        raw = sync_apply.retry_parked(self.raw_db_path, self.hex_key, "raw", master_path=self.db_path, **kw)
+        self._run_raw_repoints()
+        raw = self._apply_on_writer("raw", [], retry_parked=True, **kw)
         result.tables |= raw.tables
         result.unparked += raw.unparked
         result.emitted += raw.emitted
         return result
 
     def start_seal_timer(self, interval: float = None) -> None:
-        """Seals every 5 s (writes by DOM_Parser/SDC_Parser and other processes). Idempotent."""
+        """Seals writes by DOM_Parser/SDC_Parser and other processes. Idempotent. Lean Sync Q3:
+        a data_version watcher on kept-open connections (seals only when another connection left
+        pending changes); with sync_capture.LEAN_EVENT_SEAL off, a plain seal every 5 s."""
         if self._seal_timer is not None:
             return
         import sync_capture
-        self._seal_timer = sync_capture.SealTimer(
-            self.seal_pending, interval or sync_capture.SEAL_TIMER_SECONDS)
+        if sync_capture.LEAN_EVENT_SEAL:
+            self._seal_timer = sync_capture.DataVersionWatcher(
+                {"master": self.db_path, "raw": self.raw_db_path}, self.hex_key,
+                lambda which: self.seal_pending(which), interval or sync_capture.WATCH_SECONDS)
+        else:
+            self._seal_timer = sync_capture.SealTimer(
+                self.seal_pending, interval or sync_capture.SEAL_TIMER_SECONDS)
         self._seal_timer.start()
+
+    def wake_seal_watch(self) -> None:
+        """Asks the seal watcher to look now (e.g. another process said it wrote)."""
+        timer = self._seal_timer
+        if timer is not None and hasattr(timer, "wake"):
+            timer.wake()
 
     def stop_seal_timer(self) -> None:
         timer, self._seal_timer = self._seal_timer, None
@@ -457,7 +633,23 @@ class SeraDatabase(SchemaMixin, SettingsMixin, MclServicesMixin, ClientsMixin, A
             timer.stop()
 
     def close(self):
-        pass
+        gate, self._gate = self._gate, None
+        if gate is not None:
+            finalizer = getattr(self, "_gate_finalizer", None)
+            if finalizer is not None:
+                finalizer()                    # gate.close(), once
+            else:
+                gate.close()
+
+    def flush_writes(self) -> None:
+        """Waits until the writers have run every job queued before this call (the queued
+        after-commit seals, for one). No-op with LEAN_GATEKEEPER off."""
+        gate = self._gate
+        if gate is None:
+            return
+        for name in ("master", "raw"):
+            if not gate.on_writer_thread(name):
+                gate.run(name, lambda conn: None, label="flush")
 
     def _is_office_mode(self) -> bool:
         return getattr(self, "key_mode", "legacy") == "office"

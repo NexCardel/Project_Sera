@@ -416,8 +416,8 @@ def test_harness_nodes_produce_identical_digests_after_both_restart(tmp_path):
         # Close running databases on both nodes
         n0.db.close()
         n1.db.close()
-        n0._db = None
-        n1._db = None
+        n0.drop_db()
+        n1.drop_db()
 
         # Reopen with defer_startup_maintenance=False (full startup maintenance runs!)
         db0 = SeraDatabase(

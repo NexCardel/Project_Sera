@@ -329,6 +329,7 @@ def _open(path: str, hex_key: str, timeout: float):
     conn = sqlite3.connect(path, timeout=timeout, isolation_level=None)
     conn.execute(f"PRAGMA key = \"x'{hex_key}'\";")
     conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA journal_size_limit = 8388608;")   # cap the write log at 8 MB (Lean Sync Q5)
     conn.execute("PRAGMA synchronous = NORMAL;")
     return conn
 
@@ -529,7 +530,7 @@ def record_seq_mark(path: Optional[str], stream: str, seq: int) -> None:
 def seal(db_path: str, hex_key: str, db_name: str, *, master_path: Optional[str] = None,
          get_signer: Optional[Callable[[], object]] = None, now_ms: Optional[int] = None,
          timeout: float = 5.0, batch_rows: int = SEAL_BATCH_ROWS,
-         seq_state: Optional[str] = None) -> SealResult:
+         seq_state: Optional[str] = None, conn=None) -> SealResult:
     """Seals ``_sync_pending`` of one DB file into ``_sync_changes`` (one transaction).
 
     ``master_path`` is needed for rawPayload.db (cross-DB FK translation, read-only).
@@ -540,8 +541,12 @@ def seal(db_path: str, hex_key: str, db_name: str, *, master_path: Optional[str]
     batch never holds the write lock for long.
     ``seq_state`` is the ``keys/sync_seq.json`` path (``seq_state_path``); numbering never goes
     below the mark recorded there, and the mark is raised after each committed batch.
+    ``conn``: an open autocommit connection to ``db_path`` to use (the Lean Sync G writer's);
+    it is left open. None opens a private one.
     """
-    conn = _open(db_path, hex_key, timeout)
+    own = conn is None
+    if own:
+        conn = _open(db_path, hex_key, timeout)
     gids = None
     try:
         if read_mode(conn) not in ACTIVE_MODES:
@@ -581,7 +586,8 @@ def seal(db_path: str, hex_key: str, db_name: str, *, master_path: Optional[str]
     finally:
         if gids is not None:
             gids.close()
-        conn.close()
+        if own:
+            conn.close()
 
 
 def _seal_in_transaction(conn, db_name, gids: _GidLookup, get_signer, now_ms,
@@ -778,6 +784,109 @@ def _changed_columns(conn, spec, kt, rowd, cols, gids):
 
 
 # ---------------------------------------------------------------- timer
+
+# Lean Sync Q3 off switch: False = SealTimer opens both databases and seals every 5 s, as before.
+LEAN_EVENT_SEAL = True
+WATCH_SECONDS = 5.0          # data_version checks on kept-open connections: no page reads, no DB opens
+
+
+class DataVersionWatcher:
+    """Lean Sync Q3: seals writes made by other processes (capture worker, DOM_Parser, SUDR)
+    without opening the databases on a timer. It keeps one connection per database open and
+    every ``interval`` seconds reads ``PRAGMA data_version`` (changes only when ANOTHER connection
+    committed; reads no pages). Only then does it look at ``_sync_pending`` on that same
+    connection, and calls ``seal_fn(which)`` only for a database with pending rows. ``wake()``
+    makes it check at once. Exceptions are logged, never raised; a failed check seals anyway,
+    so a broken watcher can only cost work, never lose a change."""
+
+    def __init__(self, paths: dict, hex_key: str, seal_fn: Callable[[list], object],
+                 interval: float = WATCH_SECONDS, open_fn: Optional[Callable] = None):
+        self._paths = dict(paths)                 # {"master": path, "raw": path}
+        self._hex_key = hex_key
+        self._seal_fn = seal_fn
+        self._interval = interval
+        self._open_fn = open_fn
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._conns: dict = {}
+        self._versions: dict = {}
+        self.checks = 0                           # counters for tests and the measuring script
+        self.seals = 0
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(target=self._run, name="sera-sync-seal-watch", daemon=True)
+        self._thread.start()
+
+    def wake(self) -> None:
+        self._wake.set()
+
+    def _conn(self, which):
+        conn = self._conns.get(which)
+        if conn is None:
+            conn = (self._open_fn or _open)(self._paths[which], self._hex_key, 5.0)
+            self._conns[which] = conn
+        return conn
+
+    def check_once(self) -> list:
+        """One round: the databases sealed (by name)."""
+        self.checks += 1
+        due = []
+        for which in ("master", "raw"):
+            if which not in self._paths:
+                continue
+            try:
+                conn = self._conn(which)
+                ver = conn.execute("PRAGMA data_version").fetchone()[0]
+                if self._versions.get(which) == ver:
+                    continue
+                self._versions[which] = ver
+                if conn.execute("SELECT 1 FROM _sync_pending LIMIT 1").fetchone() is not None:
+                    due.append(which)
+            except Exception as e:
+                _log.warning("seal watch check failed (%s): %s", which, e)
+                self._drop(which)
+                due.append(which)
+        if due:
+            self.seals += 1
+            try:
+                self._seal_fn(due)
+            except Exception as e:
+                _log.warning("watched seal failed: %s", e)
+                for w in due:                       # look again next round
+                    self._versions.pop(w, None)
+        return due
+
+    def _run(self) -> None:
+        try:
+            while not self._stop.is_set():
+                self._wake.wait(self._interval)
+                self._wake.clear()
+                if self._stop.is_set():
+                    break
+                self.check_once()
+        finally:
+            for w in list(self._conns):
+                self._drop(w)
+
+    def _drop(self, which) -> None:
+        conn = self._conns.pop(which, None)
+        self._versions.pop(which, None)
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def stop(self, timeout: float = 2.0) -> None:
+        self._stop.set()
+        self._wake.set()
+        t = self._thread
+        if t is not None and t is not threading.current_thread():
+            t.join(timeout)
+
 
 class SealTimer:
     """Calls ``fn()`` every ``interval`` seconds on a daemon thread (picks up writes made by other
