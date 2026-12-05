@@ -1,7 +1,7 @@
 # SDISv2 in production: from pre-dev pieces to the app
 
-Status: proposed 2026-12-05. Nothing here is built in `core/` yet. The pieces are pre-dev tools in
-`tools/pre_dev/class_diff/`; their history and measurements are in
+Status: Parts A to D built 2026-12-05 in `tools/SDISv2/` (not wired into the app yet; see "Built so
+far" below). The pieces came from the pre-dev tools in `tools/pre_dev/class_diff/`; their history and measurements are in
 [docs/sdis_experiments/progress.md](../../docs/sdis_experiments/progress.md) (sections 6.9 to 6.11).
 Today's production engine (SDISv1) is described in [sera-distill.md](../sera-distill.md).
 
@@ -93,8 +93,13 @@ SGT page read ─► recorder raw read (via UCW) ─┬─► changelog day file
 
 ### Part B: recording keeps every read, as a changelog (every PC)
 
-- The recorder writes changelog lines (`ChangelogWriter`: one line per read, a cut-off last line
-  skipped, a restart carries on) instead of full reads. The day file name and the push (Part P) stay.
+- The recorder writes changelog lines (`ChangelogWriter`: one line per read) instead of full reads. The
+  day file name and the push (Part P) stay.
+- Crash safe (2026-12-05): a line cut off by a crash is cut from the file when it is opened again, so the
+  next line never lands glued to it (that lost lines and could make a whole day file fail to replay). The
+  replay checks each thread's line numbers and skips a thread whose chain broke until its next full read.
+- A restart only counts the day file's lines (no replay); each thread's next read is written in full. The
+  writer keeps the last read of its 256 most recent threads only, so its memory does not grow over the day.
 - Expected size: about 30 MB on a heavy day instead of about 315 MB (measured above).
 - Decides P-X2 (progress.md section 7): keep every read, at diff size.
 
@@ -117,6 +122,19 @@ SGT page read ─► recorder raw read (via UCW) ─┬─► changelog day file
   only, no client values). Every PC writes them to a local file the Part A reader loads.
 - Lost fields (no node, or several, hold the path after a rebuild) are listed for the owner; nothing
   re-picks them automatically.
+- **Evidence fields** (`engine/evidence.py`): a pick is a *value* (its node's text is written) or
+  *evidence* (the node's presence or text stands for values the owner gives). Rules are tried in order:
+  `present`, `equals`, `contains` or `regex` on the node's text → set tracker fields and/or MCL columns
+  (e.g. "File processed" present → `status = Submitted`); an optional *when absent* set applies when the
+  page fits a variant but the node is not on it. An evidence read in every card is judged per card and
+  writes tracker fields only. An evidence's values win over a value field's text on the same target.
+- **Datasets**: a named group of fields and evidence of one portal, from one page or several. One field
+  can be in many datasets. A dataset has a fixed key (a slug of its first name) and constant tracker
+  values (e.g. `form = GSTR1` where no page shows the form). Each link's published document carries
+  its fields' dataset keys and those datasets' definitions (published format version 2). On every PC
+  the reader joins each session's pages into one record per dataset (`reader.DatasetJoin`, memory
+  only, the last 64 sessions): page values merge (later wins), card rows belong to their page, the
+  session's client fills `identifier`. The result carries `evidence` and `datasets` for SGT to feed.
 
 ### Part E: retiring SDISv1
 
@@ -137,6 +155,41 @@ SGT page read ─► recorder raw read (via UCW) ─┬─► changelog day file
 3. **Unmeasured cut-offs (rule 3):** `GROUP_MIN`, `SPLIT_SHARE` / `MIN_PAGE_TEXTS` / `BACK_SHARE`, the
    variant-fit rule and the rescue guard. Each is measured on real captures, or the method refuses.
 4. **`catalog.py ledger` crashes on "₹"** when the console is not UTF-8 (`UnicodeEncodeError`).
+
+## Built so far (2026-12-05)
+
+`tools/SDISv2/` holds Parts A to D. It imports nothing from `core/sdis`: the helpers it needed (keys,
+align, labels, identity, tables, paths) are its own copies, and learned key tokens are switched off so
+keys match on every PC. Tests: `tests/test_sdisv2_*.py` (56). The ported engine gives the same maxPages,
+ledgers and field reads as pre-dev on all 41 links of the pre-dev catalog.
+
+| Part | Module | State |
+|---|---|---|
+| A | `reader.py`, `tap.py` | Built. Reads published fields from the recorder's raw read; client from the SGT session |
+| B | `recording.py` | Built. Day file as changelog; restart-safe; `.v2.jsonl` beside an old full-read day file |
+| C | `catalog_process.py`, `engine/catalog.py` | Built. Child process with JSON-lines progress |
+| D | `published.py`, `publishing.py`, catalog UI "Publish portal" | Built. Table `sdis2_published` + local file |
+| D+ | `engine/evidence.py`, catalog schema 3, catalog UI "Datasets" | Built. Evidence fields and datasets (see Part D) |
+| E | - | Not started (needs every v1 field re-picked) |
+
+Fixes: 2 done (`engine/adapter.py` cuts every read to the production shape; the catalog keys under the
+`production` profile and only such a catalog publishes) and 4 done (UTF-8 console). Fixes 1 and 3 are
+still open.
+
+Still to wire in the app (outside `tools/SDISv2/`): SGT builds an `SdisV2Tap` (`client_of` from the
+session's PAN / GSTIN, `on_result` into `ContainerSession.feed`) and calls `offer` / `set_reader` where
+it feeds the v1 recorder, and `on_result` also takes `result["evidence"]` and the joined
+`result["datasets"]` records; `sdis2_published` registered with the sync schema and `published.sync_local`
+called after each sync; a `--sdis2-catalog` flag in `main.py` for the frozen app; a Tools entry that
+opens the catalog.
+
+Privacy note: the published maxPage keeps 48-bit text hashes of nodes. A short structured value (a PAN)
+could in principle be guessed from its hash, so the nodes the ledger calls **variable** are published with a
+fixed marker instead (`published.MASKED_H`). Their hash only matched the client it came from. Checked on all
+41 links of the pre-dev catalog (80 captures, every node read as a field): no variant changed and no node
+read a different value; in 5 captures (3 links) a few nodes paired or stopped pairing when the very capture
+the maxPage was built from is read again, which is what every other client's page already got. Nodes still
+"unknown" (too few clients yet) keep their hash.
 
 ## Build order
 

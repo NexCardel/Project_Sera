@@ -1,0 +1,1209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SDIS Catalog</title>
+<style>
+:root {
+  --bg:#f5f6f8; --panel:#fff; --ink:#1f2328; --muted:#667085; --faint:#98a2b3; --line:#e4e7ec; --line2:#d0d5dd;
+  --accent:#2563eb; --accent-ink:#1d4ed8; --accent-weak:#eff4ff; --ok:#15803d; --ok-weak:#ecfdf3; --warn:#b45309;
+  --warn-weak:#fffaeb; --bad:#c62828; --bad-weak:#fef3f2; --hover:#f2f4f7; --sel:#f59f00; --pick:#2f9e44;
+  --opt:#868e96; --inl:#e8590c; --evid:#7c3aed; --evid-weak:#f4f0ff; --radius:8px; --shadow:0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
+}
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+html, body { height:100%; }
+body { margin:0; background:var(--bg); color:var(--ink); font:13px/1.45 "Segoe UI", system-ui, sans-serif; display:flex; flex-direction:column; overflow:hidden; }
+button, input, select, textarea { font:inherit; color:inherit; }
+a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:underline; }
+.mono { font-family:ui-monospace, Consolas, monospace; font-size:12px; }
+.muted { color:var(--muted); } .faint { color:var(--faint); } .small { font-size:12px; }
+.grow { flex:1; } .row { display:flex; gap:8px; align-items:center; } .wrap { flex-wrap:wrap; }
+
+/* top bar */
+.top { height:52px; flex:0 0 52px; display:flex; align-items:center; gap:12px; padding:0 14px; background:var(--panel); border-bottom:1px solid var(--line); z-index:5; }
+.brand { font-size:15px; font-weight:600; letter-spacing:.01em; white-space:nowrap; cursor:pointer; }
+.brand .tag { font-size:10px; font-weight:600; color:var(--warn); background:var(--warn-weak); border:1px solid #fedf89; border-radius:10px; padding:1px 7px; margin-left:6px; vertical-align:2px; }
+.search { flex:0 1 420px; position:relative; }
+.search input { width:100%; height:32px; padding:0 10px 0 30px; border:1px solid var(--line2); border-radius:var(--radius); background:#fff; }
+.search input:focus, .field input:focus, .field select:focus, .field textarea:focus { outline:2px solid #bfd3fe; border-color:var(--accent); }
+.search svg { position:absolute; left:9px; top:9px; color:var(--faint); }
+.job { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); min-width:0; max-width:420px; }
+.job .msg { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.bar { width:110px; height:6px; background:var(--line); border-radius:3px; overflow:hidden; flex:0 0 auto; }
+.bar i { display:block; height:100%; background:var(--accent); width:0; transition:width .3s; }
+.spin { width:14px; height:14px; border:2px solid var(--line2); border-top-color:var(--accent); border-radius:50%; animation:sp .8s linear infinite; flex:0 0 auto; }
+@keyframes sp { to { transform:rotate(360deg); } }
+
+.btn { height:32px; padding:0 12px; border:1px solid var(--line2); background:#fff; border-radius:var(--radius); cursor:pointer; white-space:nowrap; display:inline-flex; align-items:center; gap:6px; }
+.btn:hover { background:var(--hover); } .btn:disabled { opacity:.5; cursor:default; }
+.btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; } .btn.primary:hover { background:var(--accent-ink); }
+.btn.danger { color:var(--bad); } .btn.sm { height:26px; padding:0 9px; font-size:12px; } .btn.icon { width:32px; padding:0; justify-content:center; }
+.btn.on { background:var(--accent-weak); border-color:#b2ccff; color:var(--accent-ink); }
+
+.shell { flex:1; display:flex; min-height:0; }
+
+/* sidebar */
+nav.side { width:290px; flex:0 0 290px; background:var(--panel); border-right:1px solid var(--line); display:flex; flex-direction:column; min-height:0; }
+.side .navtop { padding:10px 10px 6px; border-bottom:1px solid var(--line); }
+.navlink { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:6px; cursor:pointer; color:var(--ink); }
+.navlink:hover { background:var(--hover); text-decoration:none; } .navlink.on { background:var(--accent-weak); color:var(--accent-ink); font-weight:600; }
+.chips { display:flex; gap:4px; flex-wrap:wrap; padding:8px 10px; border-bottom:1px solid var(--line); }
+.chip { font-size:11.5px; padding:2px 9px; border:1px solid var(--line2); border-radius:12px; cursor:pointer; background:#fff; color:var(--muted); user-select:none; }
+.chip.on { background:var(--ink); border-color:var(--ink); color:#fff; } .chip b { font-weight:600; margin-left:3px; }
+.tree { flex:1; overflow:auto; padding:6px 6px 20px; }
+.pgroup { margin-top:4px; }
+.phead { display:flex; align-items:center; gap:6px; padding:6px 6px; font-weight:600; cursor:pointer; border-radius:6px; }
+.phead:hover { background:var(--hover); } .phead .cnt { margin-left:auto; font-weight:400; color:var(--faint); font-size:12px; }
+.phead .car { width:12px; color:var(--faint); transition:transform .15s; } .pgroup.closed .car { transform:rotate(-90deg); } .pgroup.closed .plinks { display:none; }
+.lnk { display:flex; align-items:center; gap:7px; padding:4px 6px 4px 22px; border-radius:6px; cursor:pointer; min-width:0; }
+.lnk:hover { background:var(--hover); } .lnk.on { background:var(--accent-weak); }
+.lnk .lbl { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.lnk .nf { font-size:11px; color:var(--ok); background:var(--ok-weak); border-radius:9px; padding:0 6px; }
+.lnk .nl { font-size:11px; color:var(--bad); background:var(--bad-weak); border-radius:9px; padding:0 6px; }
+.dot { width:8px; height:8px; border-radius:50%; flex:0 0 8px; background:var(--faint); }
+.dot.built { background:#12b76a; } .dot.stale { background:#f79009; } .dot.error { background:#f04438; } .dot.new { background:#d0d5dd; }
+.side .foot { padding:8px 12px; border-top:1px solid var(--line); font-size:11.5px; color:var(--faint); }
+
+/* main */
+main { flex:1; min-width:0; overflow:auto; display:flex; flex-direction:column; }
+.page { padding:20px 24px 40px; max-width:1400px; width:100%; }
+h1 { font-size:20px; margin:0; font-weight:600; } h2 { font-size:14px; margin:0; font-weight:600; }
+.crumbs { font-size:12px; color:var(--muted); margin-bottom:6px; } .crumbs a { color:var(--muted); } .crumbs a:hover { color:var(--accent); }
+.stats { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px,1fr)); gap:12px; margin:16px 0 22px; }
+.stat { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:12px 14px; box-shadow:var(--shadow); }
+.stat .k { font-size:12px; color:var(--muted); } .stat .v { font-size:22px; font-weight:600; margin-top:2px; }
+.stat.warn .v { color:var(--warn); } .stat.bad .v { color:var(--bad); } .stat.click { cursor:pointer; } .stat.click:hover { border-color:var(--line2); }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); margin-bottom:18px; overflow-x:auto; }
+.card .ch { display:flex; align-items:center; gap:10px; padding:11px 14px; border-bottom:1px solid var(--line); }
+.card .cb { padding:12px 14px; }
+.empty { text-align:center; padding:48px 20px; color:var(--muted); }
+.empty h2 { color:var(--ink); margin-bottom:6px; font-size:16px; } .empty p { margin:4px 0 14px; }
+.banner { padding:8px 12px; border-radius:var(--radius); font-size:12.5px; margin:0 0 12px; display:flex; gap:8px; align-items:center; }
+.banner.info { background:var(--accent-weak); color:#1e40af; border:1px solid #c7d7fe; }
+.banner.warn { background:var(--warn-weak); color:#93370d; border:1px solid #fedf89; }
+.banner.bad { background:var(--bad-weak); color:#912018; border:1px solid #fecdca; }
+
+table.dt { width:100%; border-collapse:collapse; font-size:12.5px; }
+.dt th { text-align:left; font-weight:600; color:var(--muted); font-size:11.5px; text-transform:uppercase; letter-spacing:.03em; padding:8px 10px; border-bottom:1px solid var(--line); background:#fafbfc; white-space:nowrap; position:sticky; top:0; z-index:1; }
+.dt th.sort { cursor:pointer; user-select:none; } .dt th.sort:hover { color:var(--ink); } .dt th .ar { font-size:10px; margin-left:3px; }
+.dt td { padding:7px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+.dt tr:last-child td { border-bottom:0; } .dt tr.click { cursor:pointer; } .dt tr.click:hover td { background:#f9fafb; }
+.dt td.num, .dt th.num { text-align:right; font-variant-numeric:tabular-nums; }
+.dt .lbl2 { font-weight:500; } .dt .sub { color:var(--faint); font-size:11.5px; overflow-wrap:anywhere; }
+.st { display:inline-flex; align-items:center; gap:5px; font-size:11.5px; padding:1px 8px; border-radius:10px; white-space:nowrap; border:1px solid transparent; }
+.st.built, .st.ok { background:var(--ok-weak); color:var(--ok); border-color:#abefc6; }
+.st.stale, .st.moved { background:var(--warn-weak); color:var(--warn); border-color:#fedf89; }
+.st.new { background:#f2f4f7; color:var(--muted); border-color:var(--line); }
+.st.error, .st.lost { background:var(--bad-weak); color:var(--bad); border-color:#fecdca; }
+.pill { font-size:11px; padding:0 7px; border-radius:9px; background:#f2f4f7; color:var(--muted); white-space:nowrap; }
+
+/* link view */
+.lhead { padding:14px 20px 0; background:var(--panel); border-bottom:1px solid var(--line); flex:0 0 auto; }
+.lhead .t1 { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.lhead .url { margin-top:3px; display:flex; gap:6px; align-items:center; color:var(--muted); }
+.lhead .meta { display:flex; gap:14px; flex-wrap:wrap; margin-top:8px; font-size:12px; color:var(--muted); }
+.lhead .meta b { color:var(--ink); font-weight:600; }
+.lhead .acts { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
+.tabs { display:flex; gap:2px; margin-top:10px; }
+.tab { padding:8px 14px; border-bottom:2px solid transparent; cursor:pointer; color:var(--muted); font-weight:500; white-space:nowrap; }
+.tab:hover { color:var(--ink); } .tab.on { color:var(--accent-ink); border-bottom-color:var(--accent); }
+.tab .pill { margin-left:5px; }
+/* a page of a link, in its own window: #/page/LINK/PAGE */
+body.solo header.top, body.solo nav.side { display:none; }
+.solobar { display:flex; align-items:center; gap:10px; padding:0 12px; height:44px; flex:0 0 44px; background:var(--panel); border-bottom:1px solid var(--line); min-width:0; }
+.solobar .back { white-space:nowrap; color:var(--muted); font-weight:500; } .solobar .back:hover { color:var(--accent); }
+.solobar .ttl { font-weight:600; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.solobar .sep { width:1px; height:20px; background:var(--line); flex:0 0 1px; }
+.pcards { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:14px; }
+.pcard { border:1px solid var(--line); border-radius:10px; background:var(--panel); padding:14px 16px; cursor:pointer; display:flex; flex-direction:column; gap:8px; }
+.pcard:hover { border-color:var(--accent); box-shadow:0 2px 10px rgba(37,99,235,.12); text-decoration:none; }
+.pcard .pt { font-size:15px; font-weight:600; color:var(--ink); display:flex; align-items:center; gap:8px; }
+.pcard .pm { font-size:12px; color:var(--muted); display:flex; gap:12px; flex-wrap:wrap; } .pcard .pm b { color:var(--ink); font-weight:600; }
+.pcard .pa { display:flex; gap:6px; margin-top:4px; }
+.datatag { font-size:11px; color:#175cd3; background:#eff8ff; border:1px solid #b2ddff; border-radius:10px; padding:1px 8px; cursor:help; white-space:nowrap; }
+.pgrip { width:5px; flex:0 0 5px; margin-left:-5px; cursor:col-resize; z-index:2; } .pgrip:hover, .pgrip.on { background:var(--accent-weak); }
+.tbody { flex:1; min-height:0; display:flex; flex-direction:column; }
+.tbody.scroll { overflow:auto; padding:16px 20px 40px; display:block; }
+.iconbtn { border:0; background:none; cursor:pointer; color:var(--faint); padding:2px 4px; border-radius:4px; } .iconbtn:hover { color:var(--ink); background:var(--hover); }
+
+/* picker workspace */
+.ws { flex:1; display:flex; min-height:0; }
+.cv { flex:1; min-width:0; display:flex; flex-direction:column; }
+.cvbar { display:flex; align-items:center; gap:8px; padding:7px 12px; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+.vtabs { display:flex; gap:4px; flex-wrap:wrap; }
+.vtab { font-size:12px; padding:3px 10px; border:1px solid var(--line2); border-radius:14px; cursor:pointer; background:#fff; }
+.vtab.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+.legend { display:flex; gap:10px; font-size:11.5px; color:var(--muted); margin-left:auto; flex-wrap:wrap; }
+.legend i { display:inline-block; width:12px; height:10px; vertical-align:-1px; margin-right:4px; border-radius:2px; }
+#pagebox { flex:1; overflow:auto; padding:8px; }
+#canvas { position:relative; background:#fff; box-shadow:0 1px 6px rgba(0,0,0,.16); margin:0 auto; }
+#canvas .n { position:absolute; overflow:hidden; white-space:nowrap; cursor:pointer; line-height:1.15; color:#222; }
+#canvas .c { border:1px solid transparent; }
+#canvas .c:hover { border-color:#adb5bd; background:rgba(37,99,235,.04); }
+#canvas .l:hover { outline:1px solid var(--accent); }
+#canvas .Button, #canvas .MenuItem, #canvas .Tab, #canvas .TabItem { background:#e7f1fb; border-radius:3px; color:#0b4f91; }
+#canvas .Hyperlink { color:#1864ab; text-decoration:underline; }
+#canvas .Edit, #canvas .ComboBox { background:#fff; border:1px solid #adb5bd; border-radius:2px; }
+#canvas .Image { background:#f1f3f5; color:#868e96; font-style:italic; }
+#canvas .opt { outline:1px dashed var(--opt); }
+#canvas .inline { background:rgba(232,89,12,.12); }
+#canvas .picked { background:rgba(47,158,68,.22) !important; outline:2px solid var(--pick); }
+#canvas .lostpick { outline:2px dashed var(--bad); }
+#canvas .evid { background:rgba(124,58,237,.18) !important; outline:2px solid var(--evid); }
+#canvas .sel { outline:3px solid var(--sel) !important; z-index:5000 !important; background:rgba(245,159,0,.12); }
+#canvas .card-tag { position:absolute; font-size:9px; color:#2b8a3e; background:#ebfbee; border:1px solid #b2f2bb; padding:0 3px; border-radius:3px; pointer-events:none; z-index:4000; }
+aside.pp { width:var(--ppw,360px); flex:0 0 var(--ppw,360px); border-left:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; min-height:0; }
+.sec { padding:10px 14px; border-bottom:1px solid var(--line); }
+.sec h3 { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:0 0 6px; font-weight:600; display:flex; align-items:center; gap:6px; }
+.pscroll { overflow:auto; flex:1 1 auto; min-height:0; }
+#ptree { flex:0 0 32%; overflow:auto; font:12px ui-monospace, Consolas, monospace; padding:4px 0; min-height:120px; }
+#ptree div { padding:1px 10px; white-space:nowrap; cursor:pointer; }
+#ptree div:hover { background:var(--hover); } #ptree div.sel { background:#fff3bf; } #ptree div.picked { color:var(--pick); font-weight:600; } #ptree div.evid { color:var(--evid); font-weight:600; }
+#ptree .ty { color:#7048e8; } #ptree .cd { color:#2b8a3e; }
+.field { margin:6px 0; } .field label { display:block; font-size:12px; color:var(--muted); margin-bottom:3px; }
+.field input[type=text], .field select, .field textarea { width:100%; height:30px; padding:4px 8px; border:1px solid var(--line2); border-radius:6px; background:#fff; }
+.field textarea { height:auto; min-height:90px; resize:vertical; }
+.two { display:flex; gap:8px; } .two > * { flex:1; min-width:0; }
+.hint { color:var(--faint); font-size:11.5px; margin-top:2px; } .warn { color:var(--bad); font-size:12px; }
+.ncrumbs span { cursor:pointer; color:var(--accent); } .ncrumbs span:hover { text-decoration:underline; }
+.kv { display:grid; grid-template-columns:auto 1fr; gap:2px 10px; font-size:12px; margin-top:6px; } .kv dt { color:var(--muted); } .kv dd { margin:0; overflow-wrap:anywhere; }
+.flist { font-size:12px; } .flist .fi { display:flex; gap:6px; align-items:center; padding:4px 6px; border-radius:5px; cursor:pointer; }
+.flist .fi:hover { background:var(--hover); } .flist .fi .nm { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
+
+/* evidence + datasets */
+.seg { display:inline-flex; border:1px solid var(--line2); border-radius:7px; overflow:hidden; margin:2px 0 8px; }
+.seg span { padding:4px 12px; cursor:pointer; font-size:12px; color:var(--muted); background:#fff; }
+.seg span + span { border-left:1px solid var(--line2); } .seg span.on { background:var(--ink); color:#fff; }
+.seg span.on.ev { background:var(--evid); }
+.rule { border:1px solid var(--line); border-radius:7px; padding:7px 8px; margin:6px 0; background:#fcfcfd; }
+.rule .rh { display:flex; gap:6px; align-items:center; margin-bottom:4px; font-size:11.5px; color:var(--muted); font-weight:600; }
+.rule .rh .grow { flex:1; }
+.rule select, .rule input[type=text] { height:28px; padding:2px 6px; border:1px solid var(--line2); border-radius:5px; background:#fff; min-width:0; }
+.rule .cond { display:flex; gap:6px; margin-bottom:4px; } .rule .cond select { flex:0 0 auto; } .rule .cond input { flex:1; }
+.rule .out { display:flex; gap:4px; align-items:center; margin:3px 0; } .rule .out > * { flex:1; } .rule .out select.to { flex:0 0 74px; } .rule .out .iconbtn { flex:0 0 auto; }
+.rule .then { font-size:11px; color:var(--faint); margin:2px 0; }
+.rule.absent { background:#fafafa; border-style:dashed; }
+.evpill { font-size:11px; padding:0 7px; border-radius:9px; background:var(--evid-weak); color:var(--evid); white-space:nowrap; border:1px solid #d9ccff; }
+.dspill { font-size:11px; padding:0 7px; border-radius:9px; background:#eff8ff; color:#175cd3; white-space:nowrap; border:1px solid #b2ddff; }
+.dsl { display:flex; flex-direction:column; gap:2px; max-height:150px; overflow:auto; border:1px solid var(--line); border-radius:6px; padding:4px 6px; background:#fff; }
+.dsl label { display:flex; gap:6px; align-items:center; font-size:12px; color:var(--ink); margin:0; cursor:pointer; }
+.consts .out { display:flex; gap:6px; margin:4px 0; } .consts .out > * { flex:1; } .consts .out .iconbtn { flex:0 0 auto; }
+.consts select, .consts input[type=text] { height:30px; padding:4px 8px; border:1px solid var(--line2); border-radius:6px; background:#fff; }
+.pickl { max-height:46vh; overflow:auto; border:1px solid var(--line); border-radius:6px; padding:4px 8px; margin-top:8px; }
+.pickl .lh { font-size:11.5px; color:var(--muted); font-weight:600; margin:8px 0 2px; }
+
+/* test grid */
+.tgrid td { white-space:nowrap; max-width:260px; overflow:hidden; text-overflow:ellipsis; }
+.tgrid td.abs { color:var(--faint); } .tgrid .cards { white-space:normal; }
+
+/* modal, toasts */
+#modal { position:fixed; inset:0; background:rgba(16,24,40,.45); display:none; align-items:flex-start; justify-content:center; padding-top:9vh; z-index:100; }
+#modal.on { display:flex; }
+.mbox { background:#fff; border-radius:12px; width:min(560px, 92vw); box-shadow:0 20px 40px rgba(16,24,40,.25); overflow:hidden; }
+.mbox .mh { padding:16px 20px 4px; font-size:16px; font-weight:600; } .mbox .mb { padding:8px 20px 4px; }
+.mbox .mf { padding:14px 20px 16px; display:flex; justify-content:flex-end; gap:8px; }
+.check { display:flex; gap:8px; align-items:flex-start; margin:10px 0; cursor:pointer; } .check input { margin-top:3px; }
+#toasts { position:fixed; right:16px; bottom:16px; display:flex; flex-direction:column; gap:8px; z-index:200; }
+.toast { background:#1f2328; color:#fff; padding:10px 14px; border-radius:8px; box-shadow:0 8px 20px rgba(0,0,0,.2); max-width:440px; font-size:12.5px; animation:tin .2s ease-out; white-space:pre-line; }
+.toast.bad { background:#b42318; } .toast.ok { background:#067647; }
+@keyframes tin { from { transform:translateY(8px); opacity:0; } }
+kbd { font:11px ui-monospace, Consolas, monospace; border:1px solid var(--line2); border-bottom-width:2px; border-radius:4px; padding:0 4px; background:#fff; color:var(--muted); }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand" id="brand">SDIS Catalog<span class="tag">PRE-DEV</span></div>
+  <div class="search">
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="text" placeholder="Filter links by address, title or name" autocomplete="off">
+  </div>
+  <div class="job" id="job" hidden><div class="spin"></div><span class="msg" id="jobmsg"></span><div class="bar"><i id="jobbar"></i></div></div>
+  <div class="grow"></div>
+  <button class="btn" id="btnBuild" title="Build every link whose captures changed">Build changed</button>
+  <button class="btn" id="btnMask" title="Hide client values (page texts, window titles) - for screen sharing">Mask values</button>
+  <button class="btn primary" id="btnAdd">+ Add captures</button>
+  <button class="btn icon" id="btnSet" title="Settings">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+  </button>
+</header>
+<div class="shell">
+  <nav class="side">
+    <div class="navtop">
+      <a class="navlink" href="#/" id="navHome">Overview</a>
+      <a class="navlink" href="#/fields" id="navFields">All fields</a>
+      <a class="navlink" href="#/datasets" id="navDatasets">Datasets</a>
+    </div>
+    <div class="chips" id="chips"></div>
+    <div class="tree" id="tree"></div>
+    <div class="foot" id="foot"></div>
+  </nav>
+  <main id="main"></main>
+</div>
+<div id="modal"></div>
+<div id="toasts"></div>
+<input type="file" id="fileIn" accept=".json" hidden>
+<script>
+'use strict';
+const B = /*BOOT*/null;
+const S = { sum: null, r: { v: 'home' }, data: null, cur: 0, sel: null, filter: 'all', q: '', repick: null,
+            mask: localStorage.getItem('sdis-catalog-mask') === '1' || !!B.mask, closed: JSON.parse(localStorage.getItem('sdis-catalog-closed') || '{}'),
+            job: null, chainBuild: false, tryRes: {}, zoom: 'fit', sorts: {}, pendingFront: null };
+if (localStorage.getItem('sdis-catalog-ppw')) document.documentElement.style.setProperty('--ppw', localStorage.getItem('sdis-catalog-ppw') + 'px');
+
+// ------------------------------------------------------------ helpers
+const $ = id => document.getElementById(id);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'text') e.textContent = v;
+    else if (k === 'style' && typeof v === 'object') Object.assign(e.style, v);
+    else if (k.startsWith('on') && typeof v === 'function') e.addEventListener(k.slice(2), v);
+    else if (typeof v === 'boolean') e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  for (const c of kids.flat(3)) { if (c == null || c === false) continue; e.append(c instanceof Node ? c : document.createTextNode(String(c))); }
+  return e;
+}
+async function api(path, body) {
+  const o = { headers: { 'X-Catalog-Token': B.token } };
+  if (body !== undefined) { o.method = 'POST'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
+  const r = await fetch(path, o);
+  let d = null; try { d = await r.json(); } catch (e) { /* not json */ }
+  if (!r.ok) throw new Error((d && d.error) || ('HTTP ' + r.status));
+  return d;
+}
+function toast(msg, kind) {
+  const t = h('div', { class: 'toast ' + (kind || '') , text: msg }); $('toasts').append(t);
+  setTimeout(() => t.remove(), kind === 'bad' ? 9000 : 4500);
+}
+async function guarded(fn, okMsg) { try { const r = await fn(); if (okMsg) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg, 'ok'); return r; } catch (e) { toast(e.message, 'bad'); return null; } }
+const n0 = x => (x || 0).toLocaleString();
+const plural = (n, w) => n0(n) + ' ' + w + (n === 1 ? '' : 's');
+function fmtTime(s) {
+  if (!s) return '';
+  let d = null; const m = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})(\d{2})/.exec(s);
+  if (m) d = new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]); else { d = new Date(s); if (isNaN(d)) return s; }
+  return d.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+const STATUS = { built: 'Built', stale: 'Needs build', new: 'Not built', error: 'Error', ok: 'OK', moved: 'Moved', lost: 'Lost' };
+const chip = s => h('span', { class: 'st ' + s, text: STATUS[s] || s });
+const linkLabel = l => l.name || (!S.mask && l.title) || l.route;      // window titles are client data: not when masked
+const slug = s => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40);
+function allLinks() { return S.sum ? S.sum.portals.flatMap(p => p.links.map(l => Object.assign({ portal: p.name }, l))) : []; }
+function linkById(id) { return allLinks().find(l => l.id === id); }
+function portalById(id) { return S.sum && S.sum.portals.find(p => p.id === id); }
+
+// sortable table: cols [{k, t, num, sort:(row)=>value, cell:(row)=>node|string, w}]
+function table(id, cols, rows, onclick, def) {
+  const st = S.sorts[id] || def || null;
+  const sorted = rows.slice();
+  if (st) { const c = cols.find(c => c.k === st.k); if (c) { const f = c.sort || (r => r[c.k]); sorted.sort((a, b) => { const x = f(a), y = f(b); return (x < y ? -1 : x > y ? 1 : 0) * st.d; }); } }
+  const t = h('table', { class: 'dt' });
+  const hr = t.createTHead().insertRow();
+  cols.forEach(c => {
+    const th = h('th', { class: (c.num ? 'num ' : '') + (c.nosort ? '' : 'sort'), style: c.w ? { width: c.w } : null }, c.t);
+    if (st && st.k === c.k) th.append(h('span', { class: 'ar', text: st.d > 0 ? '▲' : '▼' }));
+    if (!c.nosort) th.onclick = () => { S.sorts[id] = { k: c.k, d: st && st.k === c.k ? -st.d : (c.num ? -1 : 1) }; t.replaceWith(table(id, cols, rows, onclick, def)); };
+    hr.append(th);
+  });
+  const tb = t.createTBody();
+  sorted.forEach(r => {
+    const tr = tb.insertRow(); if (onclick) { tr.className = 'click'; tr.onclick = e => onclick(r, e); }
+    cols.forEach(c => { const td = tr.insertCell(); if (c.num) td.className = 'num'; const v = c.cell ? c.cell(r) : r[c.k]; if (v instanceof Node) td.append(v); else td.textContent = v == null ? '' : v; });
+  });
+  return t;
+}
+function modal(title, body, buttons) {
+  const m = $('modal'); m.innerHTML = '';
+  const close = () => { m.classList.remove('on'); m.innerHTML = ''; };
+  const box = h('div', { class: 'mbox' }, h('div', { class: 'mh', text: title }), h('div', { class: 'mb' }, body),
+    h('div', { class: 'mf' }, buttons.map(b => h('button', { class: 'btn ' + (b.cls || ''), text: b.t, onclick: async () => { if (b.fn && (await b.fn()) === false) return; close(); } }))));
+  m.append(box); m.classList.add('on');
+  m.onclick = e => { if (e.target === m) close(); };
+  const f = box.querySelector('input, textarea, select'); if (f) setTimeout(() => f.focus(), 30);
+  return close;
+}
+
+// ------------------------------------------------------------ data
+async function loadSummary() { S.sum = await api('/api/summary'); renderChrome(); }
+async function loadLink(id) {
+  const keep = S.data && S.data.link.id === id ? S.cur : 0;
+  S.data = await api('/api/link/' + id + '?mask=' + (S.mask ? 1 : 0));
+  S.cur = S.data.page && keep < S.data.page.variants.length ? keep : 0; S.sel = null; S.repick = null; indexLink();
+}
+function indexLink() {
+  S.byId = {}; S.depth = {};
+  if (!S.data.page) return;
+  S.data.page.variants.forEach(v => {
+    const m = S.byId[v.id] = {}; v.nodes.forEach(n => m[n.id] = n);
+    const d = S.depth[v.id] = {};
+    v.nodes.forEach(n => { let k = 0, p = n; while (p && p.p && k < 400) { p = m[p.p]; k++; } d[n.id] = k; });
+  });
+}
+
+// ------------------------------------------------------------ chrome: sidebar, top bar
+const FILTERS = [['all', 'All', l => !l.hidden], ['fields', 'With fields', l => !l.hidden && l.n_fields > 0],
+                 ['build', 'To build', l => !l.hidden && l.n_captures > 0 && l.status !== 'built'],
+                 ['problems', 'Problems', l => l.status === 'error' || l.n_lost > 0 || l.n_moved > 0], ['hidden', 'Hidden', l => l.hidden]];
+function matchQ(l) { const q = S.q.trim().toLowerCase(); return !q || (l.page + ' ' + (l.title || '') + ' ' + (l.name || '')).toLowerCase().includes(q); }
+function renderChrome() {
+  const s = S.sum; if (!s) return;
+  const ls = allLinks();
+  const ch = $('chips'); ch.innerHTML = '';
+  FILTERS.forEach(([k, t, f]) => ch.append(h('span', { class: 'chip' + (S.filter === k ? ' on' : ''), onclick: () => { S.filter = k; renderChrome(); } }, t, h('b', { text: ls.filter(f).length }))));
+  const filt = FILTERS.find(f => f[0] === S.filter)[2];
+  const tr = $('tree'); tr.innerHTML = '';
+  let shown = 0;
+  s.portals.forEach(p => {
+    const links = p.links.filter(l => filt(l) && matchQ(l));
+    if (!links.length && (S.q || S.filter !== 'all')) return;
+    shown += links.length;
+    const g = h('div', { class: 'pgroup' + (S.closed[p.id] && !S.q ? ' closed' : '') });
+    const head = h('div', { class: 'phead' }, h('span', { class: 'car', text: '▾' }), h('a', { href: '#/portal/' + p.id, text: p.name, onclick: e => e.stopPropagation() }), h('span', { class: 'cnt', text: links.length }));
+    head.onclick = () => { S.closed[p.id] = !S.closed[p.id]; localStorage.setItem('sdis-catalog-closed', JSON.stringify(S.closed)); g.classList.toggle('closed'); };
+    const box = h('div', { class: 'plinks' });
+    links.slice().sort((a, b) => linkLabel(a).localeCompare(linkLabel(b))).forEach(l => {
+      box.append(h('div', { class: 'lnk' + (S.r.v === 'link' && S.r.id === l.id ? ' on' : ''), title: l.page + (l.title && !S.mask ? '\n' + l.title : '') + '\n' + (STATUS[l.status] || l.status) + ', ' + plural(l.n_captures, 'capture'), onclick: () => go('#/link/' + l.id) },
+        h('span', { class: 'dot ' + l.status }), h('span', { class: 'lbl', text: linkLabel(l) }),
+        l.n_lost ? h('span', { class: 'nl', text: l.n_lost + ' lost' }) : null, l.n_fields ? h('span', { class: 'nf', text: l.n_fields }) : null));
+    });
+    g.append(head, box); tr.append(g);
+  });
+  if (!shown) tr.append(h('div', { class: 'faint small', style: { padding: '14px 10px' }, text: s.portals.length ? 'No link matches.' : 'No captures yet.' }));
+  $('foot').textContent = plural(s.captures, 'capture') + ' from ' + plural(s.sources, 'file') + (s.bad_sources ? ' (' + s.bad_sources + ' unreadable)' : '');
+  $('btnBuild').textContent = s.stale ? 'Build changed (' + s.stale + ')' : 'Build changed';
+  $('btnBuild').disabled = !s.stale || !!(S.job && S.job.running);
+  $('btnAdd').disabled = !!(S.job && S.job.running);
+  $('btnMask').textContent = S.mask ? 'Values masked' : 'Mask values'; $('btnMask').classList.toggle('on', S.mask);
+  $('navHome').classList.toggle('on', S.r.v === 'home'); $('navFields').classList.toggle('on', S.r.v === 'fields'); $('navDatasets').classList.toggle('on', S.r.v === 'datasets');
+}
+
+// ------------------------------------------------------------ jobs
+let jobTimer = null;
+function watchJob(j) { S.job = j; showJob(); if (!jobTimer) jobTimer = setInterval(pollJob, 700); }
+async function pollJob() {
+  let j; try { j = await api('/api/job'); } catch (e) { return; }
+  S.job = j; showJob();
+  if (!j.running) {
+    clearInterval(jobTimer); jobTimer = null;
+    if (j.error) toast('The ' + j.kind + ' failed: ' + j.error, 'bad');
+    else if (j.kind === 'ingest') {
+      const r = j.result;
+      toast('Added ' + plural(r.captures + r.replaced, 'capture') + ' from ' + plural(r.read, 'file') + (r.skipped ? ' (' + r.skipped + ' unchanged)' : '') + '; ' + plural(r.links, 'link') + ' changed' + (r.failed ? '\n' + r.failed + ' file(s) could not be read:\n' + r.errors.slice(0, 3).join('\n') : ''), r.failed ? 'bad' : 'ok');
+    } else if (j.kind === 'build') {
+      const r = j.result;
+      toast('Built ' + plural(r.built, 'link') + (r.failed ? ', ' + r.failed + ' failed:\n' + r.errors.slice(0, 3).join('\n') : '') + (r['fields changed'] ? '\n' + r['fields changed'] + ' field(s) moved or lost: see Problems' : ''), r.failed ? 'bad' : 'ok');
+    }
+    await loadSummary();
+    if (!j.error && j.kind === 'ingest' && S.chainBuild && S.sum.stale) { S.chainBuild = false; startBuild(); return; }
+    S.chainBuild = false;
+    if (S.r.v === 'link') { await loadLink(S.r.id); }
+    render();
+  }
+}
+function showJob() {
+  const j = S.job, on = !!(j && j.running);
+  $('job').hidden = !on;
+  if (on) { $('jobmsg').textContent = j.msg + (j.total ? '  (' + j.done + ' / ' + j.total + ')' : ''); $('jobbar').style.width = (j.total ? 100 * j.done / j.total : 5) + '%'; }
+  renderChrome();
+}
+async function startBuild(ids) { const j = await guarded(() => api('/api/build', ids ? { ids } : {})); if (j) watchJob(j); }
+
+// ------------------------------------------------------------ routing
+function go(hash) { if (location.hash === hash) route(); else location.hash = hash; }
+function parse() {
+  const p = location.hash.replace(/^#\/?/, '').split('/');
+  if (p[0] === 'link' && p[1]) return { v: 'link', id: +p[1], tab: p[2] || 'page' };
+  if (p[0] === 'page' && p[1]) return { v: 'link', id: +p[1], tab: 'page', solo: true, var: p[2] != null && p[2] !== '' ? +p[2] : null };
+  if (p[0] === 'portal' && p[1]) return { v: 'portal', id: +p[1], tab: p[2] || 'links' };
+  if (p[0] === 'fields') return { v: 'fields' };
+  if (p[0] === 'datasets') return { v: 'datasets', id: p[1] ? +p[1] : null };
+  return { v: 'home' };
+}
+async function route() {
+  const r = parse(); const prev = S.r; S.r = r;
+  if (r.v === 'link' && (!S.data || S.data.link.id !== r.id)) {
+    $('main').innerHTML = ''; $('main').append(h('div', { class: 'empty' }, h('div', { class: 'spin', style: { margin: '0 auto 10px' } }), 'Loading the link...'));
+    try { await loadLink(r.id); } catch (e) { $('main').innerHTML = ''; $('main').append(h('div', { class: 'empty' }, h('h2', { text: 'Cannot open this link' }), h('p', { text: e.message }))); return; }
+  }
+  if (r.solo && r.var != null && S.data && S.data.page && r.var >= 0 && r.var < S.data.page.variants.length && r.var !== S.cur) { S.cur = r.var; S.sel = null; }
+  if (r.v === 'datasets') { try { const [d, f] = await Promise.all([api('/api/datasets' + (r.id ? '?portal=' + r.id : '')), api('/api/fields' + (r.id ? '?portal=' + r.id : ''))]); S.datasets = d.datasets; S.allFields = f.fields; } catch (e) { S.datasets = []; S.allFields = []; toast(e.message, 'bad'); } }
+  if (r.v === 'fields' || r.v === 'portal') { try { S.allFields = (await api('/api/fields' + (r.v === 'portal' ? '?portal=' + r.id : ''))).fields; } catch (e) { S.allFields = []; } }
+  render();
+  if (prev.v !== r.v || prev.id !== r.id) $('main').scrollTop = 0;
+}
+function render() {
+  renderChrome();
+  const m = $('main'); m.innerHTML = ''; m.style.overflow = ''; document.body.classList.toggle('solo', !!S.r.solo); if (!S.r.solo) document.title = 'SDIS Catalog';
+  if (!S.sum) return;
+  if (S.r.v === 'link') return renderLink(m);
+  if (S.r.v === 'portal') return renderPortal(m);
+  if (S.r.v === 'fields') return renderFields(m);
+  if (S.r.v === 'datasets') return renderDatasets(m);
+  renderHome(m);
+}
+
+// ------------------------------------------------------------ overview
+function linkCols(withPortal) {
+  return [
+    { k: 'label', t: 'Link', sort: l => linkLabel(l).toLowerCase(), cell: l => h('div', null, h('div', { class: 'lbl2', text: linkLabel(l) }), h('div', { class: 'sub mono', text: l.page })) },
+    withPortal ? { k: 'portal', t: 'Portal' } : null,
+    { k: 'n_captures', t: 'Captures', num: true }, { k: 'n_clients', t: 'Clients', num: true, cell: l => h('span', { title: 'Clients identified by PAN / GSTIN' }, String(l.n_clients)) },
+    { k: 'n_variants', t: 'Pages', num: true }, { k: 'n_nodes', t: 'Nodes', num: true, cell: l => n0(l.n_nodes) },
+    { k: 'n_fields', t: 'Fields', num: true, cell: l => l.n_lost ? h('span', null, l.n_fields + ' ', h('span', { class: 'st lost', text: l.n_lost + ' lost' })) : String(l.n_fields) },
+    { k: 'status', t: 'Status', cell: l => l.hidden ? h('span', { class: 'pill', text: 'hidden' }) : chip(l.status) },
+    { k: 'last_seen', t: 'Last seen', cell: l => h('span', { class: 'small muted', text: fmtTime(l.last_seen) }) },
+  ].filter(Boolean);
+}
+function renderHome(m) {
+  const s = S.sum, ls = allLinks();
+  const pg = h('div', { class: 'page' }); m.append(pg);
+  pg.append(h('h1', { text: 'Overview' }), h('div', { class: 'muted', style: { marginTop: '2px' }, text: 'Every page link of every portal, built into one picker page each. Pick the datapoints once per link; the catalog keeps them through every rebuild.' }));
+  if (!ls.length) {
+    pg.append(h('div', { class: 'card', style: { marginTop: '20px' } }, h('div', { class: 'empty' }, h('h2', { text: 'The catalog is empty' }),
+      h('p', { text: 'Add the recorder\'s capture folder (or capture files) and the catalog builds one page per link.' }), h('button', { class: 'btn primary', text: '+ Add captures', onclick: addDialog }))));
+    return;
+  }
+  const lost = ls.reduce((a, l) => a + l.n_lost, 0), fields = ls.reduce((a, l) => a + l.n_fields, 0);
+  const stat = (k, v, cls, href) => h('div', { class: 'stat ' + (cls || '') + (href ? ' click' : ''), onclick: href ? () => href() : null }, h('div', { class: 'k', text: k }), h('div', { class: 'v', text: n0(v) }));
+  pg.append(h('div', { class: 'stats' },
+    stat('Portals', s.portals.length), stat('Links', ls.filter(l => !l.hidden).length), stat('Captures', s.captures),
+    stat('Fields picked', fields, '', () => go('#/fields')),
+    stat('Links to build', s.stale, s.stale ? 'warn' : '', s.stale ? () => { S.filter = 'build'; renderChrome(); } : null),
+    stat('Lost fields', lost, lost ? 'bad' : '', lost ? () => { S.filter = 'problems'; renderChrome(); } : null)));
+  if (s.stale && !(S.job && S.job.running)) pg.append(h('div', { class: 'banner warn' }, h('span', { class: 'grow', text: plural(s.stale, 'link') + ' got new captures and should be built before picking.' }), h('button', { class: 'btn sm', text: 'Build now', onclick: () => startBuild() })));
+  s.portals.forEach(p => {
+    const vis = p.links.filter(l => !l.hidden && matchQ(l)); if (!vis.length) return;
+    const nf = vis.reduce((a, l) => a + l.n_fields, 0);
+    pg.append(h('div', { class: 'card' },
+      h('div', { class: 'ch' }, h('h2', null, h('a', { href: '#/portal/' + p.id, text: p.name })), h('span', { class: 'pill', text: plural(vis.length, 'link') }), h('span', { class: 'pill', text: plural(nf, 'field') }), h('div', { class: 'grow' }), h('a', { class: 'small', href: '#/portal/' + p.id, text: 'Open portal →' })),
+      table('home' + p.id, linkCols(false), vis, l => go('#/link/' + l.id), { k: 'n_captures', d: -1 })));
+  });
+}
+
+// ------------------------------------------------------------ portal
+function renderPortal(m) {
+  const p = portalById(S.r.id);
+  const pg = h('div', { class: 'page' }); m.append(pg);
+  if (!p) { pg.append(h('div', { class: 'empty' }, h('h2', { text: 'No such portal' }))); return; }
+  const vis = p.links.filter(l => matchQ(l) && (S.filter === 'hidden' ? l.hidden : !l.hidden));
+  const stale = p.links.filter(l => !l.hidden && l.n_captures && l.status !== 'built').map(l => l.id);
+  pg.append(h('div', { class: 'crumbs' }, h('a', { href: '#/', text: 'Overview' }), ' › ', p.name));
+  pg.append(h('div', { class: 'row wrap' }, h('h1', { text: p.name }), h('div', { class: 'grow' }),
+    h('button', { class: 'btn', text: stale.length ? 'Build ' + plural(stale.length, 'link') : 'All links built', disabled: !stale.length || !!(S.job && S.job.running), onclick: () => startBuild(stale) }),
+    h('button', { class: 'btn', text: 'Datasets' + (p.n_datasets ? ' (' + p.n_datasets + ')' : ''), title: 'Groups of fields of this portal, from one page or several, read as one record', onclick: () => go('#/datasets/' + p.id) }),
+    h('button', { class: 'btn', text: 'Export portal', title: 'Write fields.json + maxPage for every link with fields, and a portal manifest', onclick: () => exportPortal(p.name) }),
+    h('button', { class: 'btn primary', text: 'Publish portal', title: 'Send this portal\'s fields to every PC (structure only); lost fields are left out and listed', onclick: () => publishPortal(p.name) })));
+  pg.append(h('div', { class: 'muted', style: { margin: '4px 0 14px' }, text: plural(p.links.length, 'link') + ', ' + plural(p.links.reduce((a, l) => a + l.n_captures, 0), 'capture') }));
+  const tab = S.r.tab;
+  pg.append(h('div', { class: 'tabs', style: { marginBottom: '14px', borderBottom: '1px solid var(--line)' } },
+    h('div', { class: 'tab' + (tab === 'links' ? ' on' : ''), onclick: () => go('#/portal/' + p.id) }, 'Links', h('span', { class: 'pill', text: vis.length })),
+    h('div', { class: 'tab' + (tab === 'fields' ? ' on' : ''), onclick: () => go('#/portal/' + p.id + '/fields') }, 'Fields', h('span', { class: 'pill', text: (S.allFields || []).length }))));
+  if (tab === 'fields') { pg.append(fieldsCard(S.allFields || [], false)); return; }
+  pg.append(h('div', { class: 'card' }, table('portal' + p.id, linkCols(false), vis, l => go('#/link/' + l.id), { k: 'n_captures', d: -1 })));
+}
+async function publishPortal(name) {
+  const r = await guarded(() => api('/api/publish', { portal: name }));
+  if (!r) return;
+  const lost = r.lost || [];
+  modal('Published', h('div', null,
+    h('p', { text: plural(r.links, 'link') + ', ' + plural(r.fields, 'field') + ' published' + (r.table ? ' to the synced table (every PC gets them at its next sync).' : ' to this PC only (no synced database was given).') }),
+    (r.withdrawn || []).length ? h('p', { text: plural(r.withdrawn.length, 'link') + ' withdrawn (no field left).' }) : null,
+    lost.length ? h('div', null, h('p', { text: plural(lost.length, 'lost field') + ' not published - pick them again:' }),
+      h('ul', null, ...lost.map(f => h('li', { class: 'mono', text: f.name + ' (' + f.link + '): ' + f.why })))) : null,
+    h('p', { class: 'hint', text: 'Structure only: no client value is published.' })), [{ t: 'Close', cls: 'primary' }]);
+}
+async function exportPortal(name) {
+  const r = await guarded(() => api('/api/export', { portal: name }));
+  if (r) modal('Exported', h('div', null, h('p', { text: r.files.length ? plural(r.files.length, 'file') + ' written to:' : 'No link of this portal has fields yet.' }), r.files.length ? h('div', { class: 'mono', style: { overflowWrap: 'anywhere' }, text: r.folder }) : null,
+    h('p', { class: 'hint', text: 'Structure only: no client value is written. Read one offline with: python -m tools.SDISv2.engine.fields_live FIELDS --maxpage MAXPAGE --file CAPTURE.' })), [{ t: 'Close', cls: 'primary' }]);
+}
+
+// ------------------------------------------------------------ fields (all / portal)
+function fieldsCard(fields, withPortal) {
+  const names = {}; fields.forEach(f => (names[f.name] = names[f.name] || new Set()).add(f.link_id));
+  const box = h('div', { class: 'card' });
+  if (!fields.length) { box.append(h('div', { class: 'empty' }, h('h2', { text: 'No fields yet' }), h('p', { text: 'Open a link and click a value on its page to make it a field.' }))); return box; }
+  const cols = [
+    { k: 'name', t: 'Field', cell: f => h('div', null, h('div', { class: 'lbl2 mono', text: f.name }), f.label ? h('div', { class: 'sub', text: f.label }) : null, names[f.name].size > 1 ? h('div', { class: 'sub', text: 'also on ' + (names[f.name].size - 1) + ' other link(s)' }) : null) },
+    withPortal ? { k: 'portal', t: 'Portal' } : null,
+    { k: 'page', t: 'Link', cell: f => { const l = linkById(f.link_id); return h('div', null, h('div', { text: l ? linkLabel(l) : '' }), h('div', { class: 'sub mono', text: f.page })); } },
+    { k: 'vt', t: 'Type', cell: f => f.kind === 'evidence' ? h('span', { class: 'evpill', text: 'evidence' }) : f.vt },
+    { k: 'cards', t: 'Cards', cell: f => f.card && f.card.length ? (f.cards === 'all' ? 'every card' : f.card[0].replace(/ of \d+$/, '')) : '' },
+    { k: 'mcl', t: 'MCL' }, { k: 'tracker', t: 'Tracker', cell: f => f.kind === 'evidence' ? h('span', { class: 'sub mono', text: descRules(f.rules) }) : h('span', { class: 'mono', text: f.tracker || '' }) },
+    { k: 'datasets', t: 'Datasets', nosort: true, cell: f => h('div', null, (f.datasets || []).map(k => h('span', { class: 'dspill', style: { marginRight: '3px' }, text: k }))) },
+    { k: 'status', t: 'Status', cell: f => h('span', { title: f.why || '' }, chip(f.status)) },
+  ].filter(Boolean);
+  box.append(table('fields' + (withPortal ? 'all' : 'p'), cols, fields, f => { S.pendingFront = f.front; go('#/page/' + f.link_id); }, { k: 'name', d: 1 }));
+  return box;
+}
+function renderFields(m) {
+  const pg = h('div', { class: 'page' }); m.append(pg);
+  const q = S.q.trim().toLowerCase();
+  const fs = (S.allFields || []).filter(f => !q || (f.name + ' ' + f.label + ' ' + f.page + ' ' + (f.mcl || '') + ' ' + (f.tracker || '')).toLowerCase().includes(q));
+  pg.append(h('h1', { text: 'All fields' }), h('div', { class: 'muted', style: { margin: '2px 0 16px' }, text: plural(fs.length, 'field') + ' across ' + plural(new Set(fs.map(f => f.link_id)).size, 'link') + '. The filter box above searches names, labels, links and targets.' }));
+  pg.append(fieldsCard(fs, true));
+}
+
+// ------------------------------------------------------------ link view
+function renderLink(m) {
+  const D = S.data, L = D.link, tab = S.r.tab;
+  if (S.r.solo) return renderSolo(m);
+  const head = h('div', { class: 'lhead' }); m.append(head);
+  head.append(h('div', { class: 'crumbs' }, h('a', { href: '#/', text: 'Overview' }), ' › ', h('a', { href: '#/portal/' + L.portal_id, text: L.portal })));
+  const title = h('h1', { text: linkLabel(L) });
+  head.append(h('div', { class: 't1' }, title, h('button', { class: 'iconbtn', title: 'Rename this link (your own name for it)', text: '✎', onclick: renameLink }), chip(L.status), L.hidden ? h('span', { class: 'pill', text: 'hidden' }) : null));
+  head.append(h('div', { class: 'url' }, h('span', { class: 'mono', text: L.page }), h('button', { class: 'iconbtn', title: 'Copy the link', text: '⧉', onclick: () => { navigator.clipboard.writeText(L.page); toast('Link copied'); } }),
+    L.name && L.title && !S.mask ? h('span', { class: 'small faint', text: ' · ' + L.title }) : null));
+  const nf = D.fields.length, lost = D.fields.filter(f => f.status === 'lost').length;
+  head.append(h('div', { class: 'meta' },
+    h('span', null, h('b', { text: n0(L.n_captures) }), ' captures'), h('span', { title: 'Clients identified by PAN / GSTIN; sessions that never showed one are not counted' }, h('b', { text: n0(L.n_clients) }), ' identified clients'),
+    h('span', null, h('b', { text: n0(L.n_variants) }), L.n_variants === 1 ? ' page' : ' pages'), h('span', null, h('b', { text: n0(L.n_nodes) }), ' nodes'),
+    h('span', null, h('b', { text: nf }), ' fields'), L.built_at ? h('span', null, 'built ' + fmtTime(L.built_at) + (L.build_ms != null ? ' in ' + (L.build_ms / 1000).toFixed(1) + ' s' : '')) : null,
+    L.notes ? h('span', { title: L.notes }, '📝 ' + (L.notes.length > 60 ? L.notes.slice(0, 57) + '...' : L.notes)) : null));
+  const busy = !!(S.job && S.job.running);
+  head.append(h('div', { class: 'acts' },
+    h('button', { class: 'btn' + (L.status !== 'built' ? ' primary' : ''), text: L.status === 'built' ? 'Rebuild' : 'Build now', disabled: busy || !L.n_captures, onclick: buildThis }),
+    h('button', { class: 'btn', text: 'Test fields', disabled: !nf || !D.page, onclick: () => go('#/link/' + L.id + '/test') }),
+    h('a', { class: 'btn', href: '/api/link/' + L.id + '/export?t=' + encodeURIComponent(B.token), download: '', text: 'Export fields.json', title: 'fields_live.py format, structure only' }),
+    h('button', { class: 'btn', text: 'Import fields.json', disabled: !D.page, onclick: () => { $('fileIn').onchange = importFields; $('fileIn').click(); } }),
+    h('button', { class: 'btn', text: 'Notes', onclick: editNotes }),
+    h('button', { class: 'btn', text: L.hidden ? 'Unhide' : 'Hide', title: 'Hidden links are left out of lists and of "Build changed"', onclick: () => setMeta({ hidden: !L.hidden }) })));
+  const tabs = [['page', 'Page', null], ['fields', 'Fields', nf + (lost ? ' (' + lost + ' lost)' : '')], ['captures', 'Captures', D.captures.length], ['test', 'Test', null], ['history', 'History', null]];
+  head.append(h('div', { class: 'tabs' }, tabs.map(([k, t, c]) => h('div', { class: 'tab' + (tab === k ? ' on' : ''), onclick: () => go('#/link/' + L.id + (k === 'page' ? '' : '/' + k)) }, t, c != null ? h('span', { class: 'pill', text: c }) : null))));
+  const body = h('div', { class: 'tbody' + (tab === 'page' ? '' : ' scroll') }); m.append(body);
+  m.style.overflow = tab === 'page' ? 'hidden' : 'auto';
+  if (tab === 'page') return renderPageCards(body);
+  if (tab === 'fields') return renderLinkFields(body);
+  if (tab === 'captures') return renderCaptures(body);
+  if (tab === 'test') return renderTest(body);
+  if (tab === 'history') return renderHistory(body);
+}
+async function buildThis() {
+  const L = S.data.link;
+  toast('Building ' + (L.name || L.route) + '...');
+  $('main').querySelectorAll('.acts .btn').forEach(b => b.disabled = true);
+  const r = await guarded(() => api('/api/link/' + L.id + '/build'));
+  if (r) {
+    if (r.ok) toast('Built in ' + (r.ms / 1000).toFixed(1) + ' s: ' + plural(r.variants, 'page') + ', ' + n0(r.nodes) + ' nodes' + (r['fields changed'].length ? '\n' + r['fields changed'].map(c => c.name + ': ' + c.status + (c.why ? ' (' + c.why + ')' : '')).join('\n') : ''), 'ok');
+    else toast('Build failed: ' + r.error, 'bad');
+  }
+  await loadSummary(); await loadLink(L.id); render();
+}
+function renameLink() {
+  const L = S.data.link; const inp = h('input', { type: 'text', value: L.name || '', placeholder: linkLabel(L) });
+  modal('Name this link', h('div', null, h('div', { class: 'field' }, h('label', { text: 'Your name for the page (shown in lists instead of its address)' }), inp)),
+    [{ t: 'Cancel' }, { t: 'Save', cls: 'primary', fn: () => setMeta({ name: inp.value }) }]);
+  inp.onkeydown = e => { if (e.key === 'Enter') { setMeta({ name: inp.value }); $('modal').classList.remove('on'); } };
+}
+function editNotes() {
+  const L = S.data.link; const ta = h('textarea', { rows: 6 }); ta.value = L.notes || '';
+  modal('Notes', h('div', { class: 'field' }, h('label', { text: 'Anything worth remembering about this page (stored in the catalog, structure side: write no client values)' }), ta),
+    [{ t: 'Cancel' }, { t: 'Save', cls: 'primary', fn: () => setMeta({ notes: ta.value }) }]);
+}
+async function setMeta(b) {
+  const L = S.data.link;
+  if (await guarded(() => api('/api/link/' + L.id + '/meta', b))) { Object.assign(L, b); if (b.name != null) L.name = b.name.trim(); await loadSummary(); render(); }
+}
+async function toggleMask() {
+  S.mask = !S.mask; localStorage.setItem('sdis-catalog-mask', S.mask ? '1' : '0');
+  if (S.r.v === 'link') { const sel = S.sel && S.sel.f; await loadLink(S.r.id); S.pendingFront = sel; }
+  render();
+}
+async function importFields(e) {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  let doc; try { doc = JSON.parse(await f.text()); } catch (err) { toast('Not a JSON file: ' + err.message, 'bad'); return; }
+  if (doc.link && doc.link !== S.data.link.page && !confirm('This file is for ' + doc.link + '.\nImport its fields into ' + S.data.link.page + ' anyway?')) return;
+  const r = await guarded(() => api('/api/link/' + S.data.link.id + '/import', { doc }));
+  if (!r) return;
+  toast('Imported ' + plural(r.saved, 'field') + (r.skipped.length ? '\nSkipped ' + r.skipped.length + ':\n' + r.skipped.slice(0, 5).join('\n') : ''), r.skipped.length ? 'bad' : 'ok');
+  await loadSummary(); await loadLink(S.r.id); render();
+}
+
+// ------------------------------------------------------------ the picker workspace
+const V = () => S.data.page.variants[S.cur];
+const node = id => S.byId[V().id][id];
+const fieldOf = n => S.data.fields.find(f => f.front === n.f);
+const inCard = n => /\{#\d+\}/.test(n.path);            // inside a numbered record set / table row
+function pageHref(id, i) { return '#/page/' + id + '/' + i; }
+function renderPageCards(body) {
+  const D = S.data, P = D.page, L = D.link;
+  body.classList.add('scroll'); $('main').style.overflow = 'auto';
+  if (!P) return renderWorkspace(body);
+  const fr = new Set(D.fields.map(f => f.front));
+  body.append(h('div', { class: 'muted', style: { marginBottom: '12px' }, text: 'Each page opens on its own, with the whole window for picking. Ctrl+click or the ↗ button opens it in a new browser tab.' }));
+  body.append(h('div', { class: 'pcards' }, P.variants.map((v, i) => {
+    const nf = v.nodes.filter(n => fr.has(n.f)).length;
+    const card = h('a', { class: 'pcard', href: pageHref(L.id, i) },
+      h('div', { class: 'pt' }, i === 0 ? 'Main page' : 'Page ' + (i + 1), nf ? h('span', { class: 'nf pill', style: { color: 'var(--ok)', background: 'var(--ok-weak)' }, text: plural(nf, 'field') }) : null),
+      h('div', { class: 'pm' }, h('span', null, h('b', { text: n0(v.of) }), v.of === 1 ? ' capture' : ' captures'), h('span', null, h('b', { text: n0(v.nodes.length) }), ' nodes')),
+      v.base && !S.mask ? h('div', { class: 'small faint', text: 'Base: ' + v.base }) : null,
+      h('div', { class: 'pa' }, h('span', { class: 'btn primary sm', text: 'Open' }),
+        h('a', { class: 'btn sm', href: pageHref(L.id, i), target: '_blank', title: 'Open in a new browser tab', text: '↗ New tab', onclick: e => e.stopPropagation() })));
+    return card;
+  })));
+}
+function renderSolo(m) {
+  const D = S.data, L = D.link, P = D.page;
+  if (P && S.cur >= P.variants.length) S.cur = 0;
+  if (P) history.replaceState(null, '', pageHref(L.id, S.cur));
+  document.title = (P ? (S.cur === 0 ? 'Main page' : 'Page ' + (S.cur + 1)) + ' · ' : '') + linkLabel(L) + ' · SDIS Catalog';
+  const busy = !!(S.job && S.job.running), nf = D.fields.length, lost = D.fields.filter(f => f.status === 'lost').length;
+  m.append(h('div', { class: 'solobar' },
+    h('a', { class: 'back', href: '#/link/' + L.id, title: 'Back to this link in the catalog' }, '← Catalog'),
+    h('span', { class: 'sep' }),
+    h('span', { class: 'ttl', title: L.page, text: linkLabel(L) }), chip(L.status),
+    h('span', { class: 'grow' }),
+    h('a', { class: 'small', href: '#/link/' + L.id + '/fields', text: plural(nf, 'field') + (lost ? ' (' + lost + ' lost)' : '') }),
+    h('button', { class: 'btn sm' + (S.mask ? ' on' : ''), text: S.mask ? 'Values masked' : 'Mask values', title: 'Hide client values - for screen sharing', onclick: toggleMask }),
+    h('button', { class: 'btn sm' + (L.status !== 'built' ? ' primary' : ''), text: L.status === 'built' ? 'Rebuild' : 'Build now', disabled: busy || !L.n_captures, onclick: buildThis })));
+  const body = h('div', { class: 'tbody' }); m.append(body);
+  m.style.overflow = 'hidden';
+  renderWorkspace(body);
+}
+function renderWorkspace(body) {
+  const D = S.data, P = D.page, L = D.link;
+  if (!P) {
+    body.append(h('div', { class: 'empty' }, h('h2', { text: L.status === 'error' ? 'The last build failed' : 'This link has not been built yet' }),
+      h('p', { text: L.status === 'error' ? L.error : 'Building pairs its ' + plural(L.n_captures, 'capture') + ' into one picker page (the fullest client is the base).' }),
+      h('button', { class: 'btn primary', text: 'Build now', disabled: !L.n_captures || !!(S.job && S.job.running), onclick: buildThis })));
+    return;
+  }
+  const ws = h('div', { class: 'ws' }); body.append(ws);
+  const cv = h('div', { class: 'cv' }); ws.append(cv);
+  const bar = h('div', { class: 'cvbar' });
+  bar.append(h('div', { class: 'vtabs' }, P.variants.map((v, i) => h('span', { class: 'vtab' + (i === S.cur ? ' on' : ''), title: plural(v.of, 'capture') + ', base ' + v.base, onclick: () => { S.cur = i; S.sel = null; renderLink(clearMain()); } }, i === 0 ? 'Main page' : 'Page ' + (i + 1)))));
+  bar.append(h('span', { class: 'btn sm' + (S.zoom === 'fit' ? ' on' : ''), text: 'Fit', onclick: () => { S.zoom = 'fit'; draw(); syncZoom(); } }), h('span', { class: 'btn sm' + (S.zoom === 1 ? ' on' : ''), text: '100%', onclick: () => { S.zoom = 1; draw(); syncZoom(); } }));
+  if (!P.purged && !P.masked) bar.append(h('span', { class: 'datatag', title: 'Real texts from this PC’s captures (client data). Use "Mask values" (top bar) before sharing your screen.', text: 'client data' }));
+  bar.append(h('div', { class: 'legend' }, h('span', null, h('i', { style: { outline: '2px solid var(--pick)', background: 'rgba(47,158,68,.22)' } }), 'field'),
+    h('span', null, h('i', { style: { outline: '2px solid var(--evid)', background: 'rgba(124,58,237,.18)' } }), 'evidence'),
+    h('span', null, h('i', { style: { outline: '1px dashed var(--opt)' } }), 'not every client'), h('span', null, h('i', { style: { background: 'rgba(232,89,12,.2)' } }), 'some clients only'),
+    h('span', null, h('kbd', { text: 'Alt' }), '+click: container')));
+  cv.append(bar);
+  if (P.purged) cv.append(h('div', { class: 'banner warn', style: { margin: '8px 12px 0' }, text: 'The client data of this catalog was purged: only labels are shown, and the link cannot be rebuilt here.' }));
+  if (L.status === 'stale') cv.append(h('div', { class: 'banner warn', style: { margin: '8px 12px 0' } }, h('span', { class: 'grow', text: 'New captures arrived since this page was built.' }), h('button', { class: 'btn sm', text: 'Rebuild', onclick: buildThis })));
+  if (S.repick) cv.append(h('div', { class: 'banner bad', style: { margin: '8px 12px 0' } }, h('span', { class: 'grow', text: 'Picking a new node for field "' + S.repick.name + '": click its value on the page.' }), h('button', { class: 'btn sm', text: 'Cancel', onclick: () => { S.repick = null; renderLink(clearMain()); } })));
+  const pb = h('div', { id: 'pagebox' }, h('div', { id: 'canvas' })); cv.append(pb);
+  const grip = h('div', { class: 'pgrip', title: 'Drag to resize the panel' }); ws.append(grip); gripDrag(grip);
+  const pp = h('aside', { class: 'pp' }); ws.append(pp);
+  const top = h('div', { class: 'pscroll' }, h('div', { class: 'sec', id: 'nodeinfo' }, h('h3', { text: 'Node' }), h('div', { class: 'hint', text: 'Click any element on the page, or a line in the tree below. Alt+click picks the container under it; Up arrow goes to the parent.' })),
+    h('div', { class: 'sec', id: 'form', hidden: true }), h('div', { class: 'sec' }, h('h3', null, 'Fields on this page ', h('span', { class: 'pill', id: 'nfields' })), h('div', { class: 'flist', id: 'flist' })));
+  pp.append(top, h('div', { class: 'sec', style: { paddingBottom: '6px' } }, h('h3', { text: 'All nodes' }), h('div', { class: 'field', style: { margin: 0 } }, h('input', { type: 'text', id: 'tq', placeholder: 'Search text, type, id or path...', oninput: () => tree() }))), h('div', { id: 'ptree' }));
+  requestAnimationFrame(() => {
+    draw(); tree(); flist();
+    const want = S.pendingFront || (S.sel && S.sel.f); S.pendingFront = null;
+    if (want) { const i = P.variants.findIndex(v => v.nodes.some(n => n.f === want)); if (i >= 0 && i !== S.cur) { S.cur = i; renderLink(clearMain()); S.pendingFront = want; return; } const n = V().nodes.find(n => n.f === want); if (n) select(n, true); }
+  });
+}
+function gripDrag(g) {
+  g.onmousedown = e => {
+    e.preventDefault(); g.classList.add('on'); document.body.style.userSelect = 'none'; const x0 = e.clientX, w0 = g.nextSibling ? g.nextSibling.offsetWidth : 360;
+    let w = w0;
+    const mv = ev => { w = Math.max(260, Math.min(Math.round(window.innerWidth * 0.6), w0 - (ev.clientX - x0))); document.documentElement.style.setProperty('--ppw', w + 'px'); };
+    const up = () => { g.classList.remove('on'); document.body.style.userSelect = ''; document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); localStorage.setItem('sdis-catalog-ppw', w); draw(); };
+    document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
+  };
+}
+function clearMain() { const m = $('main'); m.innerHTML = ''; return m; }
+function syncZoom() { document.querySelectorAll('.cvbar .btn.sm').forEach(b => b.classList.toggle('on', (b.textContent === 'Fit') === (S.zoom === 'fit'))); }
+let els = {}, treeEls = {};
+function label(n) { const tx = n.x ? '"' + (n.x.length > 60 ? n.x.slice(0, 57) + '...' : n.x) + '"' : ''; return n.t + (tx ? ' ' + tx : ''); }
+function draw() {
+  const cv = $('canvas'); if (!cv) return; cv.innerHTML = ''; els = {};
+  const v = V(), dep = S.depth[v.id];
+  const ns = v.nodes.filter(n => n.b && n.b[2] > 0 && n.b[3] > 0);
+  if (!ns.length) { cv.append(h('div', { class: 'hint', style: { padding: '20px' }, text: 'No boxes on this page.' })); return; }
+  let ox = Infinity, oy = Infinity, mx = -Infinity, my = -Infinity;
+  ns.forEach(n => { ox = Math.min(ox, n.b[0]); oy = Math.min(oy, n.b[1]); mx = Math.max(mx, n.b[0] + n.b[2]); my = Math.max(my, n.b[1] + n.b[3]); });
+  const W = mx - ox, H = my - oy;
+  const avail = Math.max(400, $('pagebox').clientWidth - 34), sc = S.zoom === 'fit' ? Math.min(1, avail / W) : S.zoom;
+  cv.style.width = W * sc + 'px'; cv.style.height = H * sc + 'px';
+  const hasTextKid = new Set(); v.nodes.forEach(k => { if (k.x && k.p) hasTextKid.add(k.p); });
+  const picked = new Set(S.data.fields.filter(f => f.status !== 'lost' && f.kind !== 'evidence').map(f => f.front));
+  const evid = new Set(S.data.fields.filter(f => f.status !== 'lost' && f.kind === 'evidence').map(f => f.front));
+  const order = ns.slice().sort((a, b) => (a.leaf - b.leaf) || (dep[a.id] - dep[b.id]) || (b.b[2] * b.b[3] - a.b[2] * a.b[3]));
+  const frag = document.createDocumentFragment();
+  order.forEach(n => {
+    const leaf = n.leaf || (n.x && !hasTextKid.has(n.id));
+    const d = document.createElement('div');
+    d.className = 'n ' + (leaf ? 'l ' : 'c ') + n.t + (n.seen < v.of ? ' opt' : '') + (n.how !== 'base' ? ' inline' : '') + (picked.has(n.f) ? ' picked' : '') + (evid.has(n.f) ? ' evid' : '');
+    if (leaf) d.textContent = n.x || (n.t === 'Image' ? 'image' : '');
+    d.style.cssText = 'left:' + (n.b[0] - ox) * sc + 'px;top:' + (n.b[1] - oy) * sc + 'px;width:' + Math.max(2, n.b[2] * sc) + 'px;height:' + Math.max(2, n.b[3] * sc) + 'px;z-index:' + (1 + dep[n.id] + (leaf ? 300 : 0)) + ';font-size:' + Math.max(7, Math.min(14, n.b[3] * sc * 0.72)) + 'px';
+    d.title = label(n) + (n.ch.length ? '\n' + n.ch.join(' > ') : '') + (n.seen < v.of ? '\non ' + n.seen + ' of ' + v.of + ' captures' : '');
+    d.onclick = e => { e.stopPropagation(); select(e.altKey && n.p ? node(n.p) : n); };
+    els[n.id] = d; frag.append(d);
+    if (n.keyed && n.ch.length) {
+      const tg = h('div', { class: 'card-tag', text: n.ch[n.ch.length - 1].replace(/^.* #/, '#') });
+      tg.style.left = (n.b[0] - ox) * sc + 2 + 'px'; tg.style.top = (n.b[1] - oy) * sc + 1 + 'px'; frag.append(tg);
+    }
+  });
+  cv.append(frag);
+  if (S.sel && els[S.sel.id]) els[S.sel.id].classList.add('sel');
+}
+const TREE_MAX = 5000;
+function tree() {
+  const t = $('ptree'); if (!t) return; t.innerHTML = ''; treeEls = {};
+  const q = ($('tq').value || '').trim().toLowerCase(), v = V(), dep = S.depth[v.id];
+  const kindOf = {}; S.data.fields.forEach(f => kindOf[f.front] = f.kind === 'evidence' ? 'evid' : 'picked');
+  const frag = document.createDocumentFragment(); let k = 0;
+  for (const n of v.nodes) {
+    if (q && !(n.t + ' ' + n.x + ' ' + n.f + ' ' + n.path).toLowerCase().includes(q)) continue;
+    if (++k > TREE_MAX) { frag.append(h('div', { class: 'hint', text: 'Showing the first ' + TREE_MAX + ' nodes: search to narrow.' })); break; }
+    const d = h('div', { class: kindOf[n.f] || '' }, h('span', { class: 'ty', text: n.t }), ' ');
+    d.style.paddingLeft = 10 + (q ? 0 : Math.min(dep[n.id], 40) * 10) + 'px';
+    if (n.x) d.append('"' + (n.x.length > 50 ? n.x.slice(0, 47) + '...' : n.x) + '" ');
+    if (n.keyed && n.ch.length) d.append(h('span', { class: 'cd', text: n.ch[n.ch.length - 1].replace(/^.* #/, '#') + ' ' }));
+    d.append(h('span', { class: 'faint', text: n.f }));
+    d.onclick = () => select(n, true);
+    treeEls[n.id] = d; frag.append(d);
+  }
+  t.append(frag);
+  if (S.sel && treeEls[S.sel.id]) treeEls[S.sel.id].classList.add('sel');
+}
+function flist() {
+  const s = $('flist'); if (!s) return; s.innerHTML = '';
+  const fs = S.data.fields; $('nfields').textContent = fs.length;
+  if (!fs.length) { s.append(h('div', { class: 'hint', text: 'No fields yet: select a value and save it as a field.' })); return; }
+  fs.forEach(f => s.append(h('div', { class: 'fi', title: f.why || f.path, onclick: () => f.status === 'lost' ? startRepick(f) : focusField(f.front) },
+    h('span', { class: 'nm mono', text: f.name }), f.kind === 'evidence' ? h('span', { class: 'evpill', text: 'evidence' }) : null,
+    (f.datasets || []).length ? h('span', { class: 'dspill', title: f.datasets.map(dsName).join(', '), text: plural(f.datasets.length, 'dataset') }) : null,
+    f.card && f.card.length ? h('span', { class: 'pill', text: f.cards === 'all' ? 'every card' : f.card[0].replace(/^.* #/, '#').replace(/ of \d+$/, '') }) : null,
+    f.status !== 'ok' ? chip(f.status) : null)));
+}
+function focusField(front) {
+  const i = S.data.page.variants.findIndex(v => v.nodes.some(n => n.f === front)); if (i < 0) return;
+  if (i !== S.cur) { S.cur = i; S.pendingFront = front; renderLink(clearMain()); return; }
+  select(V().nodes.find(n => n.f === front), true);
+}
+function select(n, scroll) {
+  if (!n) return;
+  S.sel = n;
+  document.querySelectorAll('#canvas .sel, #ptree .sel').forEach(e => e.classList.remove('sel'));
+  if (els[n.id]) { els[n.id].classList.add('sel'); if (scroll) els[n.id].scrollIntoView({ block: 'center', inline: 'nearest' }); }
+  if (treeEls[n.id]) { treeEls[n.id].classList.add('sel'); treeEls[n.id].scrollIntoView({ block: 'nearest' }); }
+  info(n); form(n);
+}
+function info(n) {
+  const s = $('nodeinfo'); s.innerHTML = ''; const v = V();
+  s.append(h('h3', null, 'Node ', h('span', { class: 'mono', style: { textTransform: 'none' }, text: n.f })));
+  const cr = h('div', { class: 'ncrumbs small' }); const chain = []; let p = n;
+  while (p && chain.length < 80) { chain.unshift(p); p = p.p ? node(p.p) : null; }
+  chain.slice(-5).forEach((k, i, a) => { cr.append(h('span', { text: k.t, onclick: () => select(k, true) })); if (i < a.length - 1) cr.append(' › '); });
+  s.append(cr, h('div', { style: { margin: '4px 0', fontWeight: 500, overflowWrap: 'anywhere' }, text: label(n) }));
+  const kv = h('dl', { class: 'kv' });
+  const row = (k, x) => { if (x) kv.append(h('dt', { text: k }), h('dd', { text: x })); };
+  row('value type', n.vt); row('seen', n.seen + ' of ' + v.of + ' capture(s)' + (n.seen < v.of ? ' — optional' : ''));
+  row('placed', n.how !== 'base' ? n.how + ' (some clients only)' : ''); row('card', n.ch.join(' › '));
+  s.append(kv, h('div', { style: { marginTop: '6px' } }, h('button', { class: 'btn sm', text: '↑ Container', disabled: !n.p, onclick: () => select(node(n.p), true) })));
+}
+function prevLabel(n) {
+  const ns = V().nodes; let i = ns.indexOf(n);
+  while (--i >= 0) { const k = ns[i]; if (k.x && k.x !== n.x && (k.vt === 'label' || k.vt === 'text')) return k.x; }
+  return '';
+}
+function opt(sel, value, text, cur) { const o = h('option', { text }); o.value = value; if (value === cur) o.selected = true; sel.append(o); }
+// ------------------------------------------------------------ evidence rules + datasets (shared by the form and the dataset page)
+const WHENS = [['present', 'is on the page'], ['equals', 'text equals'], ['contains', 'text contains'], ['regex', 'text matches pattern']];
+const dsName = k => { const d = ((S.data && S.data.datasets) || S.datasets || []).find(d => d.key === k); return d ? d.name : k; };
+function descRules(r) {
+  if (!r) return '';
+  const set = ss => (ss || []).map(s => s.key + '=' + s.value).join(', ');
+  const parts = (r.rules || []).map(x => (x.when === 'present' ? 'present' : x.when + ' "' + x.text + '"') + ' → ' + set(x.set));
+  if ((r.absent || []).length) parts.push('absent → ' + set(r.absent));
+  return parts.join('; ');
+}
+function trackerSelect(cur, onchange) {
+  const sel = h('select'); opt(sel, '', '(tracker field)', cur || '');
+  B.tracker.forEach(t => opt(sel, t.key, t.label, cur || '')); sel.onchange = () => onchange(sel.value); return sel;
+}
+// one output list [{to, key, value}] edited in place; allowMcl false = tracker only (an evidence read per card)
+function outputsEditor(list, allowMcl, rerender) {
+  const box = h('div');
+  list.forEach((o, i) => {
+    if (!allowMcl && o.to === 'mcl') o.to = 'tracker';
+    const to = h('select', { class: 'to' }); opt(to, 'tracker', 'Tracker', o.to); if (allowMcl) opt(to, 'mcl', 'MCL', o.to);
+    to.onchange = () => { o.to = to.value; o.key = ''; rerender(); };
+    let key;
+    if (o.to === 'mcl') { key = h('input', { type: 'text', list: 'mcllist', placeholder: 'MCL column' }); key.value = o.key || ''; key.oninput = () => o.key = key.value; }
+    else key = trackerSelect(o.key, v => o.key = v);
+    const val = h('input', { type: 'text', placeholder: 'value to write, e.g. Submitted' }); val.value = o.value || ''; val.oninput = () => o.value = val.value;
+    box.append(h('div', { class: 'out' }, to, key, val, h('button', { class: 'iconbtn', title: 'Remove this value', text: '✕', onclick: () => { list.splice(i, 1); rerender(); } })));
+  });
+  box.append(h('button', { class: 'btn sm', text: '+ value', onclick: () => { list.push({ to: 'tracker', key: '', value: '' }); rerender(); } }));
+  return box;
+}
+function rulesEditor(R, n, every) {
+  const box = h('div');
+  const draw = () => {
+    box.innerHTML = '';
+    R.rules.forEach((r, i) => {
+      const when = h('select'); WHENS.forEach(([k, t]) => opt(when, k, t, r.when));
+      const txt = h('input', { type: 'text', placeholder: r.when === 'regex' ? 'pattern, e.g. ^processed' : 'text on the page' }); txt.value = r.text || ''; txt.hidden = r.when === 'present';
+      when.onchange = () => { r.when = when.value; if (r.when !== 'present' && !r.text && n && n.x && !S.mask) r.text = n.x; draw(); };
+      txt.oninput = () => r.text = txt.value;
+      const mv = (d) => { const j = i + d; if (j < 0 || j >= R.rules.length) return; [R.rules[i], R.rules[j]] = [R.rules[j], R.rules[i]]; draw(); };
+      box.append(h('div', { class: 'rule' },
+        h('div', { class: 'rh' }, h('span', { text: 'Rule ' + (i + 1) + (i === 0 ? '' : ' (if the ones above do not match)') }), h('span', { class: 'grow' }),
+          h('button', { class: 'iconbtn', title: 'Move up', text: '↑', disabled: i === 0, onclick: () => mv(-1) }), h('button', { class: 'iconbtn', title: 'Move down', text: '↓', disabled: i === R.rules.length - 1, onclick: () => mv(1) }),
+          h('button', { class: 'iconbtn', title: 'Remove this rule', text: '✕', onclick: () => { R.rules.splice(i, 1); draw(); } })),
+        h('div', { class: 'cond' }, h('span', { class: 'small muted', style: { alignSelf: 'center' }, text: 'When the node' }), when, txt),
+        h('div', { class: 'then', text: 'then set:' }), outputsEditor(r.set, !every, draw)));
+    });
+    box.append(h('button', { class: 'btn sm', text: '+ rule', onclick: () => { R.rules.push({ when: 'contains', text: '', set: [{ to: 'tracker', key: '', value: '' }] }); draw(); } }));
+    if (!every) box.append(h('div', { class: 'rule absent' }, h('div', { class: 'rh', text: 'When the node is NOT on the page (the page itself was read), set:' }), outputsEditor(R.absent, true, draw)));
+    else R.absent = [];
+  };
+  draw();
+  return box;
+}
+// checkbox list of the link's portal datasets; chosen: a Set of keys
+function datasetPicker(chosen) {
+  const wrap = h('div');
+  const draw = () => {
+    wrap.innerHTML = '';
+    const ds = S.data.datasets || [];
+    const list = h('div', { class: 'dsl' });
+    if (!ds.length) list.append(h('div', { class: 'hint', text: 'No dataset in this portal yet.' }));
+    ds.forEach(d => { const cb = h('input', { type: 'checkbox', checked: chosen.has(d.key) }); cb.onchange = () => cb.checked ? chosen.add(d.key) : chosen.delete(d.key);
+      list.append(h('label', { title: d.key + (Object.keys(d.consts || {}).length ? '\nconstants: ' + Object.entries(d.consts).map(([k, v]) => k + '=' + v).join(', ') : '') }, cb, d.name, h('span', { class: 'faint small', text: ' ' + plural(d.n_members || 0, 'member') }))); });
+    wrap.append(list, h('div', { class: 'row', style: { marginTop: '4px' } },
+      h('button', { class: 'btn sm', text: '+ New dataset', onclick: () => datasetDialog(null, S.data.link.portal_id, d => { S.data.datasets = (S.data.datasets || []).concat([d]).sort((a, b) => a.name.localeCompare(b.name)); chosen.add(d.key); draw(); }) }),
+      h('a', { class: 'small', href: '#/datasets/' + S.data.link.portal_id, text: 'Manage datasets →' })));
+  };
+  draw();
+  return wrap;
+}
+function constsEditor(consts) {
+  const rows = Object.entries(consts || {}).map(([key, value]) => ({ key, value }));
+  const box = h('div', { class: 'consts' });
+  const draw = () => {
+    box.innerHTML = '';
+    rows.forEach((r, i) => { const v = h('input', { type: 'text', placeholder: 'value, e.g. GSTR1' }); v.value = r.value; v.oninput = () => r.value = v.value;
+      box.append(h('div', { class: 'out' }, trackerSelect(r.key, k => r.key = k), v, h('button', { class: 'iconbtn', text: '✕', title: 'Remove', onclick: () => { rows.splice(i, 1); draw(); } }))); });
+    box.append(h('button', { class: 'btn sm', text: '+ constant', onclick: () => { rows.push({ key: '', value: '' }); draw(); } }));
+  };
+  draw();
+  return { el: box, get: () => Object.fromEntries(rows.filter(r => r.key || r.value).map(r => [r.key, r.value])) };
+}
+// make (d null: portal pid) or edit a dataset; done(dataset) after it is saved
+function datasetDialog(d, pid, done) {
+  const name = h('input', { type: 'text', placeholder: 'e.g. GSTR-1 filing' }); name.value = d ? d.name : '';
+  let psel = null;
+  if (!d && pid == null) { psel = h('select'); (S.sum.portals || []).forEach(p => opt(psel, String(p.id), p.name, '')); }
+  const ce = constsEditor(d ? d.consts : {});
+  const notes = h('textarea', { rows: 3, placeholder: 'What this dataset is (structure only: no client values)' }); notes.value = d ? d.notes || '' : '';
+  modal(d ? 'Edit dataset' : 'New dataset', h('div', null,
+    psel ? h('div', { class: 'field' }, h('label', { text: 'Portal' }), psel) : null,
+    h('div', { class: 'field' }, h('label', { text: 'Name' }), name, d ? h('div', { class: 'hint', text: 'Key ' + d.key + ' stays the same after a rename.' }) : null),
+    h('div', { class: 'field' }, h('label', { text: 'Constant values (written into every record of this dataset)' }), ce.el, h('div', { class: 'hint', text: 'For key parts no page shows, e.g. form = GSTR1. A field of the dataset that reads the same target wins.' })),
+    h('div', { class: 'field' }, h('label', { text: 'Notes' }), notes)),
+    [{ t: 'Cancel' }, { t: d ? 'Save' : 'Create', cls: 'primary', fn: async () => {
+      const body = { name: name.value, consts: ce.get(), notes: notes.value };
+      if (d) body.id = d.id; else body.portal_id = psel ? +psel.value : pid;
+      const r = await guarded(() => api('/api/datasets/save', body), r => (d ? 'Saved ' : 'Created ') + r.dataset.name);
+      if (!r) return false;
+      if (done) done(r.dataset);
+    } }]);
+}
+
+function form(n) {
+  const s = $('form'); s.hidden = false; s.innerHTML = '';
+  const have = fieldOf(n), base = have || S.repick, L = S.data.link;
+  let kind = base ? (base.kind || 'value') : 'value';
+  const R = base && base.kind === 'evidence' ? JSON.parse(JSON.stringify(base.rules || {})) : {};
+  R.rules = R.rules || [{ when: 'present', text: '', set: [{ to: 'tracker', key: '', value: '' }] }]; R.absent = R.absent || [];
+  const chosen = new Set(base ? base.datasets || [] : []);
+  const head = h('h3');
+  s.append(head);
+  if (have && have.status === 'moved') s.append(h('div', { class: 'hint', text: 'A rebuild moved this field to this node (' + have.why + '). Check it and press Update to confirm.' }));
+  const seg = h('div', { class: 'seg', title: 'Value: the node\'s text is the value. Evidence: the node being there (or its text) stands for values you give.' });
+  s.append(seg);
+  const lbl0 = base ? base.label : (n.vt === 'label' ? n.x : prevLabel(n));
+  const fld = (t, el, hint) => h('div', { class: 'field' }, h('label', { text: t }), el, hint ? h('div', { class: 'hint', text: hint }) : null);
+  const name = h('input', { type: 'text', list: 'sdisnames' }); name.value = base ? base.name : slug(L.portal) + '.' + slug(lbl0 || n.t + '_' + n.f);
+  const dl = h('datalist', { id: 'sdisnames' }); B.sdis.forEach(x => opt(dl, x, x));
+  s.append(dl, fld('SDIS field name', name, B.sdis.length ? B.sdis.length + ' registered names offered' : 'portal.field_name — unique on this link'));
+  const lab = h('input', { type: 'text' }); lab.value = lbl0 || ''; s.append(fld('Label', lab));
+  const vt = h('select'); B.vts.forEach(x => opt(vt, x, x, base ? base.vt : (n.vt && B.vts.includes(n.vt) ? n.vt : 'text')));
+  const vtBox = fld('Value type', vt);
+  const two = h('div', { class: 'two' }, vtBox);
+  let scope = null;
+  if (n.ch.length && inCard(n)) {
+    scope = h('select');
+    opt(scope, 'this', 'This card only (' + n.ch[0].replace(/ of \d+$/, '').replace(/^.* #/, '#') + ')', base ? base.cards : 'this');
+    opt(scope, 'all', 'Every card (one value per card)', base ? base.cards : 'this');
+    two.append(fld('Cards', scope));
+  }
+  s.append(two);
+  const ml = h('datalist', { id: 'mcllist' }); B.mcl.forEach(x => opt(ml, x, x)); s.append(ml);
+  // value targets
+  const mcl = h('input', { type: 'text', list: 'mcllist', placeholder: '(none)' }); mcl.value = base ? (base.mcl || '') : '';
+  const tr = h('select'); opt(tr, '', '(none)', base ? (base.tracker || '') : '');
+  B.tracker.forEach(t => opt(tr, t.key, t.label, base ? base.tracker : ''));
+  const trh = h('div', { class: 'hint' }); const showHint = () => { const t = B.tracker.find(t => t.key === tr.value); trh.textContent = t ? t.hint : 'The tracker dump field this value feeds (per filing / dataset).'; };
+  tr.onchange = showHint; showHint();
+  const valBox = h('div', null, fld('MCL column', mcl, 'The client column this value fills (a client value, not per filing).'), h('div', { class: 'field' }, h('label', { text: 'Tracker dump field' }), tr, trh));
+  // evidence rules
+  const evBox = h('div', { class: 'field' });
+  const drawEv = () => { evBox.innerHTML = ''; evBox.append(h('label', { text: 'Rules: what this node being here means' }), rulesEditor(R, n, !!(scope && scope.value === 'all')),
+    h('div', { class: 'hint', text: 'The first rule that matches writes its values. Rule texts and values are published to every PC: write the portal\'s wording, never a client value.' })); };
+  if (scope) scope.addEventListener('change', () => { if (kind === 'evidence') drawEv(); });
+  s.append(valBox, evBox);
+  s.append(fld('Datasets', datasetPicker(chosen), 'Group this with fields of other pages: each dataset is read as one record.'));
+  const setKind = k => {
+    kind = k;
+    head.innerHTML = ''; head.append(have ? (kind === 'evidence' ? 'Evidence' : 'Field') : S.repick ? 'Move field "' + S.repick.name + '" here' : kind === 'evidence' ? 'Make this node evidence' : 'Make this node a field', have ? chip(have.status) : null);
+    seg.innerHTML = ''; seg.append(h('span', { class: kind === 'value' ? 'on' : '', text: 'Value', onclick: () => setKind('value') }), h('span', { class: kind === 'evidence' ? 'on ev' : '', text: 'Evidence', onclick: () => setKind('evidence') }));
+    valBox.hidden = kind !== 'value'; evBox.hidden = kind !== 'evidence'; vtBox.hidden = kind !== 'value';
+    if (kind === 'evidence') drawEv();
+    save.textContent = have ? 'Update' : kind === 'evidence' ? 'Save evidence' : 'Save field';
+  };
+  if (have && Object.keys(have.report || {}).length) s.append(h('div', { class: 'hint', text: 'Not on page ' + pageNames(have.report) + ' of this link: read only on the pages that hold it.' }));
+  const save = h('button', { class: 'btn primary' });
+  save.onclick = async () => {
+    const body = { front: n.f, name: name.value, label: lab.value, vt: vt.value, cards: scope ? scope.value : 'this', kind, datasets: [...chosen] };
+    if (kind === 'evidence') body.rules = { rules: R.rules, absent: scope && scope.value === 'all' ? [] : R.absent };
+    else { body.mcl = mcl.value; body.tracker = tr.value || null; }
+    if (S.repick && !have) body.was = S.repick.front;
+    save.disabled = true;
+    const r = await guarded(() => api('/api/link/' + L.id + '/field', body), r => 'Saved ' + (r.field.kind === 'evidence' ? 'evidence ' : 'field ') + r.field.name);
+    save.disabled = false;
+    if (!r) return;
+    S.data.fields = S.data.fields.filter(f => f.front !== r.field.front && f.front !== body.was).concat([r.field]).sort((a, b) => a.name.localeCompare(b.name));
+    S.repick = null; refreshDatasets(); afterFieldChange(n);
+  };
+  const acts = h('div', { class: 'row', style: { marginTop: '10px' } }, save);
+  if (have) acts.append(h('button', { class: 'btn danger', text: 'Remove', onclick: async () => {
+    if (!confirm('Remove field "' + have.name + '"?')) return;
+    if (await guarded(() => api('/api/link/' + L.id + '/field/delete', { front: n.f }), 'Removed ' + have.name)) { S.data.fields = S.data.fields.filter(f => f.front !== n.f); refreshDatasets(); afterFieldChange(n); }
+  } }));
+  s.append(acts);
+  setKind(kind);
+  [name, lab, mcl].forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') save.click(); }));
+}
+// member counts of the link's datasets after a field changed
+async function refreshDatasets() {
+  if (!S.data) return;
+  try { const r = await api('/api/datasets?portal=' + S.data.link.portal_id); S.data.datasets = r.datasets.map(d => Object.assign({}, d, { members: undefined })); } catch (e) { /* keep */ }
+}
+function afterFieldChange(n) {
+  const q = $('tq') ? $('tq').value : '';
+  S.pendingFront = n.f; renderLink(clearMain());                 // header counts, banners, canvas, tree, list
+  if (q) requestAnimationFrame(() => { $('tq').value = q; tree(); });
+  loadSummary();
+}
+const pageNames = rep => Object.keys(rep || {}).map(v => +v + 1).sort((a, b) => a - b).join(', ');
+function startRepick(f) { S.repick = f; S.sel = null; if (!S.r.solo) go('#/page/' + S.data.link.id); else renderLink(clearMain()); }
+
+// ------------------------------------------------------------ link tabs: fields, captures, test, history
+function renderLinkFields(body) {
+  const fs = S.data.fields, L = S.data.link;
+  if (!fs.length) { body.append(h('div', { class: 'card' }, h('div', { class: 'empty' }, h('h2', { text: 'No fields on this link yet' }), h('p', { text: 'Open the Page tab and click the value you want Sera to capture.' }), h('button', { class: 'btn primary', text: 'Open the page', onclick: () => go('#/link/' + L.id) })))); return; }
+  const lost = fs.filter(f => f.status === 'lost');
+  if (lost.length) body.append(h('div', { class: 'banner bad', text: plural(lost.length, 'field') + ' lost their node in the last build (the page changed shape). Pick their new node: Re-pick.' }));
+  const cols = [
+    { k: 'name', t: 'Field', cell: f => h('div', null, h('div', { class: 'lbl2 mono', text: f.name }), f.label ? h('div', { class: 'sub', text: f.label }) : null) },
+    { k: 'front', t: 'Node', cell: f => h('div', null, h('span', { class: 'mono', text: f.front + ' ' }), h('span', { class: 'sub', text: f.type })) },
+    { k: 'vt', t: 'Type', cell: f => f.kind === 'evidence' ? h('span', { class: 'evpill', text: 'evidence' }) : f.vt },
+    { k: 'cards', t: 'Cards', cell: f => f.card && f.card.length ? (f.cards === 'all' ? 'every card' : f.card[0].replace(/ of \d+$/, '')) : '' },
+    { k: 'mcl', t: 'MCL' }, { k: 'tracker', t: 'Tracker', cell: f => f.kind === 'evidence' ? h('span', { class: 'sub mono', text: descRules(f.rules) }) : h('span', { class: 'mono', text: f.tracker || '' }) },
+    { k: 'datasets', t: 'Datasets', nosort: true, cell: f => h('div', null, (f.datasets || []).map(k => h('span', { class: 'dspill', style: { marginRight: '3px' }, text: dsName(k) }))) },
+    { k: 'variants', t: 'Pages', nosort: true, cell: f => { const k = Object.keys(f.variants || {}).length; return h('span', { title: Object.entries(f.report || {}).map(([v, w]) => 'page ' + (+v + 1) + ': ' + w).join('\n') }, k + ' of ' + S.data.link.n_variants); } },
+    { k: 'status', t: 'Status', cell: f => h('div', null, chip(f.status), f.why ? h('div', { class: 'sub', text: f.why }) : null) },
+    { k: 'updated_at', t: 'Updated', cell: f => h('span', { class: 'small muted', text: fmtTime(f.updated_at) }) },
+    { k: 'act', t: '', nosort: true, cell: f => f.status === 'lost' ? h('button', { class: 'btn sm', text: 'Re-pick', onclick: e => { e.stopPropagation(); startRepick(f); } }) : null },
+  ];
+  body.append(h('div', { class: 'card' }, table('lf', cols, fs, f => { if (f.status === 'lost') return startRepick(f); S.pendingFront = f.front; go('#/link/' + L.id); }, { k: 'name', d: 1 })));
+}
+function renderCaptures(body) {
+  const cs = S.data.captures;
+  body.append(h('div', { class: 'muted', style: { marginBottom: '10px' }, text: 'Each capture is one visit (session) to this link. The capture with the most cards is the base drawing of the main page. Clients are masked ids; a "?" client is a session that never showed a PAN or GSTIN.' }));
+  const cols = [
+    { k: 'session', t: 'Session', cell: c => h('div', null, h('div', { text: fmtTime(c.session) || c.session }), h('div', { class: 'sub mono', text: c.session })) },
+    { k: 'client', t: 'Client', cell: c => h('span', { class: 'mono', text: c.client || '—' }) }, { k: 'browser', t: 'Browser' },
+    { k: 'reads', t: 'Reads', num: true }, { k: 'snapshots', t: 'Snapshots', num: true }, { k: 'n_nodes', t: 'Nodes', num: true, cell: c => n0(c.n_nodes) },
+    { k: 'n_cards', t: 'Cards', num: true }, { k: 'variant', t: 'Page', num: true, cell: c => c.variant == null ? '' : String(c.variant + 1) },
+    { k: 'base', t: '', cell: c => c.base ? h('span', { class: 'st ok', text: 'base' }) : null },
+    { k: 'source', t: 'Source file', cell: c => h('span', { class: 'sub mono', text: c.source + (c.local ? '' : '  (no local data)') }) },
+  ];
+  body.append(h('div', { class: 'card' }, table('caps', cols, cs, null, { k: 'base', d: -1 })));
+  const folds = S.data.link.folds || [];
+  if (folds.length) {
+    body.append(h('h2', { style: { margin: '18px 0 8px' }, text: 'How the last build folded them' }));
+    body.append(h('div', { class: 'card' }, table('folds', [
+      { k: 'capture', t: 'Capture', cell: r => h('span', { class: 'mono', text: r.capture }) }, { k: 'variant', t: 'Page', num: true, cell: r => r.variant == null ? '' : String(r.variant + 1) },
+      { k: 'new variant', t: 'New page', cell: r => r['new variant'] ? 'yes' : '' }, { k: 'paired', t: 'Paired', num: true }, { k: 'optional', t: 'Optional', num: true },
+      { k: 'inline', t: 'Inline', num: true }, { k: 'loose', t: 'Loose', num: true }, { k: 'position shifts', t: 'Shifts', num: true }, { k: 'skipped', t: 'Note' },
+    ], folds, null, null)));
+  }
+}
+const hide = x => S.mask ? '•••' : x;                      // a read value is client data
+function renderTest(body) {
+  const L = S.data.link, res = S.tryRes[L.id];
+  const run = h('button', { class: 'btn primary', text: res ? 'Run again' : 'Run the test', disabled: !S.data.fields.length || !S.data.page });
+  run.onclick = async () => { run.disabled = true; run.textContent = 'Reading ' + plural(L.n_captures, 'capture') + '...'; const r = await guarded(() => api('/api/link/' + L.id + '/try', {})); if (r) S.tryRes[L.id] = r; renderLink(clearMain()); };
+  body.append(h('div', { class: 'row wrap', style: { marginBottom: '12px' } }, h('div', { class: 'grow muted', text: 'Reads every field from every capture of this link, the way the capture worker would (variant first; a page that fits no variant reads nothing). Values are client data from this PC: shown here, never stored.' }), run));
+  if (!res) return;
+  const fs = S.data.fields.filter(f => f.status !== 'lost');
+  body.append(h('div', { class: 'stats', style: { margin: '0 0 14px' } },
+    h('div', { class: 'stat' }, h('div', { class: 'k', text: 'Captures read' }), h('div', { class: 'v', text: res.read + ' / ' + res.of })),
+    ...fs.map(f => h('div', { class: 'stat' + ((res.per_field[f.name] || 0) < res.read ? ' warn' : '') }, h('div', { class: 'k mono', text: f.name }), h('div', { class: 'v', text: (res.per_field[f.name] || 0) + ' / ' + res.of })))));
+  const cols = [{ k: 'session', t: 'Session', cell: c => h('div', null, h('div', { class: 'mono', text: c.session }), h('div', { class: 'sub', text: c.client || '' })) },
+    { k: 'variant', t: 'Page', cell: c => c.error ? h('span', { class: 'st error', text: 'error' }) : c.variant == null ? h('span', { class: 'st lost', title: c.why, text: 'fits no page' }) : String(c.variant + 1) }];
+  fs.forEach(f => cols.push({ k: 'f:' + f.name, t: f.name, nosort: true, cell: c => {
+    const v = (c.values || {})[f.name], note = (c.notes || {})[f.name], ev = (c.evidence || {})[f.name];
+    const said = j => j ? h('span', { class: 'evpill', style: { marginLeft: '4px' }, title: j.rule === 'absent' ? 'not on the page' : 'rule ' + (j.rule + 1), text: '→ ' + Object.entries(j.set).map(([k, x]) => k + '=' + x).join(', ') }) : null;
+    if (v == null) return ev && ev.rule === 'absent' ? h('span', null, h('span', { class: 'faint', text: '— ' }), said(ev)) : h('span', { class: 'faint', title: note || (c.error || c.why || 'absent'), text: '—' });
+    if (typeof v === 'object') return h('div', { class: 'cards' }, Object.entries(v).map(([k, x]) => h('div', null, h('span', { class: 'pill', text: '#' + k }), ' ' + hide(x), said(ev && ev[k]))));
+    return h('span', { title: S.mask ? (note || '') : v + (note ? '\n' + note : '') }, hide(v), said(ev));
+  } }));
+  body.append(h('div', { class: 'card', style: { overflow: 'auto' } }, (() => { const t = table('try', cols, res.captures, null, null); t.classList.add('tgrid'); return t; })()));
+  const dsr = res.captures.flatMap(c => (c.datasets || []).flatMap(d => d.rows.map(r => Object.assign({ session: c.session, dataset: d.name }, r))));
+  if (dsr.length) {
+    body.append(h('h2', { style: { margin: '18px 0 4px' }, text: 'Dataset records from this page' }), h('div', { class: 'muted small', style: { marginBottom: '8px' }, text: 'What this page alone gives each dataset (with its constants). On a PC the reader joins these with the other pages of the same session.' }));
+    const dk = [...new Set(dsr.flatMap(r => Object.keys(r)))].filter(k => k !== 'session' && k !== 'dataset');
+    body.append(h('div', { class: 'card', style: { overflow: 'auto' } }, table('tryds', [{ k: 'session', t: 'Session', cell: r => h('span', { class: 'mono', text: r.session }) }, { k: 'dataset', t: 'Dataset' }].concat(dk.map(k => ({ k, t: k, nosort: true, cell: r => { const x = r[k]; return x == null ? '' : k === 'dataset_key' || k === 'card' || !S.mask ? String(x) : '•••'; } }))), dsr, null, null)));
+  }
+  const rows = res.captures.flatMap(c => (c.rows || []).map(r => Object.assign({ session: c.session }, r)));
+  if (rows.length) {
+    body.append(h('h2', { style: { margin: '18px 0 8px' }, text: 'Tracker rows Sera would write' }));
+    const keys = [...new Set(rows.flatMap(r => Object.keys(r)))].filter(k => k !== 'session');
+    body.append(h('div', { class: 'card', style: { overflow: 'auto' } }, table('tryrows', [{ k: 'session', t: 'Session', cell: r => h('span', { class: 'mono', text: r.session }) }].concat(keys.map(k => ({ k, t: k, nosort: true, cell: r => { const x = r[k]; return x == null ? '' : k === 'dataset_key' || !S.mask ? (typeof x === 'object' ? JSON.stringify(x) : String(x)) : '•••'; } }))), rows, null, null)));
+  }
+}
+function renderHistory(body) {
+  const hs = S.data.history;
+  if (!hs.length) { body.append(h('div', { class: 'card' }, h('div', { class: 'empty' }, h('h2', { text: 'No history yet' }), h('p', { text: 'Every field added, changed, removed, moved or lost by a rebuild is listed here.' })))); return; }
+  body.append(h('div', { class: 'card' }, table('hist', [
+    { k: 'at', t: 'When', cell: r => h('span', { class: 'small', text: fmtTime(r.at) }) },
+    { k: 'action', t: 'What', cell: r => h('span', { class: 'st ' + ({ add: 'ok', update: 'new', remove: 'error', moved: 'moved', lost: 'lost', found: 'ok' }[r.action] || 'new'), text: r.action }) },
+    { k: 'name', t: 'Field', cell: r => h('span', { class: 'mono', text: r.name }) },
+    { k: 'detail', t: 'Detail', nosort: true, cell: r => h('span', { class: 'sub mono', text: Object.entries(r.detail || {}).filter(([k, v]) => v).map(([k, v]) => k + ': ' + v).join('  ') }) },
+  ], hs, null, null)));
+}
+
+// ------------------------------------------------------------ datasets
+function renderDatasets(m) {
+  const pg = h('div', { class: 'page' }); m.append(pg);
+  const p = S.r.id ? portalById(S.r.id) : null;
+  pg.append(h('div', { class: 'crumbs' }, h('a', { href: '#/', text: 'Overview' }), ' › ', p ? h('a', { href: '#/portal/' + p.id, text: p.name }) : null, p ? ' › ' : null, 'Datasets'));
+  pg.append(h('div', { class: 'row wrap' }, h('h1', { text: p ? p.name + ' datasets' : 'Datasets' }), h('div', { class: 'grow' }),
+    h('button', { class: 'btn primary', text: '+ New dataset', disabled: !(S.sum.portals || []).length, onclick: () => datasetDialog(null, p ? p.id : null, () => route()) })));
+  pg.append(h('div', { class: 'muted', style: { margin: '4px 0 16px' }, text: 'A dataset groups fields and evidence of one portal, picked on one page or several, into ONE record: on every PC the reader joins what each page of a session gives into it (one dataset key). Add a field here, or tick the dataset in a field\'s form on its page.' }));
+  const q = S.q.trim().toLowerCase();
+  const ds = (S.datasets || []).filter(d => !q || (d.name + ' ' + d.key + ' ' + d.members.map(x => x.name).join(' ')).toLowerCase().includes(q));
+  if (!ds.length) { pg.append(h('div', { class: 'card' }, h('div', { class: 'empty' }, h('h2', { text: 'No datasets yet' }), h('p', { text: 'Make one, then add the fields (from any page of the portal) that describe the same filing or record.' })))); return; }
+  ds.forEach(d => {
+    const cols = [
+      { k: 'name', t: 'Field', cell: x => h('div', null, h('div', { class: 'lbl2 mono', text: x.name }), x.label ? h('div', { class: 'sub', text: x.label }) : null) },
+      { k: 'kind', t: 'Kind', cell: x => x.kind === 'evidence' ? h('span', { class: 'evpill', text: 'evidence' }) : 'value' },
+      { k: 'page', t: 'Page', cell: x => h('div', null, h('div', { text: x.link_name || x.route }), h('div', { class: 'sub mono', text: x.page })) },
+      { k: 'writes', t: 'Writes', nosort: true, cell: x => h('span', { class: 'sub mono', text: x.kind === 'evidence' ? descRules(x.rules) : [x.tracker ? 'tracker ' + x.tracker : '', x.mcl ? 'MCL ' + x.mcl : ''].filter(Boolean).join(', ') || '(nothing)' }) },
+      { k: 'cards', t: 'Cards', cell: x => x.cards === 'all' ? 'every card' : '' },
+      { k: 'status', t: 'Status', cell: x => chip(x.status) },
+      { k: 'act', t: '', nosort: true, cell: x => h('button', { class: 'btn sm', text: 'Remove', title: 'Take it out of this dataset (the field stays)', onclick: async e => { e.stopPropagation(); if (await guarded(() => api('/api/datasets/members', { id: d.id, remove: [x.field_id] }), 'Removed ' + x.name + ' from ' + d.name)) route(); } }) },
+    ];
+    const consts = Object.entries(d.consts || {});
+    const links = new Set(d.members.map(x => x.link_id)).size;
+    pg.append(h('div', { class: 'card' },
+      h('div', { class: 'ch' }, h('h2', { text: d.name }), h('span', { class: 'pill mono', text: d.key }), p ? null : h('span', { class: 'pill', text: d.portal }),
+        h('span', { class: 'pill', text: plural(d.members.length, 'field') + ' on ' + plural(links, 'page') }),
+        ...consts.map(([k, v]) => h('span', { class: 'dspill', title: 'constant', text: k + ' = ' + v })),
+        h('div', { class: 'grow' }),
+        h('button', { class: 'btn sm', text: '+ Add fields', onclick: () => addMembersDialog(d) }),
+        h('button', { class: 'btn sm', text: 'Edit', onclick: () => datasetDialog(d, d.portal_id, () => route()) }),
+        h('button', { class: 'btn sm danger', text: 'Delete', onclick: async () => { if (!confirm('Delete dataset "' + d.name + '"? Its fields stay.')) return; if (await guarded(() => api('/api/datasets/delete', { id: d.id }), 'Deleted ' + d.name)) { await loadSummary(); route(); } } })),
+      d.notes ? h('div', { class: 'cb small muted', text: d.notes }) : null,
+      d.members.length ? table('ds' + d.id, cols, d.members, x => { S.pendingFront = x.front; go('#/page/' + x.link_id); }, { k: 'page', d: 1 })
+        : h('div', { class: 'empty', style: { padding: '24px' } }, h('p', { text: 'No field in this dataset yet.' }), h('button', { class: 'btn', text: '+ Add fields', onclick: () => addMembersDialog(d) }))));
+  });
+}
+function addMembersDialog(d) {
+  const have = new Set(d.members.map(x => x.field_id));
+  const fs = (S.allFields || []).filter(f => f.portal_id === d.portal_id && !have.has(f.id));
+  const chosen = new Set();
+  const q = h('input', { type: 'text', placeholder: 'Filter by field name, label or page' });
+  const list = h('div', { class: 'pickl' });
+  const draw = () => {
+    list.innerHTML = ''; const t = q.value.trim().toLowerCase();
+    const shown = fs.filter(f => !t || (f.name + ' ' + f.label + ' ' + f.page).toLowerCase().includes(t));
+    if (!shown.length) { list.append(h('div', { class: 'hint', style: { padding: '8px 0' }, text: fs.length ? 'No field matches.' : 'Every field of this portal is in the dataset already (or none is picked yet).' })); return; }
+    let lastLink = null;
+    shown.slice().sort((a, b) => (a.page + a.name).localeCompare(b.page + b.name)).forEach(f => {
+      if (f.link_id !== lastLink) { lastLink = f.link_id; const l = linkById(f.link_id); list.append(h('div', { class: 'lh', text: l ? linkLabel(l) : f.page })); }
+      const cb = h('input', { type: 'checkbox', checked: chosen.has(f.id) }); cb.onchange = () => cb.checked ? chosen.add(f.id) : chosen.delete(f.id);
+      list.append(h('label', { class: 'check', style: { margin: '3px 0' } }, cb, h('span', null, h('span', { class: 'mono', text: f.name }), ' ', f.kind === 'evidence' ? h('span', { class: 'evpill', text: 'evidence' }) : null, f.label ? h('span', { class: 'faint small', text: ' ' + f.label }) : null)));
+    });
+  };
+  q.oninput = draw; draw();
+  modal('Add fields to ' + d.name, h('div', null, q, list, h('div', { class: 'hint', style: { marginTop: '6px' }, text: 'Fields of every page of ' + d.portal + '. A field can be in several datasets.' })),
+    [{ t: 'Cancel' }, { t: 'Add', cls: 'primary', fn: async () => {
+      if (!chosen.size) return;
+      if (!(await guarded(() => api('/api/datasets/members', { id: d.id, add: [...chosen] }), 'Added ' + plural(chosen.size, 'field') + ' to ' + d.name))) return false;
+      route();
+    } }]);
+}
+
+// ------------------------------------------------------------ dialogs: add captures, settings
+function addDialog() {
+  if (S.job && S.job.running) { toast('Wait for the running job to finish.'); return; }
+  const rec = h('input', { type: 'checkbox', checked: true }), force = h('input', { type: 'checkbox' }), chain = h('input', { type: 'checkbox', checked: true });
+  const ta = h('textarea', { rows: 4, placeholder: 'C:\\path\\to\\captures\nC:\\path\\to\\comp_....json' });
+  modal('Add captures', h('div', null,
+    h('label', { class: 'check' }, rec, h('span', null, h('b', { text: 'The recorder\'s capture folder on this PC' }), h('div', { class: 'hint', text: 'Every day file Sera recorded (sdis_capture\\sdis_*.jsonl). Files already taken in are skipped unless they changed.' }))),
+    h('div', { class: 'field' }, h('label', { text: 'Other files or folders, one per line (reads_*.jsonl, comp_*.json, capture_*.json)' }), ta),
+    h('label', { class: 'check' }, chain, h('span', null, 'Build the changed links when done')),
+    h('label', { class: 'check' }, force, h('span', null, 'Read unchanged files again'))),
+    [{ t: 'Cancel' }, { t: 'Add', cls: 'primary', fn: async () => {
+      const paths = ta.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const j = await guarded(() => api('/api/ingest', { paths, recorder: rec.checked, force: force.checked }));
+      if (!j) return false;
+      S.chainBuild = chain.checked; watchJob(j);
+    } }]);
+}
+function settingsDialog() {
+  const s = S.sum, sac = h('input', { type: 'checkbox', checked: s.settings.sessions_are_clients });
+  modal('Settings', h('div', null,
+    h('label', { class: 'check' }, sac, h('span', null, h('b', { text: 'Count every session as a different client' }), h('div', { class: 'hint', text: 'A text becomes a plain label only when two different clients show it the same. Sessions that never show a PAN or GSTIN are unknown clients and never make labels — tick this only when you know your captures are of different clients. Changing it marks every link for a rebuild.' }))),
+    h('dl', { class: 'kv', style: { marginTop: '14px' } }, h('dt', { text: 'Catalog folder' }), h('dd', { class: 'mono', text: s.folder }),
+      h('dt', { text: 'Structure' }), h('dd', { text: 'catalog.db — portals, links, maxPages, fields. No client values.' }),
+      h('dt', { text: 'Client data' }), h('dd', { text: 'catalog_local.db — ' + plural(s.local_captures, 'comp page') + ' and the page texts. This PC only. Delete with: catalog.py purge-local' }))),
+    [{ t: 'Cancel' }, { t: 'Save', cls: 'primary', fn: async () => {
+      if (sac.checked === s.settings.sessions_are_clients) return;
+      const r = await guarded(() => api('/api/settings', { sessions_are_clients: sac.checked }), r => r.stale + ' link(s) need a rebuild');
+      if (r) { await loadSummary(); render(); }
+    } }]);
+}
+
+// ------------------------------------------------------------ wiring
+$('btnAdd').onclick = addDialog;
+$('btnSet').onclick = settingsDialog;
+$('btnMask').onclick = toggleMask;
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || S.r.solo || S.r.v !== 'link' || !S.data || (S.job && S.job.running)) return;
+  try { const cur = S.cur; await loadLink(S.r.id); if (S.data.page && cur < S.data.page.variants.length) S.cur = cur; await loadSummary(); render(); } catch (e) { /* keep what is shown */ }
+});
+$('btnBuild').onclick = () => startBuild();
+$('brand').onclick = () => go('#/');
+$('q').oninput = e => { S.q = e.target.value; renderChrome(); if (S.r.v !== 'link') render(); };
+window.addEventListener('hashchange', route);
+let rz = null; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (S.r.v === 'link' && S.r.tab === 'page' && S.data && S.data.page) draw(); }, 120); });
+document.addEventListener('keydown', e => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if (e.key === 'Escape') { if ($('modal').classList.contains('on')) { $('modal').classList.remove('on'); $('modal').innerHTML = ''; } else if (typing) document.activeElement.blur(); return; }
+  if (typing) return;
+  if (e.key === '/' && !S.r.solo) { e.preventDefault(); $('q').focus(); }
+  if (S.r.v === 'link' && S.r.tab === 'page' && S.sel && e.key === 'ArrowUp' && S.sel.p) { e.preventDefault(); select(node(S.sel.p), true); }
+});
+(async function start() {
+  try { await loadSummary(); } catch (e) { $('main').append(h('div', { class: 'empty' }, h('h2', { text: 'Cannot reach the catalog' }), h('p', { text: e.message }))); return; }
+  try { const j = await api('/api/job'); if (j.running) watchJob(j); } catch (e) { /* none */ }
+  route();
+})();
+</script>
+</body>
+</html>
