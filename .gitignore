@@ -139,3 +139,11 @@ tmp_pytest/
 logs/sgt-never-miss/
 .os-assist.lock
 logs/os-assist/
+
+# Local-only folders (snapshots, sync markers, build output) — git history covers old versions
+.restore_points/
+.stfolder/
+.stfolder
+artifacts/
+.claude/worktrees/
+logs/
