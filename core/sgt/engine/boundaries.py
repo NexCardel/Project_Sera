@@ -148,6 +148,7 @@ class Boundaries:
         if self._state_dirty:
             self._save_state()              # the last change before a still page must not wait for the next one
         self._apply_demotion_answers()
+        self._apply_sdis2_results()
         self._end_idle(now)
         self._daily_health_check()
         self._prune_closed(now)

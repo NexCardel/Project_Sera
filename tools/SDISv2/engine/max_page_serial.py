@@ -114,6 +114,7 @@ class SerialCapture(mpg.Capture):
         self.new_of = {i: n for n, i in enumerate(keep_idx)}
         self.fl: List[Dict[str, Any]] = []
         ox, oy = side.origin
+        away = mpg.away_from_fullest(side.fl, keep_idx)
         for i in keep_idx:
             e = side.fl[i]
             r = side.rect(i)
@@ -121,7 +122,8 @@ class SerialCapture(mpg.Capture):
             self.fl.append({"key": path_of(e["key"]), "text": mpg.text_hash(e["text"]), "plain": e["text"],
                             "parent": self.new_of.get(p, -1) if p >= 0 else -1, "type": e["type"],
                             "node": {"rect": [r[0] - ox, r[1] - oy, r[2], r[3]] if r else None,
-                                     "ctype": (e.get("node") or {}).get("ctype")},
+                                     "ctype": (e.get("node") or {}).get("ctype"),
+                                     "away": i in away},
                             "vt": element_type(e) if e["text"] else "",
                             "card": dict(self.cards[i]) if i in self.cards else None, "src": i})
         self.card_of: Dict[int, int] = {}

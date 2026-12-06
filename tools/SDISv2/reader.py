@@ -224,15 +224,17 @@ class FieldReader:
              client: Optional[Dict[str, Any]] = None, portal: str = "", session: str = "",
              browser: str = "") -> Dict[str, Any]:
         """Read the fields of `link` from one raw read (or several of one visit). Returns
-        {link, variant, why, values, absent, notes, mcl, rows, ms}; variant None = nothing was read
-        (no published fields for the link, or the page fits no variant)."""
+        {link, variant, why, values, absent, notes, mcl, rows, ms, untargeted}; variant None = nothing was
+        read (no published fields for the link, or the page fits no variant). untargeted: the names of the
+        fields that feed no tracker field, MCL column or dataset (SGT keeps their values as the session's
+        Others, core/sgt/engine/sdis2_rows.py)."""
         t0 = time.perf_counter()
         with self._lock:
             doc = self._docs.get(link)
         st = self.stats.setdefault(link, {"reads": 0, "read": 0, "no_variant": 0, "values": 0, "failed": 0})
         st["reads"] += 1
         empty = {"link": link, "variant": None, "values": {}, "absent": [], "notes": {}, "mcl": {}, "rows": [],
-                 "evidence": {}, "datasets": []}
+                 "evidence": {}, "datasets": [], "untargeted": []}
         if not doc or not doc.get("fields"):
             return dict(empty, why="no published fields for this link", ms=0.0)
         reads = [reads] if isinstance(reads, dict) else list(reads or [])
@@ -268,7 +270,8 @@ class FieldReader:
                   "" if res["variant"] is not None else "fits no variant")
         return {"link": link, "variant": res["variant"], "why": res.get("why", ""), "values": res["values"],
                 "absent": res["absent"], "notes": res.get("notes", {}), "mcl": out["mcl"], "rows": out["rows"],
-                "evidence": out.get("evidence", {}), "datasets": joined, "ms": ms}
+                "evidence": out.get("evidence", {}), "datasets": joined, "ms": ms,
+                "untargeted": untargeted(doc["fields"])}
 
     @staticmethod
     def _rekey(row: Dict[str, Any], portal: str) -> str:
@@ -294,6 +297,13 @@ class FieldReader:
                 f.write(json.dumps(rec, sort_keys=True) + "\n")
         except OSError:
             pass
+
+
+def untargeted(fields: Iterable[Dict[str, Any]]) -> List[str]:
+    """The fields that write nowhere: no tracker field, no MCL column, no dataset, and not evidence (an evidence
+    field's rules write tracker values)."""
+    return sorted(f["name"] for f in fields if f.get("name") and not (
+        f.get("tracker") or f.get("mcl") or f.get("datasets") or f.get("kind") == "evidence"))
 
 
 def values_for_sgt(result: Dict[str, Any]) -> Dict[str, str]:

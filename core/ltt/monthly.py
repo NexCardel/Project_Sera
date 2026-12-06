@@ -526,6 +526,19 @@ def ensure_workbook(xlsx, month: date, forms, excel: bool = True) -> Path:
 
 _export_lock = threading.Lock()
 
+# The background refreshes (after a capture, after a sync) write the sheet only once the user has
+# opened it this session ("Open LTT sheet"). Until then nothing LTT-related runs on its own.
+_armed = threading.Event()
+
+
+def arm() -> None:
+    """Lets the background refreshes write the sheet for the rest of this session."""
+    _armed.set()
+
+
+def is_armed() -> bool:
+    return _armed.is_set()
+
 
 def export_month(db, app_dir=None, today: date | None = None, create: bool = False,
                  excel: bool = True) -> Path | None:
@@ -534,6 +547,8 @@ def export_month(db, app_dir=None, today: date | None = None, create: bool = Fal
     on problems; without it nothing is written until the office has switched the sheet on."""
     today = today or date.today()
     app_dir = Path(app_dir or db.app_dir)
+    if create:
+        _armed.set()                   # the user opened the sheet: keep it fresh for this session
     if not create and not (app_dir / FOLDER).is_dir():
         return None
     with _export_lock:                 # the capture timer and the menu never build the same files at once
@@ -567,15 +582,16 @@ MAX_RETRIES = 6                    # ... about two minutes in all; the next capt
 
 def schedule_export(db, delay: float = 10.0, retry_after: float | None = None, _attempt: int = 0):
     """Rewrites this month's workbook `delay` seconds after the last capture (bursts collapse into
-    one write). Does nothing until the LTT folder exists. Never raises - a background refresh must
+    one write). Does nothing until the user has opened the sheet this session and the LTT folder
+    exists. Never raises - a background refresh must
     not disturb the app. A CSV that Excel still holds open is tried again every `retry_after`
     seconds (RETRY_AFTER) up to MAX_RETRIES times, so a status that changed just before the file
     was locked does not wait for some later capture. Returns the timer (None if nothing was set up)."""
     global _timer
     try:
-        if not (Path(db.app_dir) / FOLDER).is_dir():
+        if not _armed.is_set() or not (Path(db.app_dir) / FOLDER).is_dir():
             return None
-        wait = RETRY_AFTER if retry_after is None else retry_after
+        wait =RETRY_AFTER if retry_after is None else retry_after
 
         def run():
             try:
@@ -639,13 +655,14 @@ def refresh_after_sync(db, delay: float = 5.0, on_done=None):
     sync. The tracker's client containers are a LOCAL cache rebuilt from tracker_dump, and sync
     writes tracker_dump directly, so the LTT would keep reading the old status until something
     rebuilt them. `delay` seconds after the last such batch (bursts collapse into one run) this
-    rebuilds the containers, rewrites the sheet, then calls `on_done` (the app refreshes its
-    windows then, with the rebuilt data). Never raises. Returns the timer."""
+    rebuilds the containers, rewrites the sheet (only once the user has opened it this session),
+    then calls `on_done` (the app refreshes its windows then, with the rebuilt data). Never raises.
+    Returns the timer."""
     global _sync_timer
 
     def run():
         result = rebuild_containers(db)
-        if result is None or result.get("rows"):
+        if _armed.is_set() and (result is None or result.get("rows")):
             try:
                 export_month(db)
                 if _busy.is_set():

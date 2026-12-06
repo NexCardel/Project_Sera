@@ -687,6 +687,7 @@ def export_drs(db, app_dir=None, today: date | None = None, force_rebuild: bool 
     """
     today = today or date.today()
     app_dir = Path(app_dir or db.app_dir)
+    _armed.set()                       # the user asked for DRS: keep it fresh for this session
     month = month_start(today)
     xlsx = drs_workbook_path(app_dir, month)
     xlsx.parent.mkdir(parents=True, exist_ok=True)
@@ -742,13 +743,28 @@ def export_drs(db, app_dir=None, today: date | None = None, force_rebuild: bool 
 _timer = None
 _timer_lock = threading.Lock()
 
+# The background refresh (after a capture, after a sync) runs only once the user has built or
+# opened the DRS workbook this session (DRS System dialog). Until then DRS does nothing on its own.
+_armed = threading.Event()
+
+
+def arm() -> None:
+    """Lets the background refresh rebuild the DRS workbook for the rest of this session."""
+    _armed.set()
+
+
+def is_armed() -> bool:
+    return _armed.is_set()
+
 
 def schedule_drs_export(db, delay: float = 3.0):
     """Event-driven debounced export trigger.
-    Refreshes ONLY when called upon new capture or sync arrival.
-    Does NOT poll on fixed intervals.
+    Refreshes ONLY when called upon new capture or sync arrival, and only once the user has
+    used DRS this session. Does NOT poll on fixed intervals. Returns the timer (None if skipped).
     """
     global _timer
+    if not _armed.is_set():
+        return None
     try:
         def run():
             try:

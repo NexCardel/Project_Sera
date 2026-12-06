@@ -89,7 +89,7 @@ def test_disabled_offer_is_a_no_op(tmp_path):
 def test_offer_runs_on_its_thread(tmp_path):
     import threading
     done = threading.Event()
-    tap = _tap(tmp_path, _docs(), record=False)
+    tap = _tap(tmp_path, _docs())     # recording on: with it off and no reader, offer() skips the page
     real = tap.take
 
     def take(*a, **k):

@@ -462,6 +462,17 @@ class SchemaMixin:
                 );
             """)
             self._ensure_column(conn, "sdis_fields", "mcl_gid", "TEXT")
+            # SDISv2 Part D: the published maxPages and fields, one row per link (structure only)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS sdis2_published (
+                    link TEXT PRIMARY KEY,
+                    portal TEXT NOT NULL DEFAULT '',
+                    doc TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    published_at TEXT NOT NULL,
+                    deleted INTEGER NOT NULL DEFAULT 0
+                );
+            """)
 
             # Sera Insights Part A: when each return first reached each status rank (append-only,
             # replicated). Written by insert_tracker_dump on a rank-up only (sera_db/insights.py).

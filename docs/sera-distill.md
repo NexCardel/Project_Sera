@@ -1,5 +1,13 @@
 # 9. Sera Distill (SDIS)
 
+> **Retired from the app 2026-12-06.** The Distill dialog, the miner (`--sdis-mine`,
+> `mine_process.py`, `miner_client.py`) and spec drafting are gone; SDISv2
+> ([blueprint](Blueprint/sdis-v2-production-blueprint.md)) picks fields instead. Still in use: the
+> containers (Tracker dump → Tools → SDIS containers…), the `sdis_fields` specs already registered
+> (written to `sdis_fields.json` by `core/sdis/register.py`), and the shared helpers (`keys`, `config`,
+> `recorder`, `excavator` / `transfer`, `identity`, `labels`, `tables`, `portals`, the ARN fixer). The
+> mining modules stay only for `tools/pre_dev/class_diff`. The text below describes v1 as it was.
+
 Sera Distill learns which values on a portal page are **data** (they differ per client) and which
 are **template** (labels, menus, notices), by comparing the same page across many clients. The
 admin then names and registers the datapoints worth keeping, and **SGT starts capturing them on

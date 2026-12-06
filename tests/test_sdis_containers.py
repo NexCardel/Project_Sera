@@ -284,50 +284,18 @@ def test_remove_field_clears_its_marks_and_examples():
     assert _c(d)["period_field"] is None and _c(d)["examples"] == []
 
 
-# ── the library, registration and the two files ──────────────────────────────
-
-def _datapoint(label="Registration Number:"):
-    dp = {"key": (label.lower(), "code"), "label": label, "value_type": "code", "nodes": [(0, 7)]}
-    mem = {"nodes": {7: {"clients": {
-        "client 1": {"texts": ["QX40417"], "sure": True},
-        "client 2": {"texts": ["ZK13358"], "sure": True},
-    }}}}
-    return dp, [mem]
-
-
-def test_one_field_on_two_pages_is_two_specs_and_rename_reaches_both(tmp_path, paths):
-    db = _db(tmp_path)
-    dp, mems = _datapoint()
-    a = register.register_field(db, dp, mems, "GST Portal", created_by="tester", base_paths=BASE)
-    b = register.register_field(db, dp, mems, "Income Tax", field=a["field"], base_paths=BASE)
-    again = register.register_field(db, dp, mems, "Income Tax", field=a["field"], base_paths=BASE)
-    assert a["mcl_gid"] == b["mcl_gid"] == again["mcl_gid"] and again["name"] == b["name"]
-    assert (a["name"], b["name"]) == ("sdis.registration_number", "sdis.registration_number.2")
-    lib = db.list_sdis_mcl()
-    assert len(lib) == 1 and lib[0]["name"] == "registration_number" and lib[0]["portal"] == "all"
-    specs = db.list_sdis_fields()
-    assert len(specs) == 2 and {s["mcl_gid"] for s in specs} == {a["mcl_gid"]}
-    reg = sgt_specs.load_registry(BASE + [paths[0]])
-    assert {reg.by_name()[s["name"]].field for s in specs} == {"registration_number"}
-    assert not [e for e in reg.errors if "sdis." in e]
-    before = paths[0].read_text(encoding="utf-8")
-    assert db.rename_sdis_mcl(a["mcl_gid"], "Reg. no. (fictional)")
-    assert db.list_sdis_mcl()[0]["label"] == "Reg. no. (fictional)"
-    assert {s["label"] for s in db.list_sdis_fields()} == {"Reg. no. (fictional)"}
-    notes = [s["note"] for s in json.loads(paths[0].read_text(encoding="utf-8"))["profile"]]
-    assert notes == ["Reg. no. (fictional)"] * 2
-    strip = lambda t: [{k: v for k, v in s.items() if k != "note"} for s in json.loads(t)["profile"]]
-    assert strip(paths[0].read_text(encoding="utf-8")) == strip(before)
-    with pytest.raises(register.NotRegistrable):
-        register.register_field(db, dp, mems, "GST Portal", field="no_such_field", base_paths=BASE)
-
+# ── the library and the two files ──────────────────────────────
 
 def test_moving_a_field_between_containers_leaves_the_fields_file_byte_identical(tmp_path, paths):
     db = _db(tmp_path)
     _library(db)
-    dp, mems = _datapoint()
     db.add_sdis_mcl("refund_amount", "Refund amount", "amount", "dataset")
-    reg = register.register_field(db, dp, mems, "GST Portal", base_paths=BASE)
+    reg = {"field": "registration_number"}
+    mcl = db.add_sdis_mcl(reg["field"], "Registration Number", "code", "profile", "GST Portal")
+    spec = {"field": reg["field"], "labels": ["Registration Number"], "within": 2,
+            "pattern": r"(?<![A-Za-z0-9])([A-Za-z]{2}\d{5})(?![A-Za-z0-9])", "confidence": 70, "portals": ["GST Portal"],
+            "name": "sdis.registration_number"}
+    db.add_sdis_field(spec["name"], "GST Portal", "profile", spec, "Registration Number", "tester", mcl)
     known = {"fields": FIELDS + ["refund_amount", reg["field"]], "portals": PORTALS}
     doc = config.add_container(_doc(), "Refund application", "GST Portal", ["refund_amount"], **known)
     doc = config.add_field(doc, ("profile", "GST Portal"), reg["field"], **known)

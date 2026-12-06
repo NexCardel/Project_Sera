@@ -15,7 +15,7 @@ from core.sgt.containers import Carrier, Instance
 from core.sgt.specs.toolbox import SUBMIT_LEVELS
 from core.vsdc.vsdc_alerts import device_name
 from .policy import CAPTURE_METHOD, CLIENT_KEYS, IDENTITY_PROBLEM, MODE_LIVE
-from .session import Session, Slot
+from .session import Session, Slot, V2Row
 
 
 class Rows:
@@ -71,7 +71,7 @@ class Rows:
     def _queue(self, s: Session, slot: Slot) -> None:
         """Hands a dataset to the tracker - unless it breaks a dataset rule: then it is held,
         with the reason, and written the next time it is queued and passes."""
-        if isinstance(slot, (Instance, Carrier)):
+        if isinstance(slot, (Instance, Carrier, V2Row)):
             # SDIS rows: the built-in dataset_rules are about SGT's own GST/ITR datasets.
             self._outbox[id(slot)] = (s, slot)
             self._outbox.move_to_end(id(slot))
@@ -113,6 +113,9 @@ class Rows:
         carrier = s.sdis.carrier
         if carrier is not None and (every or carrier.sent_key is not None):
             self._queue(s, carrier)
+        for row in s.sdis2.values():
+            if every or row.sent_key is not None:
+                self._queue(s, row)
 
     def pending(self) -> int:
         return len(self._outbox)
@@ -172,6 +175,8 @@ class Rows:
         return {k: s.profile[k]["value"] for k in CLIENT_KEYS if k in s.profile}
 
     def _tracker_payload(self, s: Session, slot: Slot) -> Dict[str, Any]:
+        if isinstance(slot, V2Row):
+            return self._sdis2_payload(s, slot)
         if isinstance(slot, (Instance, Carrier)):
             return self._sdis_payload(s, slot)
         v = dict(slot.values)

@@ -210,6 +210,14 @@ sdis_config = _register(TableSpec(
           "<Sera data>/sdis_containers.json.",
 ))
 
+sdis2_published = _register(TableSpec(
+    "sdis2_published", RAW_DB, LWW, row_key=("link",),
+    notes="SDISv2 Part D: one row per page link the admin PC published from the catalog: the link's "
+          "serial maxPage (structure only, no client value) and its fields (tools/SDISv2/published.py). "
+          "Every PC writes the live rows to <SDISv2 data>/sdis2_published.json, which the field reader "
+          "loads. A withdrawn link is an UPDATE of deleted, never a DELETE.",
+))
+
 filing_events = _register(TableSpec(
     "filing_events", RAW_DB, APPEND, row_key=("gid",),
     fk={"client_id": "clients"},

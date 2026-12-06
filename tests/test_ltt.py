@@ -1,6 +1,8 @@
 from datetime import date, datetime
 from pathlib import Path
 
+import pytest
+
 from core.ltt import feed, rules
 from core.ltt.engine import LTTEngine, parse_date, parse_gap
 from core.sgt.specs.toolbox import SUBMIT_LEVELS
@@ -488,6 +490,38 @@ def _wait(timer):
         timer.join(15)
 
 
+@pytest.fixture
+def armed(monkeypatch):
+    """The user has opened the LTT sheet this session, so background refreshes write it."""
+    import threading
+    ev = threading.Event()
+    ev.set()
+    monkeypatch.setattr(monthly, "_armed", ev)
+
+
+@pytest.fixture
+def not_armed(monkeypatch):
+    import threading
+    monkeypatch.setattr(monthly, "_armed", threading.Event())
+
+
+def test_nothing_writes_the_sheet_before_the_user_opens_it(tmp_path, monkeypatch, not_armed):
+    db = _real_db(tmp_path)
+    _filing(db, "Draft")
+    (tmp_path / monthly.FOLDER).mkdir()
+    calls = []
+    monkeypatch.setattr(monthly, "export_month", lambda *a, **k: calls.append(1))
+    assert monthly.schedule_export(db, delay=0) is None
+    _wait(monthly.refresh_after_sync(db, delay=0))
+    assert calls == []
+
+
+def test_opening_the_sheet_arms_the_background_refresh(tmp_path, monkeypatch, not_armed):
+    monkeypatch.setattr(monthly, "_export_month", lambda *a, **k: None)
+    monthly.export_month(None, tmp_path, create=True)
+    assert monthly.is_armed()
+
+
 def test_a_status_changed_on_another_pc_reaches_the_sheet(tmp_path):
     """Sync writes tracker_dump directly; the containers the sheet reads are a local cache built
     from it. Without a rebuild the sheet keeps the old status."""
@@ -502,7 +536,7 @@ def test_a_status_changed_on_another_pc_reaches_the_sheet(tmp_path):
     assert _sheet(db) == [("GSTR-1", "Submitted & Verified", "AA190926191296I")]
 
 
-def test_a_filing_from_another_pc_reaches_the_csv_and_the_windows_are_told_after(tmp_path, monkeypatch):
+def test_a_filing_from_another_pc_reaches_the_csv_and_the_windows_are_told_after(tmp_path, monkeypatch, armed):
     import csv
     db = _real_db(tmp_path)
     _filing(db, "Draft")
@@ -532,7 +566,7 @@ def test_a_burst_of_sync_batches_makes_one_refresh(tmp_path, monkeypatch):
     assert len(runs) == 1
 
 
-def test_a_csv_held_open_by_excel_is_tried_again(tmp_path, monkeypatch):
+def test_a_csv_held_open_by_excel_is_tried_again(tmp_path, monkeypatch, armed):
     """The CSV was locked past the 6 s of _replace_file when the status changed: the export used
     to give up until some later capture. It retries."""
     import time
@@ -556,7 +590,7 @@ def test_a_csv_held_open_by_excel_is_tried_again(tmp_path, monkeypatch):
     assert len(tries) == 3 and not monthly._busy.is_set()
 
 
-def test_a_csv_that_stays_locked_stops_retrying(tmp_path, monkeypatch):
+def test_a_csv_that_stays_locked_stops_retrying(tmp_path, monkeypatch, armed):
     import time
     db = _real_db(tmp_path)
     _filing(db, "Draft")

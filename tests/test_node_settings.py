@@ -153,15 +153,39 @@ def test_node_mode_opens_on_the_node_values_and_reset_clears_them(db, no_outside
     from ui.dialogs import unified_settings_dialog as usd
     db.set_settings_bulk({"window_mode": "fullscreen"})
     db.set_node_overrides(NODE_A, {"window_mode": "rectangular"})
-    dlg = usd.UnifiedSettingsDialog(db, actor="Admin", page="mcl", node={"device_id": NODE_A, "name": "DESK-A"})
+    dlg = usd.UnifiedSettingsDialog(db, actor="Admin", page="services", node={"device_id": NODE_A, "name": "DESK-A"})
     try:
-        assert dlg._stack.currentWidget() is dlg._page_widgets[usd._P_GENERAL]   # mcl is not a node page
+        assert dlg._stack.currentWidget() is dlg._page_widgets[usd._P_GENERAL]   # services is not a node page
         assert dlg.window_mode_combo.currentData() == "rectangular"
         from PySide6.QtWidgets import QMessageBox
         monkeypatch.setattr(usd.MessageBox, "question", lambda *a, **k: QMessageBox.Yes)
         dlg._on_reset_node()
         assert db.get_node_overrides(NODE_A) == {}
         assert dlg.window_mode_combo.currentData() == "fullscreen"
+    finally:
+        S.dispose(dlg)
+
+
+def test_node_mode_mcl_page_is_offered_and_its_ticks_save_office_wide(db, no_outside):
+    from PySide6.QtCore import Qt
+    from ui.components.kit import Banner
+    from ui.dialogs import unified_settings_dialog as usd
+    dlg = usd.UnifiedSettingsDialog(db, actor="Admin", page="mcl", node={"device_id": NODE_A, "name": "DESK-A"})
+    try:
+        page = dlg._page_widgets[usd._P_MCL]
+        assert dlg._stack.currentWidget() is page
+        assert any("Office-wide" in lbl.text() for b in page.findChildren(Banner)
+                   for lbl in b.findChildren(usd.QLabel))
+        t = dlg._mcl_list
+        item = t.item(0, 4)                               # Q (quick-copy) of the first column
+        cid = t.item(0, 0).data(Qt.UserRole)
+        want = item.checkState() != Qt.Checked
+        item.setCheckState(Qt.Checked if want else Qt.Unchecked)
+        dlg._on_save_settings()
+        col = next(c for c in db.get_mcl_columns() if c["id"] == cid)
+        assert bool(col.get("allow_quick_copy")) == want
+        assert db.get_node_overrides(NODE_A) == {}
+        assert dlg._dirty_count() == 0
     finally:
         S.dispose(dlg)
 

@@ -126,6 +126,8 @@ class Session:
     unread_tabs: Set[str] = field(default_factory=set)   # joined, not read yet (see _observe's clash)
     # SDIS dataset containers and Others values (core/sgt/containers.py, blueprint S.2/S.4)
     sdis: ContainerSession = field(default_factory=ContainerSession)
+    # SDISv2 dataset rows (sdis2_rows.py): row ref -> V2Row
+    sdis2: Dict[str, "V2Row"] = field(default_factory=dict)
     # How it was born, what happened to it and what named its client: goes on every row (sgt_evidence)
     ev: SessionEv = field(default_factory=SessionEv)
 
@@ -133,7 +135,32 @@ class Session:
     def has_content(self) -> bool:
         # A lone login-box user name (no client, no dataset) is not a session worth ending or setting aside.
         return bool(any(k != "username" for k in self.profile) or self.slots or self.draft.pieces
-                    or self.sdis.has_content)
+                    or self.sdis.has_content or self.sdis2)
+
+
+@dataclass
+class V2Row:
+    """One SDISv2 dataset row of a session (core/sgt/engine/sdis2_rows.py): a dataset's joined record, or
+    one card of it. `values` are its tracker targets (form, period_label, status, dataset.*, ...)."""
+    dataset: str                        # the dataset's key in the catalog
+    name: str = ""
+    values: Dict[str, str] = field(default_factory=dict)
+    fields: Dict[str, Any] = field(default_factory=dict)       # its member fields' values
+    links: List[str] = field(default_factory=list)              # the page links that fed it
+    page: str = ""                      # the link read last
+    sent_key: Optional[str] = None      # the tracker dataset_key it was last written under
+    ev: Dict[str, Any] = field(default_factory=dict)
+
+    def to_json(self) -> Dict[str, Any]:
+        return {"dataset": self.dataset, "name": self.name, "values": dict(self.values), "fields": dict(self.fields),
+                "links": list(self.links), "page": self.page, "sent_key": self.sent_key}
+
+    @classmethod
+    def from_json(cls, raw: Dict[str, Any]) -> "V2Row":
+        return cls(dataset=str(raw.get("dataset") or ""), name=str(raw.get("name") or ""),
+                   values={k: str(v) for k, v in (raw.get("values") or {}).items()},
+                   fields=dict(raw.get("fields") or {}), links=list(raw.get("links") or []),
+                   page=str(raw.get("page") or ""), sent_key=raw.get("sent_key"))
 
 
 def absorbs_after(reason: str) -> bool:
@@ -181,6 +208,7 @@ def session_to_json(s: Session) -> Dict[str, Any]:
         "draft_slot": s.slots.index(s.draft.slot) if s.draft.slot in s.slots else None,
         "draft_claims": list(s.draft.claims),
         "sdis": s.sdis.to_json(),
+        "sdis2": {ref: r.to_json() for ref, r in s.sdis2.items()},
     }
 
 
@@ -207,4 +235,5 @@ def session_from_json(raw: Dict[str, Any]) -> Session:
     if isinstance(idx, int) and 0 <= idx < len(s.slots):
         s.draft.slot = s.slots[idx]
     s.sdis = ContainerSession.from_json(raw.get("sdis"))
+    s.sdis2 = {str(ref): V2Row.from_json(r) for ref, r in (raw.get("sdis2") or {}).items() if isinstance(r, dict)}
     return s

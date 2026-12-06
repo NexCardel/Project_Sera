@@ -86,7 +86,7 @@ def test_the_next_open_builds_and_fills_a_fresh_page(app):
 
 def test_a_dialog_still_open_keeps_the_page_until_it_closes(app):
     win = _open_tracker(app)
-    dlg = QDialog(win)                         # e.g. Sera Distill, which is non-modal
+    dlg = QDialog(win)                         # e.g. a non-modal dialog
     dlg.show()
     APP.processEvents()
     _leave(app)

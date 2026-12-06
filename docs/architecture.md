@@ -68,12 +68,11 @@ archive/                                    frozen old copies (not used by the a
 | `Amas_Sera.exe` (or `python main.py`) | user / logon task | The app: Qt UI, databases, sync, login assistance, SGT engine. |
 | `SeraCaptureWorker.exe` | the app (`core/capture/cs_worker.py`) | Every UI Automation read of the browser for SGT and the SDIS recorder. Talks JSON frames over stdin/stdout. Restarted by a supervisor if it stops beating. |
 | `Amas_Sera.exe --capture-worker` | the app, when `capture_worker = process` | The same worker in Python (pickle frames). |
-| `Amas_Sera.exe --sdis-mine …` | Distill dialog → Find datapoints | SDIS mining, admin PC only. |
 | `sera_update_agent.ps1` | SYSTEM scheduled task `\Amas Sera\Updater` | Downloads, verifies and installs updates. |
 
 ## Start-up sequence (`SeraApp.__init__`)
 
-1. **Before Qt:** `--sdis-mine` / `--capture-worker` dispatch; `OPENBLAS_NUM_THREADS=1`; icon fonts
+1. **Before Qt:** `--sdis2-catalog` / `--sdis2-serve` / `--capture-worker` dispatch; `OPENBLAS_NUM_THREADS=1`; icon fonts
    limited to Material Design Icons; per-PC UI scale chosen (must precede `QApplication`).
 2. Copy the extension folders to a stable place (`ensure_permanent_extension`).
 3. Create `QApplication`; bind the **WebSocket bridge** (port 48765–48768) at once so a waiting

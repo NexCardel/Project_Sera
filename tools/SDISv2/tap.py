@@ -111,7 +111,9 @@ class SdisV2Tap:
         try:
             if not self.enabled:
                 return
-            job = (hwnd, session, portal, url, title, self._caption(hwnd))
+            if not self.record and not self._wanted(url):
+                return                                          # nothing to record or read: no UIA read either
+            job =(hwnd, session, portal, url, title, self._caption(hwnd))
             with self._cond:
                 self.stats["offered"] += 1
                 if self._slot is not None:
@@ -122,6 +124,13 @@ class SdisV2Tap:
                 self._cond.notify()
         except Exception:                                       # noqa: BLE001
             pass
+
+    def _wanted(self, url: str) -> bool:
+        """With recording off, a page is only worth a read when its link has published fields."""
+        if not (self.read_fields and self.reader is not None and url):
+            return False
+        self.reader.reload()
+        return self.reader.wants(page_link(url))
 
     def _caption(self, hwnd: int) -> str:
         try:

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 from ui.components.kit import LabelledAction, MessageBox
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT_OF_OVERHAUL = {"sdis_dialog.py", "sdis_containers_dialog.py"}
+OUT_OF_OVERHAUL = {"sdis_containers_dialog.py"}
 SCREEN_FILES = sorted(p for d in ("ui/windows", "ui/dialogs", "ui/shell") for p in (ROOT / d).glob("*.py")
                       if p.name not in OUT_OF_OVERHAUL and p.name != "__init__.py")
 HEX = re.compile(r"#[0-9A-Fa-f]{6}\b|#[0-9A-Fa-f]{3}\b|rgba?\(")

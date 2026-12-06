@@ -465,7 +465,35 @@ def test_existing_workbook_rebuilds_when_a_new_form_appears(tmp_path):
     assert "ITR-1" in wb.sheetnames
 
 
-def test_scheduled_export_debounce():
+def test_scheduled_export_waits_for_the_user(monkeypatch):
+    """Nothing DRS-related runs in the background until the user has used DRS this session."""
+    import threading
+    monkeypatch.setattr(export, "_armed", threading.Event())
+    ran = []
+    monkeypatch.setattr(export, "export_drs", lambda *a, **k: ran.append(1))
+    db = DummyDB()
+    db.app_dir = Path(".")
+    assert export.schedule_drs_export(db, delay=0) is None
+    assert ran == []
+    export.arm()
+    t = export.schedule_drs_export(db, delay=0)
+    t.join(5)
+    assert ran == [1]
+
+
+def test_export_drs_arms_the_background_refresh(tmp_path, monkeypatch):
+    import threading
+    monkeypatch.setattr(export, "_armed", threading.Event())
+    db = DummyDB()
+    db.app_dir = tmp_path
+    export.export_drs(db, app_dir=tmp_path, today=date(2026, 10, 22), excel=False)
+    assert export.is_armed()
+
+
+def test_scheduled_export_debounce(monkeypatch):
+    import threading
+    monkeypatch.setattr(export, "_armed", threading.Event())
+    export.arm()
     db = DummyDB()
     db.app_dir = Path(".")
     t1 = export.schedule_drs_export(db, delay=0.1)

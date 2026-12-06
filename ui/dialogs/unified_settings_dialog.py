@@ -92,7 +92,9 @@ _SETTINGS_PAGES = {_P_GENERAL, _P_ACTIONS, _P_SCC, _P_MAIN_VIS, _P_QC, _P_ADMIN_
 
 # Node mode (Sera Sync -> Settings, the admin PC editing one workstation): the pages that hold
 # per-node settings, and the control of each per-node key (sera_db.node_settings.NODE_KEYS).
-_NODE_PAGES = (_P_GENERAL, _P_ACTIONS, _P_SCA, _P_TRACKER)
+# The Master Column List is office-wide (one schema for every PC); it is offered here too, with a
+# banner saying so, and edits / M·Q·A ticks made on it apply to the whole office.
+_NODE_PAGES = (_P_GENERAL, _P_ACTIONS, _P_SCA, _P_TRACKER, _P_MCL)
 _NODE_KEY_CONTROLS = {
     "theme": "theme_combo", "window_mode": "window_mode_combo", "mask_mode": "mask_mode_combo",
     "mask_reveal_count": "reveal_count_spin", "clipboard_clear_seconds": "clipboard_spin",
@@ -1231,6 +1233,10 @@ class UnifiedSettingsDialog(QDialog):
         lay.setContentsMargins(TOKENS["s_5"], TOKENS["s_3"], TOKENS["s_5"], TOKENS["s_5"])
         lay.setSpacing(TOKENS["s_3"])
         lay.addWidget(header)
+        if self._node is not None:
+            lay.addWidget(Banner(
+                "Office-wide: the column list and its M · Q · A ticks are the same on every PC. "
+                f"Changes made here apply to all workstations, not only {self._node_name()}.", tone="w"))
         lay.addWidget(bar)
         lay.addWidget(table_card, 1)
 
@@ -1361,11 +1367,12 @@ class UnifiedSettingsDialog(QDialog):
         self.sdis_record_check = Switch()
         self.sdis_record_check.setAccessibleName("Record pages for Sera Distill (SDIS)")
         sgt.add_row(SettingRow("Record pages for Sera Distill (SDIS)",
-            "While SGT is on, also keeps the full structure of each changed portal page on this PC "
-            "(sdis_capture folder, at most 500 MB - the oldest go first) so Sera Distill can find the "
-            "datapoints of a page. Read after SGT's own read and dropped if it takes over 1.5 s, so SGT "
-            "captures exactly as before. The pages contain client details; they leave this PC only for "
-            "the admin PC.", self.sdis_record_check))
+            "While SGT is on, also keeps every read of a changed portal page on this PC, stored as what "
+            "changed since the last read (sdis_capture folder, at most 500 MB - the oldest go first), so the "
+            "SDIS v2 catalog can learn each page. Read after SGT's own read and dropped if it takes over "
+            "1.5 s, so SGT captures exactly as before. Fields published from the catalog are read either "
+            "way. The pages contain client details; they leave this PC only for the admin PC.",
+            self.sdis_record_check))
         self.vsdc_hud_check = Switch()
         self.vsdc_hud_check.setAccessibleName("Show HUD pill")
         sgt.add_row(SettingRow("Show HUD pill",
@@ -1933,7 +1940,8 @@ class UnifiedSettingsDialog(QDialog):
                         self.db.set_setting(k, v)
 
             # A flag set is written when its page was opened (as before) or a Shows-on tick changed it.
-            for (key, field, _default), boxes, write in ([] if node_mode else zip(
+            # The flags are office-wide, also in node mode (the MCL page there says so).
+            for (key, field, _default), boxes, write in (zip(
                     _FLAGS, (self.vis_cbs, self.qc_cbs, self.admin_vis_cbs),
                     (self.db.bulk_update_mcl_visibility, self.db.bulk_update_mcl_quick_copy,
                      self.db.bulk_update_mcl_admin_visibility))):

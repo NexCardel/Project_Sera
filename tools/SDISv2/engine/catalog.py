@@ -23,8 +23,9 @@ into the link's stored maxPage (it grows with every capture that shows something
 then into the link's node LEDGER (ledger.py: per node - seen, clients, distinct texts, shapes, position, up
 to 10 example values), and only then may the oldest full capture be EVICTED (its comp page deleted, its
 captures row kept with evicted_at). So storage follows the page's size, not how often it is captured.
-A capture is folded once, when it is SETTLED: its source file has not changed for SETTLE_S seconds (a
-recorder day file still being written waits). A rebuild from scratch is only possible while no capture
+A capture is folded once, when it is SETTLED: its session has had no new read on any page for SETTLE_S
+seconds (the visit is over), however much later sessions still write to the recorder's day file; a
+capture with no read times waits for its source file to be still that long (Catalog.settle). A rebuild from scratch is only possible while no capture
 of the link was evicted (`build --rebuild`).
 
 The pipeline:
@@ -115,6 +116,16 @@ Progress = Optional[Callable[[int, int, str], None]]
 
 def now() -> str:
     return datetime.now().isoformat(timespec="seconds")
+
+
+def _epoch(stamp: Optional[str]) -> Optional[float]:
+    """A local ISO time (a read's snapshot, now()) as epoch seconds, or None."""
+    if not stamp or not re.match(r"\d{4}-\d{2}-\d{2}T", str(stamp)):
+        return None
+    try:
+        return datetime.fromisoformat(str(stamp)).timestamp()
+    except ValueError:
+        return None
 
 
 def pack(obj: Any) -> bytes:
@@ -390,6 +401,24 @@ def _connect(path: Path, schema: Dict[int, str], version: int) -> sqlite3.Connec
     return db
 
 
+def restamp_away(mp: Dict[str, Any], caps: List[mps.SerialCapture]) -> int:
+    """A maxPage built before the "away" flag (max_page.away_from_fullest) gets it from the base capture of
+    each variant that is still on this PC: the base gave those nodes their boxes, so it gives their moment
+    too. A variant whose base capture was evicted keeps what it has. Returns the nodes now away."""
+    bases = {v["base"]: v for v in mp.get("variants") or []}
+    n = 0
+    for c in caps:
+        if c.label not in bases:
+            continue
+        v, nodes = mps.placed(mp, c)
+        if v is not bases[c.label]:
+            continue
+        for j, node in nodes.items():
+            mpg._seen_as(node, c.fl[j])
+            n += bool(node.get("away"))
+    return n
+
+
 class CatalogError(ValueError):
     """A request the catalog refuses (shown to the user as is)."""
 
@@ -493,8 +522,7 @@ class Catalog:
             src = str(p.resolve())
             with self.lock:
                 row = self.db.execute("SELECT id, size, mtime, error FROM sources WHERE path=?", (src,)).fetchone()
-            if row and not force and row["size"] == st.st_size and abs(row["mtime"] - st.st_mtime) < 1e-3 \
-                    and not row["error"]:
+            if row and not force and self._same_file(row, st) and not row["error"]:
                 rep["skipped"] += 1
                 continue
             try:
@@ -526,6 +554,31 @@ class Catalog:
         if progress:
             progress(len(files), len(files), "Done")
         return rep
+
+    @staticmethod
+    def _same_file(row: sqlite3.Row, st: os.stat_result) -> bool:
+        """The file is as it was when it was taken in (same size and time)."""
+        return row["size"] == st.st_size and abs(row["mtime"] - st.st_mtime) < 1e-3
+
+    def recorder_pending(self, folder: Optional[Path] = None) -> Dict[str, Any]:
+        """What the Refresh button would take in from the recorder's folder: its day files that are new or
+        have changed (grown) since they were ingested. A file that failed and has not changed since is not
+        counted: reading it again would only fail again."""
+        folder = Path(folder or recorder_dir())
+        if not folder.is_dir():
+            return {"folder": str(folder), "exists": False, "files": 0, "bytes": 0}
+        files, size = 0, 0
+        for p in source_files([folder]):
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            with self.lock:
+                row = self.db.execute("SELECT size, mtime FROM sources WHERE path=?", (str(p.resolve()),)).fetchone()
+            if row is None or not self._same_file(row, st):
+                files += 1
+                size += max(0, st.st_size - (row["size"] if row else 0))
+        return {"folder": str(folder), "exists": True, "files": files, "bytes": size}
 
     def _upsert_source(self, path: str, st: os.stat_result, n: int, error: Optional[str]) -> int:
         r = self.db.execute("SELECT id FROM sources WHERE path=?", (path,)).fetchone()
@@ -603,7 +656,8 @@ class Catalog:
         """Every capture of a link that still has its comp page here, as max_page_serial wants it."""
         sac = self.sessions_are_clients
         with self.lock:
-            rows = self.db.execute("SELECT c.*, s.path src_path, s.size src_size, s.mtime src_mtime FROM captures c "
+            rows = self.db.execute("SELECT c.*, s.path src_path, s.size src_size, s.mtime src_mtime, "
+                                   "s.ingested_at src_ingested FROM captures c "
                                    "LEFT JOIN sources s ON s.id=c.source_id WHERE c.link_id=? "
                                    "ORDER BY c.session", (lid,)).fetchall()
             recs = {r["capture_id"]: r["rec"] for r in self.local.execute(
@@ -618,18 +672,61 @@ class Catalog:
             out.append((r, mps.SerialCapture(rec, r["session"], sac)))
         return out
 
-    def settled(self, r: sqlite3.Row) -> bool:
-        """A capture may fold once its source file has been still for settle_s seconds and is what was ingested
-        (a recorder day file still being written, or grown since, waits: its session may still grow)."""
+    def settle(self, r: sqlite3.Row, session_last: Optional[str] = None) -> Dict[str, Any]:
+        """May this capture fold yet? {"ready": bool, "at": epoch it may (or None), "refresh": the file grew
+        since it was ingested, so a Refresh comes first}.
+
+        By its SESSION (2026-12-06): once the session's last read on any page (session_last) is settle_s old,
+        the visit is over and its capture folds - however much the recorder's day file is still being written
+        by later sessions. That last read is only known up to the ingest: when the file grew since, quiet is
+        counted up to the ingest only (reads after it may be this session's), and past that the capture waits
+        for a Refresh. A capture with no read times (a comp_ / capture_ file) keeps the file rule: its source
+        file still for settle_s seconds and as it was ingested."""
         if self.settle_s <= 0 or r["src_path"] is None:
-            return True
-        if time.time() - (r["src_mtime"] or 0) < self.settle_s:
-            return False
+            return {"ready": True, "at": None, "refresh": False}
         try:
             st = os.stat(r["src_path"])
+            same = st.st_size == r["src_size"] and abs(st.st_mtime - r["src_mtime"]) < 1e-3
         except OSError:
-            return True                                  # the file is gone: what was ingested is all there is
-        return st.st_size == r["src_size"] and abs(st.st_mtime - r["src_mtime"]) < 1e-3
+            return {"ready": True, "at": None, "refresh": False}  # the file is gone: what was ingested is all there is
+        last = _epoch(session_last)
+        if last is None:                                 # no read times: the file must be still
+            at = (r["src_mtime"] or 0) + self.settle_s
+            return {"ready": same and time.time() >= at, "at": at, "refresh": not same}
+        at = last + self.settle_s
+        if same:
+            return {"ready": time.time() >= at, "at": at, "refresh": False}
+        ingested = _epoch(r["src_ingested"])
+        ready = ingested is not None and ingested >= at
+        return {"ready": ready, "at": at, "refresh": not ready and time.time() >= at}
+
+    def session_last(self, sessions: Iterable[str]) -> Dict[str, str]:
+        """{session: its latest read time on any link} (the captures' last_ts)."""
+        ss = sorted({s for s in sessions if s})
+        if not ss:
+            return {}
+        with self.lock:
+            return {r["session"]: r["t"] for r in self.db.execute(
+                "SELECT session, MAX(NULLIF(last_ts,'')) t FROM captures WHERE session IN (%s) GROUP BY session"
+                % ",".join("?" * len(ss)), ss) if r["t"]}
+
+    def waiting_report(self, sts: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """What the captures that may not fold yet wait for: {"waiting", "ready_in" (s, the soonest; 0 = a
+        Refresh is all they need), "refresh", "msg"}."""
+        n = len(sts)
+        if not n:
+            return {"waiting": 0, "ready_in": None, "refresh": False, "msg": ""}
+        refresh = any(s["refresh"] for s in sts)
+        ats = [s["at"] for s in sts if s["at"] is not None and not s["refresh"]]
+        ready_in = max(0, int(min(ats) - time.time())) if ats else 0
+        what = f"{n} capture(s) wait for their visit to finish ({int(self.settle_s // 60)} min with no new reads)"
+        if ats:
+            msg = what + f": the first is ready in about {max(1, -(-ready_in // 60))} min"
+            if refresh:
+                msg += "; others need Refresh captures first"
+        else:
+            msg = f"{n} capture(s) are ready once you Refresh captures (the recorder wrote more since)"
+        return {"waiting": n, "ready_in": ready_in, "refresh": refresh, "msg": msg}
 
     @staticmethod
     def _when(r: sqlite3.Row) -> str:
@@ -674,15 +771,20 @@ class Catalog:
                     fresh = False
                     notes.append(f"rebuild asked, not done: {evicted} capture(s) evicted; new captures fold in")
             caps = self.serial_captures(lid)
-            ready = [(r, c) for r, c in caps if self.settled(r)]
-            waiting = len(caps) - len(ready)
+            last = self.session_last(r["session"] for r, _ in caps)
+            ready, held = [], []
+            for r, c in caps:
+                s = self.settle(r, last.get(r["session"]))
+                (ready.append((r, c)) if s["ready"] else held.append(s))
+            wait = self.waiting_report(held)
+            waiting = wait["waiting"]
             if waiting:
-                notes.append(f"{waiting} capture(s) wait for their source file to settle")
+                notes.append(wait["msg"])
             if fresh:
                 if not ready:
                     if waiting:
                         return {"link": row["page"], "ok": False, "waiting": waiting, "settling": True,
-                                "error": f"{waiting} capture(s) wait for their source file to settle"}
+                                "ready_in": wait["ready_in"], "refresh": wait["refresh"], "error": wait["msg"]}
                     raise CatalogError("no capture data on this PC (purged, or never ingested here)")
                 mp = mps.build([c for _, c in ready], row["page"])
                 led, ledgered = lg.LinkLedger(), set()
@@ -691,6 +793,7 @@ class Catalog:
                     if c.label not in mp["captures"]:
                         mps.fold_one(mp, c)
                 led = self._load_ledger(lid, row["page"])
+                restamp_away(mp, [c for _, c in ready])
             folds, chains = [], {}
             for r, c in sorted(ready, key=lambda rc: (self._when(rc[0]), rc[0]["id"])):
                 if r["session"] in ledgered:
@@ -749,7 +852,8 @@ class Catalog:
                               {"front": res["front"], "was": fd["front"], "why": res["why"]})
         return {"link": row["page"], "ok": True, "ms": ms, "captures": len(caps), "variants": len(mp["variants"]),
                 "nodes": sum(len(v["nodes"]) for v in mp["variants"]), "fields changed": changes,
-                "fresh": fresh, "ledgered": len(folds), "evicted": n_evicted, "waiting": waiting, "notes": notes}
+                "fresh": fresh, "ledgered": len(folds), "evicted": n_evicted, "waiting": waiting,
+                "ready_in": wait["ready_in"], "refresh": wait["refresh"], "wait_msg": wait["msg"], "notes": notes}
 
     def _evict(self, lid: int, page: str, mp: Dict[str, Any]) -> int:
         """Inside tx(): drop the comp pages of this link's folded captures past the keep_full newest. Only a
@@ -796,12 +900,15 @@ class Catalog:
                   rebuild: bool = False) -> Dict[str, Any]:
         ids = self.stale_links() if ids is None else ids
         rep = {"built": 0, "failed": 0, "errors": [], "fields changed": 0, "ledgered": 0, "evicted": 0, "waiting": 0,
-               "settling": 0}
+               "settling": 0, "ready_in": None, "refresh": False}
         for k, lid in enumerate(ids):
             if progress:
                 progress(k, len(ids), "Building " + self.link_row(lid)["page"])
             r = self.build_link(lid, rebuild=rebuild)
             rep["waiting"] += r.get("waiting", 0)
+            rep["refresh"] = rep["refresh"] or bool(r.get("refresh"))
+            if r.get("waiting") and r.get("ready_in") is not None:      # the soonest any waiting capture is ready
+                rep["ready_in"] = r["ready_in"] if rep["ready_in"] is None else min(rep["ready_in"], r["ready_in"])
             if r.get("settling"):
                 rep["settling"] += 1                     # nothing to fold yet: not a failure (SDISv2)
             elif r["ok"]:

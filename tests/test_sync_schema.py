@@ -58,7 +58,7 @@ def test_registry_covers_expected_tables():
         "tracker_dump", "sdc_session_timelines", "client_raw_containers",
         "client_raw_container_light", "client_container_notes",
         "tracker_dump_facts", "tracker_dump_fact_cands", "tracker_identity_map",
-        "sdis_fields", "sdis_decisions", "sdis_mcl", "sdis_config", "filing_events",
+        "sdis_fields", "sdis_decisions", "sdis_mcl", "sdis_config", "sdis2_published", "filing_events",
     }
 
     assert {t.name for t in sync_schema.tables_for(MASTER_DB)} == expected_master
@@ -101,6 +101,7 @@ def test_modes_match_blueprint_section_5():
         "sdis_decisions": LWW,
         "sdis_mcl": LWW,
         "sdis_config": LWW,
+        "sdis2_published": LWW,
     }
     for name, mode in expect.items():
         assert sync_schema.get(name).mode == mode, name

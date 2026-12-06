@@ -69,8 +69,7 @@ class SgtLink:
         if self._sgt is not None and getattr(self._sgt, "_recorder", None) is not None:
             self._sgt._recorder.enabled = self._sgt_record
         self._sdis_record = bool(sdis_record)
-        if self._sgt is not None and getattr(self._sgt, "_sdis", None) is not None:
-            self._sgt._sdis.enabled = self._sdis_record
+        self._set_sdis_record(getattr(self._sgt, "_sdis", None) if self._sgt is not None else None)
         self._scc_on = bool(scc_detect)
         self._apply_scc()
         if sgt_mode == SGT_OFF and self._sgt_mode != SGT_OFF and self._sgt is not None:
@@ -133,23 +132,26 @@ class SgtLink:
         """Builds SGT on first use. Its tracker rows leave through its own outbox (evaluate_tick
         hands them out one per tick), never through a tick's result."""
         if self._sgt is None:
-            from core.sdis.recorder import SdisRecorder
             from core.sgt.corpus import PageRecorder
             from core.sgt.spec_health import SpecStats
             from core.sgt.engine import SgtEngine, sgt_data_dir
             folder = sgt_data_dir()
-            # recorder: pages for replay; sdis: raw pages for Sera Distill; stats: portal-change
-            # watch; state: crash recovery; alert: a live submission whose client never became
-            # known (phone, like VSDC247)
+            # recorder: pages for replay; sdis: the SDISv2 tap (raw reads kept as changelogs, published
+            # fields read); stats: portal-change watch; state: crash recovery; alert: a live submission
+            # whose client never became known (phone, like VSDC247)
+            tap = self._make_sdis_tap()
             self._sgt = SgtEngine(dispatched_ids=lambda: list(self._dispatched_ids), notify=self.notify_sgt,
                                   recorder=PageRecorder(enabled=getattr(self, "_sgt_record", True)),
-                                  sdis=SdisRecorder(enabled=getattr(self, "_sdis_record", True)),
+                                  sdis=tap,
                                   stats=SpecStats(folder), state_path=folder / "sessions_state.json",
                                   alert_unattributed=lambda form, page: self.alerts.notify_unattributed_submission(form, page),
                                   ask_demotion=self.notify_demotion,
                                   resolve_client=getattr(self, "_client_lookup", None),
                                   on_read=self.health.read_result, on_hits=self.health.hits,
                                   on_ocr_row=lambda: self.health.row("ocr_only"))
+            if tap is not None:
+                tap.client_of = self._sgt.sdis2_client_of     # the session's confirmed PAN / GSTIN
+                tap.on_result = self._sgt.take_sdis2          # applied on SGT's tick: SGT stays the only writer
             self._sgt.set_digest(getattr(self, "_digest", None))
             self._apply_scc()
             if self._verifier is not None:
@@ -159,6 +161,33 @@ class SgtLink:
                     reconciler.set_sgt_router(self._sgt)
                 if reconciler is not None and hasattr(reconciler, "set_db"):
                     reconciler.set_db(getattr(self, "db", None))
+
+    def _make_sdis_tap(self):
+        """SDISv2 (docs/Blueprint/sdis-v2-production-blueprint.md, Parts A and B): the tap takes v1's
+        recorder's place. It keeps every page read as a changelog line in the sdis_capture day file (the
+        push to the admin PC is unchanged) when "Record pages" is on, and always reads the fields
+        published for the page's link. None when SDISv2 cannot load (SGT runs on without it)."""
+        try:
+            from tools.SDISv2.reader import FieldReader
+            from tools.SDISv2.tap import SdisV2Tap
+            tap = SdisV2Tap(reader=FieldReader.from_local(), record=True)
+        except Exception as e:
+            print(f"[SGT] SDISv2 tap not started: {type(e).__name__}: {e}")
+            return None
+        self._set_sdis_record(tap)
+        return tap
+
+    def _set_sdis_record(self, sdis) -> None:
+        """The "Record pages for SDIS" switch: the v2 tap stops recording but keeps reading fields; an
+        object without a record switch (v1's recorder) is turned off whole."""
+        if sdis is None:
+            return
+        on = getattr(self, "_sdis_record", True)
+        if hasattr(sdis, "read_fields") and hasattr(sdis, "record"):
+            sdis.record = on
+            sdis.enabled = True
+        else:
+            sdis.enabled = on
 
     def _run_capture(self) -> None:
         """SGT's tick: the capture loop watches the browser windows, asks the reader for page reads
@@ -222,7 +251,7 @@ class SgtLink:
         return reader
 
     def _attach_reader_users(self, reader) -> None:
-        """WP5: the SDIS recorder uses the capture worker when there is one, and its own UIA objects
+        """WP5: the SDIS tap uses the capture worker when there is one, and its own UIA objects
         (as before) when there is not."""
         sdis = getattr(self._sgt, "_sdis", None) if self._sgt is not None else None
         remote = hasattr(reader, "read_raw")

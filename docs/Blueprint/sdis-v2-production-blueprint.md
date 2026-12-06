@@ -1,7 +1,7 @@
 # SDISv2 in production: from pre-dev pieces to the app
 
-Status: Parts A to D built 2026-12-05 in `tools/SDISv2/` (not wired into the app yet; see "Built so
-far" below). The pieces came from the pre-dev tools in `tools/pre_dev/class_diff/`; their history and measurements are in
+Status: Parts A to D built 2026-12-05 in `tools/SDISv2/` and wired into the app 2026-12-06 (see "Wired
+into the app" below). The pieces came from the pre-dev tools in `tools/pre_dev/class_diff/`; their history and measurements are in
 [docs/design/sdis_experiments/progress.md](../design/sdis_experiments/progress.md) (sections 6.9 to 6.11).
 Today's production engine (SDISv1) is described in [sera-distill.md](../sera-distill.md).
 
@@ -170,18 +170,24 @@ ledgers and field reads as pre-dev on all 41 links of the pre-dev catalog.
 | C | `catalog_process.py`, `engine/catalog.py` | Built. Child process with JSON-lines progress |
 | D | `published.py`, `publishing.py`, catalog UI "Publish portal" | Built. Table `sdis2_published` + local file |
 | D+ | `engine/evidence.py`, catalog schema 3, catalog UI "Datasets" | Built. Evidence fields and datasets (see Part D) |
-| E | - | Not started (needs every v1 field re-picked) |
+| E | - | Partly done (2026-12-06): Distill dialog, miner and spec drafting removed; containers editor is its own window (Tools → SDIS containers…). The registered `sdis_fields` specs keep running until re-picked; the mining modules stay for `tools/pre_dev/class_diff` |
 
 Fixes: 2 done (`engine/adapter.py` cuts every read to the production shape; the catalog keys under the
 `production` profile and only such a catalog publishes) and 4 done (UTF-8 console). Fixes 1 and 3 are
 still open.
 
-Still to wire in the app (outside `tools/SDISv2/`): SGT builds an `SdisV2Tap` (`client_of` from the
-session's PAN / GSTIN, `on_result` into `ContainerSession.feed`) and calls `offer` / `set_reader` where
-it feeds the v1 recorder, and `on_result` also takes `result["evidence"]` and the joined
-`result["datasets"]` records; `sdis2_published` registered with the sync schema and `published.sync_local`
-called after each sync; a `--sdis2-catalog` flag in `main.py` for the frozen app; a Tools entry that
-opens the catalog.
+### Wired into the app (2026-12-06)
+
+| Piece | Where | What it does |
+|---|---|---|
+| Tap in SGT | `core/sgt/router_link.py` (`_make_sdis_tap`) | `SdisV2Tap` takes v1's `SdisRecorder` place (owner, 2026-12-06): one raw read per offered page, changelog day files in `sdis_capture` (push unchanged), published fields read. The "Record pages for SDIS" switch now stops recording only; with it off, a page is read only when its link has published fields. v1's Distill mining gets no new captures (it cannot read changelogs); v1's text specs keep running in SGT |
+| Results into SGT | `core/sgt/engine/sdis2_rows.py` | `on_result` queues into SGT (`take_sdis2`); applied on SGT's tick, so SGT stays the only writer. Single values feed `ContainerSession.feed` / `feed_others`; each joined dataset record (a row per card) is a `V2Row` of the session, written as a tracker row keyed by the session's **confirmed** client (else `SGT<session>`, rewritten with `supersedes` once confirmed). Status only climbs. `result["mcl"]` and `result["evidence"]` ride in `raw_payload.sdis2`; nothing writes MCL columns yet. `client_of` = the session's confirmed PAN / GSTIN |
+| Synced table | `sera_db/schema.py`, `sera_sync/schema.py` | `sdis2_published` in rawPayload.db, LWW on `link`; `publish_rows` upserts (rowid kept, so capture triggers see an update) |
+| Local file | `core/sdis2_bridge.refresh`, `main.py` | At start and after a sync bringing `sdis2_published`: table -> `<SDISv2 data>/sdis2_published.json`. On the admin PC the file is taken into the table first (never when the file is missing) |
+| Catalog | Tracker Dump -> Preferences -> "SDIS v2 catalog..." (admin only), `core/sdis2_bridge.CatalogHost` | The catalog web UI runs as a child process (`--sdis2-serve` frozen, `python -m tools.SDISv2 catalog serve` from source) on a free 127.0.0.1 port. The databases are encrypted, so the child never opens them: its Publish writes the local file and the app takes it into the synced table (watched every 2 s while it runs) |
+| Frozen flags | `main.py` | `--sdis2-catalog` (catalog_process: ingest + build child), `--sdis2-serve` (the catalog UI). The local build spec bundles `tools/SDISv2` |
+
+Tests: `tests/test_sdisv2_app_wiring.py`.
 
 Privacy note: the published maxPage keeps 48-bit text hashes of nodes. A short structured value (a PAN)
 could in principle be guessed from its hash, so the nodes the ledger calls **variable** are published with a

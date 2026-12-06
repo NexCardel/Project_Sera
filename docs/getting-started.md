@@ -99,7 +99,6 @@ continuously; use Sera Sync.
 | Argument | What runs |
 |----------|-----------|
 | `--capture-worker` | The Python capture worker process (`core/capture/worker_main.py`). Sera starts it itself when `capture_worker = process`. |
-| `--sdis-mine --captures <dir> [--state <file>] [--rebuild]` | SDIS "Find datapoints" mining child (`core/sdis/mine_process.py`); prints JSON progress lines. |
 | `--startup` | Passed by the logon task: raise priority during boot, single-instance mutex, retry a locked database (`core/startup_boost.py`). |
 
 | Variable | Effect |

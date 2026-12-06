@@ -138,7 +138,7 @@ body.solo header.top, body.solo nav.side { display:none; }
 .legend { display:flex; gap:10px; font-size:11.5px; color:var(--muted); margin-left:auto; flex-wrap:wrap; }
 .legend i { display:inline-block; width:12px; height:10px; vertical-align:-1px; margin-right:4px; border-radius:2px; }
 #pagebox { flex:1; overflow:auto; padding:8px; }
-#canvas { position:relative; background:#fff; box-shadow:0 1px 6px rgba(0,0,0,.16); margin:0 auto; }
+#canvas { position:relative; isolation:isolate; background:#fff; box-shadow:0 1px 6px rgba(0,0,0,.16); margin:0 auto; }
 #canvas .n { position:absolute; overflow:hidden; white-space:nowrap; cursor:pointer; line-height:1.15; color:#222; }
 #canvas .c { border:1px solid transparent; }
 #canvas .c:hover { border-color:#adb5bd; background:rgba(37,99,235,.04); }
@@ -546,7 +546,7 @@ async function buildThis() {
   const L = S.data.link;
   toast('Building ' + (L.name || L.route) + '...');
   $('main').querySelectorAll('.acts .btn').forEach(b => b.disabled = true);
-  const r = await guarded(() => api('/api/link/' + L.id + '/build'));
+  const r = await guarded(() => api('/api/link/' + L.id + '/build', {}));
   if (r) {
     if (r.ok) toast('Built in ' + (r.ms / 1000).toFixed(1) + ' s: ' + plural(r.variants, 'page') + ', ' + n0(r.nodes) + ' nodes' + (r['fields changed'].length ? '\n' + r['fields changed'].map(c => c.name + ': ' + c.status + (c.why ? ' (' + c.why + ')' : '')).join('\n') : ''), 'ok');
     else toast('Build failed: ' + r.error, 'bad');

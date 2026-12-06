@@ -49,7 +49,7 @@ data.
 | **SGT** | `sgt_replay.py` (baseline / diff a spec change against the recorded corpus), `sgt_repair_moved.py`, `sgt_probe_pack.py` (WP0 measurements on a real PC), `sgt_soak_report.py` (pass/fail after a soak, from the logs), `sgt_lines_equivalence.py` |
 | **Capture / UIA probes** | `vsdc_uia_probe.py`, `ucw_probe.py` (capture-worker costs), `browser_parity.py` (same fictional pages in every browser), `test_local_html_pages.py` |
 | **Older engines** | `vsdc247_e2e_test.py`, `vsdc247_verify_e2e_test.py`, `vsdc247_verify_ocr_check.py`, `vsdc_x_*_test.py`, `vsdc_console_watch.py`, `vsdc_alert_test.py` |
-| **SDIS / recovery** | `sdis_regress.py` (counts-only regression over captures), `mr_fixer.py` (ARN fixer CLI), `inject_unknown_gst_arn.py`, `sera_tool_common.py` (app-running gate, open the encrypted DB from a script) |
+| **SDIS / recovery** | `mr_fixer.py` (ARN fixer CLI), `inject_unknown_gst_arn.py`, `sera_tool_common.py` (app-running gate, open the encrypted DB from a script) |
 | **Reports** | `ltt_engine.py`, `build_ltt_tracker.py` |
 | **UI** | `ui_gallery.py` (render the kit to PNG), `ui_snapshots.py` (every window offscreen with fake data, at given sizes/scales), `ui_lag_report.py` (rank what made the window lag from `ui_lag.log`) |
 | **Build / misc** | `make_logo.py`, `maintenance/` (version bump, Firefox policy installer), `split_database.py` (the one-off split of database.py into `sera_db/`), `patches/` (old one-off patch scripts) |
@@ -57,7 +57,7 @@ data.
 
 ### Project dispatchers
 
-`tools/sgt_overhaul.py`, `autofill_tweaks.py`, `sdis.py`, `os_assist.py`, `sgt_never_miss.py`,
+`tools/sgt_overhaul.py`, `autofill_tweaks.py`, `os_assist.py`, `sgt_never_miss.py`,
 `sync_v3_tracker.py` / `build_sync_v3_tracker.py` run large projects as **work packages**: a fixed
 plan JSON (WPs, dependencies, model per WP), one fresh Claude Code CLI session per WP with a runner
 prompt, retries, usage-limit sleeps, questions by pop-up (default after 4 minutes), and status /

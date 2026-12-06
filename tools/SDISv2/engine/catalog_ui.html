@@ -123,14 +123,14 @@ body.solo header.top, body.solo nav.side { display:none; }
 .pcard .pm { font-size:12px; color:var(--muted); display:flex; gap:12px; flex-wrap:wrap; } .pcard .pm b { color:var(--ink); font-weight:600; }
 .pcard .pa { display:flex; gap:6px; margin-top:4px; }
 .datatag { font-size:11px; color:#175cd3; background:#eff8ff; border:1px solid #b2ddff; border-radius:10px; padding:1px 8px; cursor:help; white-space:nowrap; }
-.pgrip { width:5px; flex:0 0 5px; margin-left:-5px; cursor:col-resize; z-index:2; } .pgrip:hover, .pgrip.on { background:var(--accent-weak); }
+.pgrip { height:6px; flex:0 0 6px; margin-top:-3px; cursor:row-resize; z-index:2; } .pgrip:hover, .pgrip.on { background:var(--accent-weak); }
 .tbody { flex:1; min-height:0; display:flex; flex-direction:column; }
 .tbody.scroll { overflow:auto; padding:16px 20px 40px; display:block; }
 .iconbtn { border:0; background:none; cursor:pointer; color:var(--faint); padding:2px 4px; border-radius:4px; } .iconbtn:hover { color:var(--ink); background:var(--hover); }
 
 /* picker workspace */
-.ws { flex:1; display:flex; min-height:0; }
-.cv { flex:1; min-width:0; display:flex; flex-direction:column; }
+.ws { flex:1; display:flex; flex-direction:column; min-height:0; }
+.cv { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
 .cvbar { display:flex; align-items:center; gap:8px; padding:7px 12px; background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap; }
 .vtabs { display:flex; gap:4px; flex-wrap:wrap; }
 .vtab { font-size:12px; padding:3px 10px; border:1px solid var(--line2); border-radius:14px; cursor:pointer; background:#fff; }
@@ -138,29 +138,43 @@ body.solo header.top, body.solo nav.side { display:none; }
 .legend { display:flex; gap:10px; font-size:11.5px; color:var(--muted); margin-left:auto; flex-wrap:wrap; }
 .legend i { display:inline-block; width:12px; height:10px; vertical-align:-1px; margin-right:4px; border-radius:2px; }
 #pagebox { flex:1; overflow:auto; padding:8px; }
-#canvas { position:relative; background:#fff; box-shadow:0 1px 6px rgba(0,0,0,.16); margin:0 auto; }
-#canvas .n { position:absolute; overflow:hidden; white-space:nowrap; cursor:pointer; line-height:1.15; color:#222; }
-#canvas .c { border:1px solid transparent; }
-#canvas .c:hover { border-color:#adb5bd; background:rgba(37,99,235,.04); }
+#canvas { position:relative; isolation:isolate; overflow:hidden; background:#fff; box-shadow:0 1px 6px rgba(0,0,0,.16); margin:0 auto; }
+/* the looks of render.py (the raw view render): Python decides what each node draws (picker.looks) */
+#canvas .n { position:absolute; cursor:pointer; color:#1d1d1f; }
+#canvas .l { white-space:nowrap; display:flex; align-items:center; line-height:1; overflow:visible; }
+#canvas .l .t { display:inline-block; white-space:nowrap; }
+#canvas .l.Button { justify-content:center; }
+#canvas .l.ln { color:#1a4fd6; text-decoration:underline; }
+#canvas .l.ic { border:1px dashed #8a8a8e; border-radius:3px; color:#8a8a8e; justify-content:center; overflow:hidden; }
 #canvas .l:hover { outline:1px solid var(--accent); }
-#canvas .Button, #canvas .MenuItem, #canvas .Tab, #canvas .TabItem { background:#e7f1fb; border-radius:3px; color:#0b4f91; }
-#canvas .Hyperlink { color:#1864ab; text-decoration:underline; }
-#canvas .Edit, #canvas .ComboBox { background:#fff; border:1px solid #adb5bd; border-radius:2px; }
-#canvas .Image { background:#f1f3f5; color:#868e96; font-style:italic; }
+#canvas .c:hover { outline:1px solid #adb5bd; background:rgba(37,99,235,.04); }
+#canvas .ol { border:1px solid; }
+#canvas .bx.Button { border:1px solid #9aa0a8; border-radius:4px; background:#eef0f3; }
+#canvas .bx.Edit, #canvas .bx.ComboBox { border:1px solid #777; background:#fff; }
+#canvas .bx.Table { border:1px solid #777; }
+#canvas .bx.DataItem, #canvas .bx.HeaderItem, #canvas .bx.Header { border:1px solid #c9c9ce; }
+#canvas .bx.Image { border:1px dashed #8a8a8e; background:repeating-linear-gradient(45deg,#f2f2f2 0 6px,#fafafa 6px 12px); }
+#canvas .bx.CheckBox::before, #canvas .bx.RadioButton::before { content:""; position:absolute; left:3px; top:50%; width:11px; height:11px; transform:translateY(-50%); border:1px solid #555; background:#fff; }
+#canvas .bx.RadioButton::before { border-radius:50%; }
+#canvas .bx.ComboBox::after { content:"\25BE"; position:absolute; right:4px; top:50%; transform:translateY(-50%); color:#555; font-size:10px; }
 #canvas .opt { outline:1px dashed var(--opt); }
-#canvas .inline { background:rgba(232,89,12,.12); }
+#canvas .l.inline { background:rgba(232,89,12,.14); }
+#canvas .c.inline { box-shadow:inset 0 0 0 1px rgba(232,89,12,.35); }
 #canvas .picked { background:rgba(47,158,68,.22) !important; outline:2px solid var(--pick); }
 #canvas .lostpick { outline:2px dashed var(--bad); }
 #canvas .evid { background:rgba(124,58,237,.18) !important; outline:2px solid var(--evid); }
+#canvas .away, #canvas .xtra { opacity:.3; }
 #canvas .sel { outline:3px solid var(--sel) !important; z-index:5000 !important; background:rgba(245,159,0,.12); }
-#canvas .card-tag { position:absolute; font-size:9px; color:#2b8a3e; background:#ebfbee; border:1px solid #b2f2bb; padding:0 3px; border-radius:3px; pointer-events:none; z-index:4000; }
-aside.pp { width:var(--ppw,360px); flex:0 0 var(--ppw,360px); border-left:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; min-height:0; }
+#canvas .card-tag { position:absolute; opacity:.8; font-size:9px; color:#2b8a3e; background:#ebfbee; border:1px solid #b2f2bb; padding:0 3px; border-radius:3px; pointer-events:none; z-index:4000; }
+aside.pp { height:var(--pph,300px); flex:0 0 var(--pph,300px); border-top:1px solid var(--line); background:var(--panel); display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.3fr); grid-template-rows:minmax(0,1fr); min-height:0; }
+.pcol { display:flex; flex-direction:column; min-width:0; min-height:0; border-right:1px solid var(--line); } .pcol:last-child { border-right:0; }
 .sec { padding:10px 14px; border-bottom:1px solid var(--line); }
 .sec h3 { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin:0 0 6px; font-weight:600; display:flex; align-items:center; gap:6px; }
 .pscroll { overflow:auto; flex:1 1 auto; min-height:0; }
-#ptree { flex:0 0 32%; overflow:auto; font:12px ui-monospace, Consolas, monospace; padding:4px 0; min-height:120px; }
+#ptree { flex:1 1 auto; overflow:auto; font:12px ui-monospace, Consolas, monospace; padding:4px 0; min-height:0; }
 #ptree div { padding:1px 10px; white-space:nowrap; cursor:pointer; }
 #ptree div:hover { background:var(--hover); } #ptree div.sel { background:#fff3bf; } #ptree div.picked { color:var(--pick); font-weight:600; } #ptree div.evid { color:var(--evid); font-weight:600; }
+#ptree div.away, #ptree div.xtra { color:var(--faint); font-style:italic; }
 #ptree .ty { color:#7048e8; } #ptree .cd { color:#2b8a3e; }
 .field { margin:6px 0; } .field label { display:block; font-size:12px; color:var(--muted); margin-bottom:3px; }
 .field input[type=text], .field select, .field textarea { width:100%; height:30px; padding:4px 8px; border:1px solid var(--line2); border-radius:6px; background:#fff; }
@@ -221,6 +235,7 @@ kbd { font:11px ui-monospace, Consolas, monospace; border:1px solid var(--line2)
   </div>
   <div class="job" id="job" hidden><div class="spin"></div><span class="msg" id="jobmsg"></span><div class="bar"><i id="jobbar"></i></div></div>
   <div class="grow"></div>
+  <button class="btn" id="btnRefresh" hidden>Refresh captures</button>
   <button class="btn" id="btnBuild" title="Build every link whose captures changed">Build changed</button>
   <button class="btn" id="btnMask" title="Hide client values (page texts, window titles) - for screen sharing">Mask values</button>
   <button class="btn primary" id="btnAdd">+ Add captures</button>
@@ -249,8 +264,8 @@ kbd { font:11px ui-monospace, Consolas, monospace; border:1px solid var(--line2)
 const B = /*BOOT*/null;
 const S = { sum: null, r: { v: 'home' }, data: null, cur: 0, sel: null, filter: 'all', q: '', repick: null,
             mask: localStorage.getItem('sdis-catalog-mask') === '1' || !!B.mask, closed: JSON.parse(localStorage.getItem('sdis-catalog-closed') || '{}'),
-            job: null, chainBuild: false, tryRes: {}, zoom: 'fit', sorts: {}, pendingFront: null };
-if (localStorage.getItem('sdis-catalog-ppw')) document.documentElement.style.setProperty('--ppw', localStorage.getItem('sdis-catalog-ppw') + 'px');
+            job: null, chainBuild: false, wait: {}, waitT: null, tryRes: {}, zoom: 'fit', sorts: {}, pendingFront: null };
+if (localStorage.getItem('sdis-catalog-pph')) document.documentElement.style.setProperty('--pph', localStorage.getItem('sdis-catalog-pph') + 'px');
 
 // ------------------------------------------------------------ helpers
 const $ = id => document.getElementById(id);
@@ -279,6 +294,26 @@ async function api(path, body) {
 function toast(msg, kind) {
   const t = h('div', { class: 'toast ' + (kind || '') , text: msg }); $('toasts').append(t);
   setTimeout(() => t.remove(), kind === 'bad' ? 9000 : 4500);
+  return t;
+}
+// captures that may not fold yet (their visit is not over): not a failure - one neutral note at a time, and the
+// link page says when it can build. w: a build result's {waiting, ready_in, refresh, error | wait_msg}
+function noteWaiting(lid, w) {
+  if (!w || !w.waiting) { delete S.wait[lid]; return; }
+  S.wait[lid] = { n: w.waiting, at: Date.now() + (w.ready_in || 0) * 1000, refresh: !!w.refresh };
+}
+function waitText(n, readyIn, refresh) {
+  const mins = readyIn > 0 ? Math.max(1, Math.ceil(readyIn / 60)) : 0;
+  return plural(n, 'capture') + ' wait for their visit to finish (no new reads for a while)'
+    + (mins ? ': the first is ready in about ' + mins + ' min' : '')
+    + (refresh ? (mins ? '; others need' : ': ready after') + ' Refresh captures' : '');
+}
+function waitToast(msg) { if (S.waitT) S.waitT.remove(); S.waitT = toast(msg); }
+function waitLine(lid) {
+  const w = S.wait[lid]; if (!w) return null;
+  const left = (w.at - Date.now()) / 1000;
+  if (left <= 0 && !w.refresh) return 'Its captures should be ready now: build again.';
+  return 'Waiting: ' + waitText(w.n, left, w.refresh) + '.';
 }
 async function guarded(fn, okMsg) { try { const r = await fn(); if (okMsg) toast(typeof okMsg === 'function' ? okMsg(r) : okMsg, 'ok'); return r; } catch (e) { toast(e.message, 'bad'); return null; } }
 const n0 = x => (x || 0).toLocaleString();
@@ -378,6 +413,7 @@ function renderChrome() {
   $('btnBuild').textContent = s.stale ? 'Build changed (' + s.stale + ')' : 'Build changed';
   $('btnBuild').disabled = !s.stale || !!(S.job && S.job.running);
   $('btnAdd').disabled = !!(S.job && S.job.running);
+  renderRefresh();
   $('btnMask').textContent = S.mask ? 'Values masked' : 'Mask values'; $('btnMask').classList.toggle('on', S.mask);
   $('navHome').classList.toggle('on', S.r.v === 'home'); $('navFields').classList.toggle('on', S.r.v === 'fields'); $('navDatasets').classList.toggle('on', S.r.v === 'datasets');
 }
@@ -396,9 +432,11 @@ async function pollJob() {
       toast('Added ' + plural(r.captures + r.replaced, 'capture') + ' from ' + plural(r.read, 'file') + (r.skipped ? ' (' + r.skipped + ' unchanged)' : '') + '; ' + plural(r.links, 'link') + ' changed' + (r.failed ? '\n' + r.failed + ' file(s) could not be read:\n' + r.errors.slice(0, 3).join('\n') : ''), r.failed ? 'bad' : 'ok');
     } else if (j.kind === 'build') {
       const r = j.result;
-      toast('Built ' + plural(r.built, 'link') + (r.failed ? ', ' + r.failed + ' failed:\n' + r.errors.slice(0, 3).join('\n') : '') + (r['fields changed'] ? '\n' + r['fields changed'] + ' field(s) moved or lost: see Problems' : ''), r.failed ? 'bad' : 'ok');
+      const wait = r.waiting ? '\n' + waitText(r.waiting, r.ready_in, r.refresh) : '';
+      if (!r.built && !r.failed && r.waiting) waitToast('Nothing to build yet.' + wait);
+      else toast('Built ' + plural(r.built, 'link') + (r.failed ? ', ' + r.failed + ' failed:\n' + r.errors.slice(0, 3).join('\n') : '') + (r['fields changed'] ? '\n' + r['fields changed'] + ' field(s) moved or lost: see Problems' : ''), r.failed ? 'bad' : 'ok');
     }
-    await loadSummary();
+    await loadSummary(); loadRecorder();
     if (!j.error && j.kind === 'ingest' && S.chainBuild && S.sum.stale) { S.chainBuild = false; startBuild(); return; }
     S.chainBuild = false;
     if (S.r.v === 'link') { await loadLink(S.r.id); }
@@ -587,9 +625,11 @@ async function buildThis() {
   const L = S.data.link;
   toast('Building ' + (L.name || L.route) + '...');
   $('main').querySelectorAll('.acts .btn').forEach(b => b.disabled = true);
-  const r = await guarded(() => api('/api/link/' + L.id + '/build'));
+  const r = await guarded(() => api('/api/link/' + L.id + '/build', {}));
   if (r) {
-    if (r.ok) toast('Built in ' + (r.ms / 1000).toFixed(1) + ' s: ' + plural(r.variants, 'page') + ', ' + n0(r.nodes) + ' nodes' + (r['fields changed'].length ? '\n' + r['fields changed'].map(c => c.name + ': ' + c.status + (c.why ? ' (' + c.why + ')' : '')).join('\n') : ''), 'ok');
+    noteWaiting(L.id, r);
+    if (r.settling) waitToast('Not built yet. ' + waitText(r.waiting, r.ready_in, r.refresh) + '.');
+    else if (r.ok) toast('Built in ' + (r.ms / 1000).toFixed(1) + ' s: ' + plural(r.variants, 'page') + ', ' + n0(r.nodes) + ' nodes' + (r['fields changed'].length ? '\n' + r['fields changed'].map(c => c.name + ': ' + c.status + (c.why ? ' (' + c.why + ')' : '')).join('\n') : '') + (r.waiting ? '\n' + waitText(r.waiting, r.ready_in, r.refresh) : ''), 'ok');
     else toast('Build failed: ' + r.error, 'bad');
   }
   await loadSummary(); await loadLink(L.id); render();
@@ -668,8 +708,10 @@ function renderSolo(m) {
 function renderWorkspace(body) {
   const D = S.data, P = D.page, L = D.link;
   if (!P) {
+    const wl = L.status !== 'error' && waitLine(L.id);
     body.append(h('div', { class: 'empty' }, h('h2', { text: L.status === 'error' ? 'The last build failed' : 'This link has not been built yet' }),
       h('p', { text: L.status === 'error' ? L.error : 'Building pairs its ' + plural(L.n_captures, 'capture') + ' into one picker page (the fullest client is the base).' }),
+      wl ? h('p', { class: 'faint', text: wl }) : null,
       h('button', { class: 'btn primary', text: 'Build now', disabled: !L.n_captures || !!(S.job && S.job.running), onclick: buildThis })));
     return;
   }
@@ -678,6 +720,17 @@ function renderWorkspace(body) {
   const bar = h('div', { class: 'cvbar' });
   bar.append(h('div', { class: 'vtabs' }, P.variants.map((v, i) => h('span', { class: 'vtab' + (i === S.cur ? ' on' : ''), title: plural(v.of, 'capture') + ', base ' + v.base, onclick: () => { S.cur = i; S.sel = null; renderLink(clearMain()); } }, i === 0 ? 'Main page' : 'Page ' + (i + 1)))));
   bar.append(h('span', { class: 'btn sm' + (S.zoom === 'fit' ? ' on' : ''), text: 'Fit', onclick: () => { S.zoom = 'fit'; draw(); syncZoom(); } }), h('span', { class: 'btn sm' + (S.zoom === 1 ? ' on' : ''), text: '100%', onclick: () => { S.zoom = 1; draw(); syncZoom(); } }));
+  bar.append(h('span', { class: 'btn sm' + (S.outline !== false ? ' on' : ''), id: 'olbtn', text: 'Outline',
+    title: 'Outline every container that holds 2 or more texts, coloured by depth (as the raw view render)',
+    onclick: () => { S.outline = S.outline === false; draw(); syncToggles(); } }));
+  const nXtra = xtraSet(V()).size;
+  if (nXtra) bar.append(h('span', { class: 'btn sm' + (S.showXtra ? ' on' : ''), id: 'xtrabtn', text: 'Other clients (' + nXtra + ')',
+    title: 'Items that only other clients’ captures have (not in this page’s base capture). Each sits where it was on its own client’s page, so drawn together they lie on the base page; left out unless asked for, then drawn faded, behind it. A picked field is always drawn.',
+    onclick: () => { S.showXtra = !S.showXtra; draw(); syncToggles(); } }));
+  const nAway = awaySet(V()).size;
+  if (nAway) bar.append(h('span', { class: 'btn sm' + (S.showAway ? ' on' : ''), id: 'awaybtn', text: 'Other moments (' + nAway + ')',
+    title: 'Items a capture showed at another moment of the visit (a logout screen, a closed form): not on screen when the capture was at its fullest. Left out so they do not lie on the page; click to draw them faded, behind it.',
+    onclick: () => { S.showAway = !S.showAway; draw(); syncToggles(); } }));
   if (!P.purged && !P.masked) bar.append(h('span', { class: 'datatag', title: 'Real texts from this PC’s captures (client data). Use "Mask values" (top bar) before sharing your screen.', text: 'client data' }));
   bar.append(h('div', { class: 'legend' }, h('span', null, h('i', { style: { outline: '2px solid var(--pick)', background: 'rgba(47,158,68,.22)' } }), 'field'),
     h('span', null, h('i', { style: { outline: '2px solid var(--evid)', background: 'rgba(124,58,237,.18)' } }), 'evidence'),
@@ -690,9 +743,12 @@ function renderWorkspace(body) {
   const pb = h('div', { id: 'pagebox' }, h('div', { id: 'canvas' })); cv.append(pb);
   const grip = h('div', { class: 'pgrip', title: 'Drag to resize the panel' }); ws.append(grip); gripDrag(grip);
   const pp = h('aside', { class: 'pp' }); ws.append(pp);
-  const top = h('div', { class: 'pscroll' }, h('div', { class: 'sec', id: 'nodeinfo' }, h('h3', { text: 'Node' }), h('div', { class: 'hint', text: 'Click any element on the page, or a line in the tree below. Alt+click picks the container under it; Up arrow goes to the parent.' })),
-    h('div', { class: 'sec', id: 'form', hidden: true }), h('div', { class: 'sec' }, h('h3', null, 'Fields on this page ', h('span', { class: 'pill', id: 'nfields' })), h('div', { class: 'flist', id: 'flist' })));
-  pp.append(top, h('div', { class: 'sec', style: { paddingBottom: '6px' } }, h('h3', { text: 'All nodes' }), h('div', { class: 'field', style: { margin: 0 } }, h('input', { type: 'text', id: 'tq', placeholder: 'Search text, type, id or path...', oninput: () => tree() }))), h('div', { id: 'ptree' }));
+  // Bottom dock, three columns side by side: the selected node (and its field form) | the fields on this page | the node tree.
+  const colNode = h('div', { class: 'pcol pscroll' }, h('div', { class: 'sec', id: 'nodeinfo' }, h('h3', { text: 'Node' }), h('div', { class: 'hint', text: 'Click any element on the page, or a line in the node tree on the right. Alt+click picks the container under it; Up arrow goes to the parent.' })),
+    h('div', { class: 'sec', id: 'form', hidden: true }));
+  const colFields = h('div', { class: 'pcol pscroll' }, h('div', { class: 'sec', style: { borderBottom: 0 } }, h('h3', null, 'Fields on this page ', h('span', { class: 'pill', id: 'nfields' })), h('div', { class: 'flist', id: 'flist' })));
+  const colTree = h('div', { class: 'pcol' }, h('div', { class: 'sec', style: { paddingBottom: '6px' } }, h('h3', { text: 'All nodes' }), h('div', { class: 'field', style: { margin: 0 } }, h('input', { type: 'text', id: 'tq', placeholder: 'Search text, type, id or path...', oninput: () => tree() }))), h('div', { id: 'ptree' }));
+  pp.append(colNode, colFields, colTree);
   requestAnimationFrame(() => {
     draw(); tree(); flist();
     const want = S.pendingFront || (S.sel && S.sel.f); S.pendingFront = null;
@@ -701,59 +757,112 @@ function renderWorkspace(body) {
 }
 function gripDrag(g) {
   g.onmousedown = e => {
-    e.preventDefault(); g.classList.add('on'); document.body.style.userSelect = 'none'; const x0 = e.clientX, w0 = g.nextSibling ? g.nextSibling.offsetWidth : 360;
-    let w = w0;
-    const mv = ev => { w = Math.max(260, Math.min(Math.round(window.innerWidth * 0.6), w0 - (ev.clientX - x0))); document.documentElement.style.setProperty('--ppw', w + 'px'); };
-    const up = () => { g.classList.remove('on'); document.body.style.userSelect = ''; document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); localStorage.setItem('sdis-catalog-ppw', w); draw(); };
+    e.preventDefault(); g.classList.add('on'); document.body.style.userSelect = 'none'; const y0 = e.clientY, h0 = g.nextSibling ? g.nextSibling.offsetHeight : 300;
+    let w = h0;
+    const mv = ev => { w = Math.max(140, Math.min(Math.round(window.innerHeight * 0.7), h0 - (ev.clientY - y0))); document.documentElement.style.setProperty('--pph', w + 'px'); };
+    const up = () => { g.classList.remove('on'); document.body.style.userSelect = ''; document.removeEventListener('mousemove', mv); document.removeEventListener('mouseup', up); localStorage.setItem('sdis-catalog-pph', w); draw(); };
     document.addEventListener('mousemove', mv); document.addEventListener('mouseup', up);
   };
 }
+// Nodes from another moment of their capture's visit (max_page.away_from_fullest: a node is away only
+// with everything under it, so nothing on screen sits under an away node).
+function awaySet(v) {
+  if (!v._away) v._away = new Set(v.nodes.filter(n => n.away).map(n => n.id));
+  return v._away;
+}
+// How each node draws: the server's render.py decisions (picker.looks), or - from a server that sends none
+// (one started before them) - the innermost-text rule, so text never goes missing.
+function looksOf(v) {
+  if (v._lk) return v._lk;
+  const out = {};
+  if (v.nodes.some(n => 'tx' in n)) {
+    v.nodes.forEach(n => { out[n.id] = { tx: !!n.tx, fs: n.fs || 12, nt: n.nt || 0 }; });
+  } else {
+    const by = {}, below = new Set(); v.nodes.forEach(n => { by[n.id] = n; out[n.id] = { tx: false, fs: 12, nt: 0 }; });
+    v.nodes.forEach(n => { if (!n.x) return; for (let p = n.p; p && !below.has(p); p = by[p] && by[p].p) below.add(p); });
+    v.nodes.forEach(n => {
+      if (!n.x || below.has(n.id)) return;
+      const L = out[n.id]; L.tx = true; L.fs = n.b ? Math.max(8, Math.min(14, Math.round(n.b[3] * 0.72))) : 12;
+      for (let k = n, hops = 0; k && hops < 512; k = k.p ? by[k.p] : null, hops++) out[k.id].nt++;
+    });
+  }
+  return (v._lk = out);
+}
+// Nodes the base capture does not have: added from other clients' captures (max_page: how inline / loose).
+function xtraSet(v) {
+  if (!v._xtra) v._xtra = new Set(v.nodes.filter(n => n.how && n.how !== 'base').map(n => n.id));
+  return v._xtra;
+}
+function syncToggles() {
+  const a = $('awaybtn'), x = $('xtrabtn'), o = $('olbtn');
+  if (a) a.classList.toggle('on', !!S.showAway); if (x) x.classList.toggle('on', !!S.showXtra); if (o) o.classList.toggle('on', S.outline !== false);
+}
 function clearMain() { const m = $('main'); m.innerHTML = ''; return m; }
-function syncZoom() { document.querySelectorAll('.cvbar .btn.sm').forEach(b => b.classList.toggle('on', (b.textContent === 'Fit') === (S.zoom === 'fit'))); }
+function syncZoom() { document.querySelectorAll('.cvbar .btn.sm').forEach(b => { if (b.textContent === 'Fit' || b.textContent === '100%') b.classList.toggle('on', (b.textContent === 'Fit') === (S.zoom === 'fit')); }); }
 let els = {}, treeEls = {};
-function label(n) { const tx = n.x ? '"' + (n.x.length > 60 ? n.x.slice(0, 57) + '...' : n.x) + '"' : ''; return n.t + (tx ? ' ' + tx : ''); }
+function label(n) { const tx = n.x ? '"' + (n.x.length > 60 ? n.x.slice(0, 57) + '...' : n.x) + '"' : ''; return (n.tn || n.t) + (tx ? ' ' + tx : ''); }
 function draw() {
   const cv = $('canvas'); if (!cv) return; cv.innerHTML = ''; els = {};
-  const v = V(), dep = S.depth[v.id];
-  const ns = v.nodes.filter(n => n.b && n.b[2] > 0 && n.b[3] > 0);
+  const v = V(), dep = S.depth[v.id], away = awaySet(v), xtra = xtraSet(v), outline = S.outline !== false, lk = looksOf(v);
+  const fronts = new Set(S.data.fields.filter(f => f.status !== 'lost').map(f => f.front));
+  let ns = v.nodes.filter(n => n.b && n.b[2] > 0 && n.b[3] > 0 && (S.showAway || !away.has(n.id))
+    && (S.showXtra || !xtra.has(n.id) || fronts.has(n.f) || (S.sel && S.sel.id === n.id)));
   if (!ns.length) { cv.append(h('div', { class: 'hint', style: { padding: '20px' }, text: 'No boxes on this page.' })); return; }
+  // width: the page's own root box (a scrolling ticker or a carousel slide reaches far past it and would
+  // shrink Fit to nothing); what lies wholly outside it is left out. Height: everything.
   let ox = Infinity, oy = Infinity, mx = -Infinity, my = -Infinity;
-  ns.forEach(n => { ox = Math.min(ox, n.b[0]); oy = Math.min(oy, n.b[1]); mx = Math.max(mx, n.b[0] + n.b[2]); my = Math.max(my, n.b[1] + n.b[3]); });
+  ns.filter(n => !n.p && n.how === 'base').forEach(n => { ox = Math.min(ox, n.b[0]); mx = Math.max(mx, n.b[0] + n.b[2]); });
+  if (!(mx > ox)) ns.forEach(n => { ox = Math.min(ox, n.b[0]); mx = Math.max(mx, n.b[0] + n.b[2]); });
+  ns = ns.filter(n => n.b[0] < mx && n.b[0] + n.b[2] > ox);
+  ns.forEach(n => { oy = Math.min(oy, n.b[1]); my = Math.max(my, n.b[1] + n.b[3]); });
   const W = mx - ox, H = my - oy;
   const avail = Math.max(400, $('pagebox').clientWidth - 34), sc = S.zoom === 'fit' ? Math.min(1, avail / W) : S.zoom;
   cv.style.width = W * sc + 'px'; cv.style.height = H * sc + 'px';
-  const hasTextKid = new Set(); v.nodes.forEach(k => { if (k.x && k.p) hasTextKid.add(k.p); });
+  const kids = new Set(); v.nodes.forEach(k => { if (k.p) kids.add(k.p); });
   const picked = new Set(S.data.fields.filter(f => f.status !== 'lost' && f.kind !== 'evidence').map(f => f.front));
   const evid = new Set(S.data.fields.filter(f => f.status !== 'lost' && f.kind === 'evidence').map(f => f.front));
-  const order = ns.slice().sort((a, b) => (a.leaf - b.leaf) || (dep[a.id] - dep[b.id]) || (b.b[2] * b.b[3] - a.b[2] * a.b[3]));
-  const frag = document.createDocumentFragment();
+  // paint order as render.py: boxes big to small, texts on top; the other moments behind everything
+  const order = ns.slice().sort((a, b) => (lk[a.id].tx - lk[b.id].tx) || (dep[a.id] - dep[b.id]) || (b.b[2] * b.b[3] - a.b[2] * a.b[3]));
+  const frag = document.createDocumentFragment(), texts = [];
   order.forEach(n => {
-    const leaf = n.leaf || (n.x && !hasTextKid.has(n.id));
-    const d = document.createElement('div');
-    d.className = 'n ' + (leaf ? 'l ' : 'c ') + n.t + (n.seen < v.of ? ' opt' : '') + (n.how !== 'base' ? ' inline' : '') + (picked.has(n.f) ? ' picked' : '') + (evid.has(n.f) ? ' evid' : '');
-    if (leaf) d.textContent = n.x || (n.t === 'Image' ? 'image' : '');
-    d.style.cssText = 'left:' + (n.b[0] - ox) * sc + 'px;top:' + (n.b[1] - oy) * sc + 'px;width:' + Math.max(2, n.b[2] * sc) + 'px;height:' + Math.max(2, n.b[3] * sc) + 'px;z-index:' + (1 + dep[n.id] + (leaf ? 300 : 0)) + ';font-size:' + Math.max(7, Math.min(14, n.b[3] * sc * 0.72)) + 'px';
-    d.title = label(n) + (n.ch.length ? '\n' + n.ch.join(' > ') : '') + (n.seen < v.of ? '\non ' + n.seen + ' of ' + v.of + ' captures' : '');
+    const d = document.createElement('div'), gone = away.has(n.id) || (xtra.has(n.id) && !fronts.has(n.f)), L = lk[n.id];
+    const ol = outline && kids.has(n.id) && L.nt >= 2 && !L.tx;
+    d.className = 'n ' + (L.tx ? 'l ' : 'c ') + (n.tn || n.t) + (n.bx ? ' bx' : '') + (n.ln ? ' ln' : '') + (n.ic ? ' ic' : '') + (ol ? ' ol' : '')
+      + (n.seen < v.of ? ' opt' : '') + (n.how !== 'base' ? ' inline' : '') + (picked.has(n.f) ? ' picked' : '') + (evid.has(n.f) ? ' evid' : '') + (away.has(n.id) ? ' away' : '') + (gone && !away.has(n.id) ? ' xtra' : '');
+    d.style.cssText = 'left:' + (n.b[0] - ox) * sc + 'px;top:' + (n.b[1] - oy) * sc + 'px;width:' + Math.max(2, n.b[2] * sc) + 'px;height:' + Math.max(2, n.b[3] * sc) + 'px;z-index:'
+      + (gone ? 0 : 1 + dep[n.id] + (L.tx ? 300 : 0));
+    if (ol) d.style.borderColor = 'hsl(' + ((dep[n.id] * 53) % 360) + ',70%,45%)';
+    if (L.tx) {
+      const t = h('span', { class: 't', text: n.ic || n.x }); d.append(t);
+      const fs = (n.ic ? 8 : L.fs) * sc; d.style.fontSize = fs + 'px';
+      if (!n.ic) texts.push([d, t, fs]);
+    }
+    d.title = label(n) + (n.ch.length ? '\n' + n.ch.join(' > ') : '') + (n.seen < v.of ? '\non ' + n.seen + ' of ' + v.of + ' captures' : '') + (gone ? '\nfrom another moment of the visit' : '');
     d.onclick = e => { e.stopPropagation(); select(e.altKey && n.p ? node(n.p) : n); };
     els[n.id] = d; frag.append(d);
     if (n.keyed && n.ch.length) {
       const tg = h('div', { class: 'card-tag', text: n.ch[n.ch.length - 1].replace(/^.* #/, '#') });
-      tg.style.left = (n.b[0] - ox) * sc + 2 + 'px'; tg.style.top = (n.b[1] - oy) * sc + 1 + 'px'; frag.append(tg);
+      // top-right corner: labels start at the left of a card, so the tag covers less of them there
+      tg.style.left = (n.b[0] + n.b[2] - ox) * sc - 2 + 'px'; tg.style.top = (n.b[1] - oy) * sc + 1 + 'px'; tg.style.transform = 'translateX(-100%)'; frag.append(tg);
     }
   });
   cv.append(frag);
+  // fit (render.py): shrink a text that is wider than its box, no lower than 7 px (all reads, then all writes)
+  const wide = texts.map(([d, t, fs]) => [d, fs, t.offsetWidth, parseFloat(d.style.width)]);
+  wide.forEach(([d, fs, tw, w]) => { if (tw > w + 1) d.style.fontSize = Math.max(7 * Math.min(1, sc), fs * (w + 1) / tw) + 'px'; });
   if (S.sel && els[S.sel.id]) els[S.sel.id].classList.add('sel');
 }
 const TREE_MAX = 5000;
 function tree() {
   const t = $('ptree'); if (!t) return; t.innerHTML = ''; treeEls = {};
-  const q = ($('tq').value || '').trim().toLowerCase(), v = V(), dep = S.depth[v.id];
+  const q = ($('tq').value || '').trim().toLowerCase(), v = V(), dep = S.depth[v.id], away = awaySet(v), xtra = xtraSet(v);
   const kindOf = {}; S.data.fields.forEach(f => kindOf[f.front] = f.kind === 'evidence' ? 'evid' : 'picked');
   const frag = document.createDocumentFragment(); let k = 0;
   for (const n of v.nodes) {
-    if (q && !(n.t + ' ' + n.x + ' ' + n.f + ' ' + n.path).toLowerCase().includes(q)) continue;
+    if (q && !((n.tn || n.t) + ' ' + n.t + ' ' + n.x + ' ' + n.f + ' ' + n.path).toLowerCase().includes(q)) continue;
     if (++k > TREE_MAX) { frag.append(h('div', { class: 'hint', text: 'Showing the first ' + TREE_MAX + ' nodes: search to narrow.' })); break; }
-    const d = h('div', { class: kindOf[n.f] || '' }, h('span', { class: 'ty', text: n.t }), ' ');
+    const d = h('div', { class: (kindOf[n.f] || '') + (away.has(n.id) ? ' away' : '') + (xtra.has(n.id) ? ' xtra' : ''),
+      title: away.has(n.id) ? 'From another moment of the visit (not on screen when the capture was at its fullest)' : xtra.has(n.id) ? 'Only in other clients’ captures (not in the base capture)' : null }, h('span', { class: 'ty', text: n.tn || n.t }), ' ');
     d.style.paddingLeft = 10 + (q ? 0 : Math.min(dep[n.id], 40) * 10) + 'px';
     if (n.x) d.append('"' + (n.x.length > 50 ? n.x.slice(0, 47) + '...' : n.x) + '" ');
     if (n.keyed && n.ch.length) d.append(h('span', { class: 'cd', text: n.ch[n.ch.length - 1].replace(/^.* #/, '#') + ' ' }));
@@ -782,6 +891,8 @@ function focusField(front) {
 function select(n, scroll) {
   if (!n) return;
   S.sel = n;
+  if (!S.showAway && awaySet(V()).has(n.id)) { S.showAway = true; draw(); syncToggles(); }   // picked from the tree: draw it
+  if (!S.showXtra && xtraSet(V()).has(n.id)) { S.showXtra = true; draw(); syncToggles(); }
   document.querySelectorAll('#canvas .sel, #ptree .sel').forEach(e => e.classList.remove('sel'));
   if (els[n.id]) { els[n.id].classList.add('sel'); if (scroll) els[n.id].scrollIntoView({ block: 'center', inline: 'nearest' }); }
   if (treeEls[n.id]) { treeEls[n.id].classList.add('sel'); treeEls[n.id].scrollIntoView({ block: 'nearest' }); }
@@ -792,11 +903,11 @@ function info(n) {
   s.append(h('h3', null, 'Node ', h('span', { class: 'mono', style: { textTransform: 'none' }, text: n.f })));
   const cr = h('div', { class: 'ncrumbs small' }); const chain = []; let p = n;
   while (p && chain.length < 80) { chain.unshift(p); p = p.p ? node(p.p) : null; }
-  chain.slice(-5).forEach((k, i, a) => { cr.append(h('span', { text: k.t, onclick: () => select(k, true) })); if (i < a.length - 1) cr.append(' › '); });
+  chain.slice(-5).forEach((k, i, a) => { cr.append(h('span', { text: k.tn || k.t, onclick: () => select(k, true) })); if (i < a.length - 1) cr.append(' › '); });
   s.append(cr, h('div', { style: { margin: '4px 0', fontWeight: 500, overflowWrap: 'anywhere' }, text: label(n) }));
   const kv = h('dl', { class: 'kv' });
   const row = (k, x) => { if (x) kv.append(h('dt', { text: k }), h('dd', { text: x })); };
-  row('value type', n.vt); row('seen', n.seen + ' of ' + v.of + ' capture(s)' + (n.seen < v.of ? ' — optional' : ''));
+  row('value type', n.vt); if (n.how && n.how !== 'base') row('clients', 'only in other clients’ captures (' + n.how + ')'); if (n.away) row('moment', 'another moment of the visit (not on screen when the capture was fullest)'); row('seen', n.seen + ' of ' + v.of + ' capture(s)' + (n.seen < v.of ? ' — optional' : ''));
   row('placed', n.how !== 'base' ? n.how + ' (some clients only)' : ''); row('card', n.ch.join(' › '));
   s.append(kv, h('div', { style: { marginTop: '6px' } }, h('button', { class: 'btn sm', text: '↑ Container', disabled: !n.p, onclick: () => select(node(n.p), true) })));
 }
@@ -1165,6 +1276,24 @@ function addDialog() {
       S.chainBuild = chain.checked; watchJob(j);
     } }]);
 }
+// Refresh captures: take in what the recorder wrote since the last ingest (its day file grows all day)
+async function loadRecorder() { try { S.rec = await api('/api/recorder'); } catch (e) { S.rec = null; } renderRefresh(); }
+function renderRefresh() {
+  const b = $('btnRefresh'), r = S.rec, busy = !!(S.job && S.job.running);
+  b.hidden = !r || !r.exists;
+  if (b.hidden) return;
+  const kb = Math.max(1, Math.round(r.bytes / 1024));
+  b.textContent = r.files ? 'Refresh captures (' + (r.bytes ? kb.toLocaleString() + ' KB new' : plural(r.files, 'file')) + ')' : 'Captures up to date';
+  b.title = r.files ? plural(r.files, 'recorder file') + ' new or changed since the last ingest. Refresh reads ' + (r.files === 1 ? 'it' : 'them') + ' and builds the changed links.\n' + r.folder
+    : 'Everything the recorder wrote is in the catalog.\n' + r.folder;
+  b.classList.toggle('on', !!r.files);
+  b.disabled = busy || !r.files;
+}
+async function refreshCaptures() {
+  if (S.job && S.job.running) { toast('Wait for the running job to finish.'); return; }
+  const j = await guarded(() => api('/api/ingest', { paths: [], recorder: true }));
+  if (j) { S.chainBuild = true; watchJob(j); }
+}
 function settingsDialog() {
   const s = S.sum, sac = h('input', { type: 'checkbox', checked: s.settings.sessions_are_clients });
   modal('Settings', h('div', null,
@@ -1181,6 +1310,9 @@ function settingsDialog() {
 
 // ------------------------------------------------------------ wiring
 $('btnAdd').onclick = addDialog;
+$('btnRefresh').onclick = refreshCaptures;
+setInterval(() => { if (!document.hidden) loadRecorder(); }, 10000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) loadRecorder(); });
 $('btnSet').onclick = settingsDialog;
 $('btnMask').onclick = toggleMask;
 document.addEventListener('visibilitychange', async () => {
@@ -1202,6 +1334,7 @@ document.addEventListener('keydown', e => {
 (async function start() {
   try { await loadSummary(); } catch (e) { $('main').append(h('div', { class: 'empty' }, h('h2', { text: 'Cannot reach the catalog' }), h('p', { text: e.message }))); return; }
   try { const j = await api('/api/job'); if (j.running) watchJob(j); } catch (e) { /* none */ }
+  loadRecorder();
   route();
 })();
 </script>

@@ -10,6 +10,10 @@ pairs them with the wrong partner. Alignment pairs them the way a text diff line
      labels, a period both lists show... An anchor never crosses another: order is kept.
   2. BETWEEN two anchors, the remaining elements are paired by shape alone, again in page order -
      the value next to "Financial Year" pairs with the value next to "Financial Year".
+  3. LEFTOVERS - one page wraps a part in one more container of the same kind ("Group / Group / List"
+     against "Group / List"): every shape below it differs, so nothing in that part paired. What is
+     left pairs by its LOOSE SHAPE (wrapper_shape: repeated steps folded into one) AND the same text,
+     again in page order. Text-bearing elements only: the text is what makes the pair sure.
 
 What pairs nothing is only on that side (one more row, a notice). Nothing here knows any portal,
 class name or wording: shapes and texts only.
@@ -135,6 +139,16 @@ def shape(e: Dict[str, Any]) -> str:
     return _COUNTER.sub("", path_of(e["key"]))
 
 
+def wrapper_shape(e: Dict[str, Any]) -> str:
+    """shape() with runs of the same step folded into one: an extra wrapper of the same kind (one more
+    Group around a menu on one page) does not change it."""
+    out: List[str] = []
+    for step in shape(e).split(" / "):
+        if not out or out[-1] != step:
+            out.append(step)
+    return " / ".join(out)
+
+
 def _common(a: Sequence[Hashable], b: Sequence[Hashable]) -> List[Tuple[int, int]]:
     """Index pairs of a longest common sequence of a and b (difflib, no junk heuristic)."""
     sm = SequenceMatcher(None, a, b, autojunk=False)
@@ -171,6 +185,13 @@ def align(fl: List[Dict[str, Any]], fp: List[Dict[str, Any]],
 
             for sh in sorted(uneven, key=lambda s: ga.index(shapes_a[s][0])):
                 _look_alikes(shapes_a[sh], shapes_b[sh], fl, fp, pairs, ambiguous)
+    used = set(pairs.values())
+    la = [i for i in a if i not in pairs and fl[i].get("text")]
+    lb = [j for j in b if j not in used and fp[j].get("text")]
+    if la and lb:
+        for x, y in _common([(wrapper_shape(fl[i]), fl[i]["text"]) for i in la],
+                            [(wrapper_shape(fp[j]), fp[j]["text"]) for j in lb]):
+            pairs[la[x]] = lb[y]
     return pairs
 
 

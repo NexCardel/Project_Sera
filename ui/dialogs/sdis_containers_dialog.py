@@ -1,23 +1,30 @@
 """
-ui/dialogs/sdis_containers_dialog.py - the container editor and the levels editor (SDIS Parts L + S)
-====================================================================================================
-Opened from the Distill dialog's side panel. Every change goes through core/sdis/config.py's editing
-helpers, which return a checked copy or raise ConfigError: a refused edit shows the check's reason
-in words and the document stays at its last good state. Save writes the synced office row through
-the `put` function the Distill dialog passes (db.put_sdis_containers).
+ui/dialogs/sdis_containers_dialog.py - the containers window, the container editor and the levels editor
+=========================================================================================================
+SDIS Parts S + L. ContainersDialog (Tracker dump -> Tools -> Containers..., admin PC only) lists each
+portal's Profile builder, dataset containers and Others; SGT feeds them from the SDISv2 tap's reads and
+the sdis_fields specs. It took over the side panel of the retired Distill dialog (SDISv1, 2026-12-06).
+
+Every change goes through core/sdis/config.py's editing helpers, which return a checked copy or raise
+ConfigError: a refused edit shows the check's reason in words and the document stays at its last good
+state. Save writes the synced office row through `put` (db.put_sdis_containers).
 """
 
 import copy
+import os
 import re
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt, QStringListModel, QTimer, Signal
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QCompleter, QDialog, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QMessageBox, QPushButton, QRadioButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QCheckBox, QComboBox, QCompleter, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView,
+    QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QRadioButton, QScrollArea, QTabBar, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from core.sdis import config, distill
+from core.sdis import config
 
 BG, PANEL, TEXT, MUTED, LINE, GREEN = "#202020", "#171717", "#F8F5F2", "#9a9ca3", "#444444", "#2E9B5F"
 OK, BAD, AMBER = "#3fd17f", "#e5534b", "#f0a830"
@@ -40,6 +47,42 @@ QCheckBox, QRadioButton {{ color: {TEXT}; }}
 """
 
 NOT_SET = "—"
+
+Where = Any            # a dataset container's name, or ("profile" | "others", portal)
+
+
+def where_label(where: Where) -> str:
+    if isinstance(where, tuple):
+        return "Profile builder" if where[0] == "profile" else "Others"
+    return where
+
+
+def container_fields(doc: Dict[str, Any], where: Where) -> List[str]:
+    if isinstance(where, tuple):
+        return list(((doc.get(where[0]) or {}).get(where[1])) or ())
+    for c in doc.get("containers") or ():
+        if c.get("name") == where:
+            return list(c.get("fields") or ())
+    return []
+
+
+def portal_containers(doc: Dict[str, Any], portal: str) -> List[Where]:
+    """Every place on the portal, in the order the window lists them."""
+    return [("profile", portal)] + [c["name"] for c in doc.get("containers") or () if c.get("portal") == portal] \
+        + [("others", portal)]
+
+
+def when_text(iso: str) -> str:
+    """'today 14:05' / 'yesterday 14:05' / '18 Sep 14:05'."""
+    if not iso:
+        return "never"
+    try:
+        t = datetime.fromisoformat(iso)
+    except ValueError:
+        return iso
+    days = (datetime.now(t.tzinfo).date() - t.date()).days
+    hm = t.strftime("%H:%M")
+    return f"today {hm}" if days == 0 else f"yesterday {hm}" if days == 1 else t.strftime("%d %b ") + hm
 
 
 def _label(text: str, name: str = "") -> QLabel:
@@ -225,13 +268,13 @@ class ContainerEditor(_EditorBase):
     """A dataset container (where = its name): name, fields with period / form / optional / proves,
     its own levels or the file's. A Profile builder or Others (where = (kind, portal)): its fields."""
 
-    def __init__(self, doc: Dict[str, Any], where: distill.Where, known: Dict[str, Any], labels: Dict[str, str],
+    def __init__(self, doc: Dict[str, Any], where: Where, known: Dict[str, Any], labels: Dict[str, str],
                  put: Callable[[Dict[str, Any]], int], parent: Optional[QWidget] = None) -> None:
         super().__init__(doc, known, labels, put, parent)
         self.where = where
         self.name = where if isinstance(where, str) else ""
         self.deleted = False
-        self.setWindowTitle("Edit container" if self.name else "Edit " + distill.where_label(where))
+        self.setWindowTitle("Edit container" if self.name else "Edit " + where_label(where))
         self.resize(1000 if self.name else 520, 560 if self.name else 420)
         outer = QVBoxLayout(self)
 
@@ -311,7 +354,7 @@ class ContainerEditor(_EditorBase):
     # ── fields ──
     def refill(self) -> None:
         c = self._container()
-        names = distill.container_fields(self.doc, self.where)
+        names = container_fields(self.doc, self.where)
         exc = c.get("exceptions") or {}
         level_names = [lv["name"] for lv in config.levels_of(c, self.doc)] if self.name else []
         self.fields.setRowCount(0)
@@ -435,3 +478,220 @@ class LevelsDialog(_EditorBase):
     def _edited(self) -> None:
         levels, lmap = self.levels.value()
         self.save_btn.setEnabled(self.apply(config.set_levels, levels, lmap))
+
+
+CHIP_COLOR = {"●": "#5aa9ff", "◆": "#3fd17f", "▲": "#b48cff"}
+
+
+class _Box(QFrame):
+    """One place on the portal: a title row with Edit, then its fields."""
+
+    def __init__(self, chip: str, title: str, meta: str, fields: List[str], note: str, on_edit: Callable[[], None],
+                 parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("box")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(11, 9, 11, 9)
+        head = QHBoxLayout()
+        c = QLabel(chip)
+        c.setStyleSheet(f"color: {CHIP_COLOR[chip]}; font-weight: 700;")
+        head.addWidget(c)
+        t = QLabel(title)
+        t.setStyleSheet("font-weight: 600;")
+        head.addWidget(t, 1)
+        head.addWidget(_label(meta, "hint"))
+        edit = QPushButton("✎")
+        edit.setToolTip("Edit")
+        edit.clicked.connect(on_edit)
+        head.addWidget(edit)
+        lay.addLayout(head)
+        lay.addWidget(_label("  ".join(f"[{f}]" for f in fields) if fields else "No fields yet", "hint"))
+        if note:
+            lay.addWidget(_label(note, "hint"))
+
+
+class ContainersDialog(QDialog):
+    """Tracker dump -> Tools -> Containers...: every portal's places, a new dataset container, the levels,
+    export / import of the containers file. Admin PC only (the caller checks)."""
+
+    def __init__(self, db: Any, parent: Optional[QWidget] = None, who: str = "") -> None:
+        super().__init__(parent)
+        self.db = db
+        self.who = who or os.environ.get("USERNAME", "") or "admin"
+        self._portals: Optional[List[str]] = None
+        self._portal = ""
+        self._refused = ""
+        self.setWindowTitle("SDIS containers")
+        self.setStyleSheet(STYLE + f"QFrame#box {{ background: {PANEL}; border: 1px solid {LINE}; border-radius: 8px; }}")
+        self.resize(560, 640)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.addWidget(_label("Where SGT puts each field it reads: a portal's Profile builder, its dataset "
+                             "containers and Others. Changes reach every PC through sync.", "hint"))
+        self.portal_bar = QTabBar()
+        self.portal_bar.setExpanding(False)
+        self.portal_bar.currentChanged.connect(self._portal_tab)
+        lay.addWidget(self.portal_bar)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        body = QWidget()
+        self.body_lay = QVBoxLayout(body)
+        self.body_lay.setContentsMargins(0, 0, 0, 0)
+        self.body_lay.setAlignment(Qt.AlignTop)
+        scroll.setWidget(body)
+        lay.addWidget(scroll, 1)
+        new = QPushButton("＋ New dataset container")
+        new.clicked.connect(self.new_container)
+        lay.addWidget(new)
+        row = QHBoxLayout()
+        for text, fn in (("Levels…", self.edit_levels), ("Export JSON", self.export_containers),
+                         ("Import JSON", self.import_containers)):
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        row.addStretch(1)
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        row.addWidget(close)
+        lay.addLayout(row)
+        self.file_hint = _label("", "hint")
+        lay.addWidget(self.file_hint)
+        self.refresh()
+
+    # ── the document ──
+    def portal_list(self) -> List[str]:
+        if self._portals is None:
+            from core.sdis.portals import portal_names
+            self._portals = portal_names()
+        return self._portals
+
+    def labels(self) -> Dict[str, str]:
+        return {r["name"]: r.get("label") or r["name"] for r in self.db.list_sdis_mcl(active_only=True)}
+
+    def doc(self) -> Dict[str, Any]:
+        row = self.db.get_sdis_containers()
+        return copy.deepcopy(row["doc"]) if row else copy.deepcopy(config.current())
+
+    def known(self) -> Dict[str, Any]:
+        return {"fields": [r["name"] for r in self.db.list_sdis_mcl()], "portals": self.portal_list()}
+
+    def put(self, doc: Dict[str, Any]) -> int:
+        return self.db.put_sdis_containers(doc, updated_by=self.who, portals=self.portal_list())
+
+    # ── the list ──
+    def _portal_tab(self, index: int) -> None:
+        self._portal = self.portal_bar.tabText(index) if index >= 0 else ""
+        self._fill()
+
+    def refresh(self) -> None:
+        names = self.portal_list()
+        self.portal_bar.blockSignals(True)
+        while self.portal_bar.count():
+            self.portal_bar.removeTab(0)
+        for n in names:
+            self.portal_bar.addTab(n)
+        i = names.index(self._portal) if self._portal in names else 0
+        self.portal_bar.setCurrentIndex(i)
+        self.portal_bar.blockSignals(False)
+        self._portal = names[i] if names else ""
+        self._fill()
+
+    def _fill(self) -> None:
+        while self.body_lay.count():
+            w = self.body_lay.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        portal, doc, labels = self._portal, self.doc(), self.labels()
+        for where in portal_containers(doc, portal) if portal else ():
+            fields = [labels.get(f, f) for f in container_fields(doc, where)]
+            if isinstance(where, tuple):
+                chip, title = ("●", "Profile builder") if where[0] == "profile" else ("▲", "Others")
+                meta, note = f"{len(fields)} field{'s' if len(fields) != 1 else ''}", ""
+            else:
+                c = next(c for c in doc["containers"] if c["name"] == where)
+                chip, title = "◆", where
+                meta = f"{len(config.counted_fields(c))} counted"
+                own = (c.get("exceptions") or {}).get("levels") is not None
+                lv = config.levels_of(c, doc)
+                note = (f"Own levels: {len(lv)} ({' · '.join(x['name'] for x in lv)})" if own else
+                        f"Levels from file: {' · '.join(x['name'] for x in lv)}" if lv else "No levels: shows k of n")
+                fields = [self._field_text(c, f, labels) for f in container_fields(doc, where)]
+            self.body_lay.addWidget(_Box(chip, title, meta, fields, note, lambda w=where: self.edit_container(w)))
+        row = self.db.get_sdis_containers()
+        if self._refused or config.last_errors():
+            why = self._refused or config.last_errors()[0]
+            self.file_hint.setText(f"Containers file refused: {why}" + (
+                f" The previous version (v{row['version']}) is still in use." if row else ""))
+            self.file_hint.setStyleSheet(f"color: {BAD};")
+        else:
+            self.file_hint.setStyleSheet("")
+            self.file_hint.setText(f"Containers file v{row['version']} · checked ✓ · saved "
+                                   f"{when_text(row['updated_at'])} by {row['updated_by'] or 'admin'}" if row
+                                   else "No containers file yet: the first container you add creates it.")
+
+    @staticmethod
+    def _field_text(c: Dict[str, Any], f: str, labels: Dict[str, str]) -> str:
+        exc = c.get("exceptions") or {}
+        marks = [m for m, on in (("period", c.get("period_field") == f), ("form", c.get("form_field") == f),
+                                 ("optional", f in (exc.get("optional") or ())),
+                                 (f"proves {(exc.get('proves') or {}).get(f)}", f in (exc.get("proves") or {}))) if on]
+        return labels.get(f, f) + (f" ({', '.join(marks)})" if marks else "")
+
+    # ── edits ──
+    def edit_container(self, where: Where) -> None:
+        ContainerEditor(self.doc(), where, self.known(), self.labels(), self.put, self).exec()
+        self._refused = ""
+        self._fill()
+
+    def edit_levels(self) -> None:
+        LevelsDialog(self.doc(), self.known(), self.labels(), self.put, self).exec()
+        self._fill()
+
+    def _refuse(self, e: Exception) -> None:
+        self._refused = str(e)
+        QMessageBox.warning(self, "Containers file refused", str(e))
+
+    def new_container(self) -> Optional[str]:
+        """A new dataset container needs a name and a first field (a container with none is refused)."""
+        portal = self._portal
+        if not portal:
+            return None
+        name, ok = QInputDialog.getText(self, "New dataset container", "Name of the container")
+        name = " ".join((name or "").split())
+        if not ok or not name:
+            return None
+        labels = self.labels()
+        if not labels:
+            QMessageBox.information(self, "New dataset container", "There are no fields in the library yet.")
+            return None
+        pick, ok = QInputDialog.getItem(self, "New dataset container", "First field", sorted(labels.values()), 0, False)
+        field = field_named(pick, labels) if ok else None
+        if field is None:
+            return None
+        try:
+            self.put(config.add_container(self.doc(), name, portal, [field], **self.known()))
+        except config.ConfigError as e:
+            self._refuse(e)
+            self._fill()
+            return None
+        self._refused = ""
+        self._fill()
+        return name
+
+    def export_containers(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Export containers file", "sdis_containers.json", "JSON (*.json)")
+        if path:
+            config.export(self.db, Path(path))
+
+    def import_containers(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Import containers file", "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            config.import_file(self.db, Path(path), self.who, self.portal_list())
+        except config.ConfigError as e:
+            self._refuse(e)
+        else:
+            self._refused = ""
+        self._fill()

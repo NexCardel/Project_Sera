@@ -24,6 +24,7 @@ The engine is one class made of parts, one module each:
   demotion        asking before a filing's status is lowered
   rows            the outbox, dataset rules, tracker keys and the row payload
   sdis_rows       SDIS containers and Others values
+  sdis2_rows      SDISv2 field reads (the tap's results) into containers and tracker rows
   ending          parking, finishing a session, the client-unknown alert
   persistence     the crash snapshot and its recovery
   journal         the HUD pill, the local log, the daily digest, the portal-change watch
@@ -107,13 +108,14 @@ from .merge import Merging
 from .demotion import Demotion
 from .rows import Rows
 from .sdis_rows import SdisRows
+from .sdis2_rows import Sdis2Rows
 from .ending import Ending
 from .persistence import CrashSafety
 from .journal import Journal
 from .evidence_hooks import EvidenceHooks
 
 
-class SgtEngine(Boundaries, Reading, DraftBuilder, Identity, Merging, Demotion, Rows, SdisRows, Ending,
+class SgtEngine(Boundaries, Reading, DraftBuilder, Identity, Merging, Demotion, Rows, SdisRows, Sdis2Rows, Ending,
                 CrashSafety, Journal, EvidenceHooks):
     """One per router. observe() is called once per in-scope tick; it never raises. Each part of the
     engine lives in its own module (see the package docstring); this class joins them and holds the
@@ -157,9 +159,11 @@ class SgtEngine(Boundaries, Reading, DraftBuilder, Identity, Merging, Demotion, 
         self._ask_demotion = ask_demotion
         self._demotions: Dict[str, Tuple[Session, Slot, str, str]] = {}
         self._demotion_answers: "collections.deque[Tuple[str, bool]]" = collections.deque()   # from the UI thread
-        # SDIS's own recorder (core.sdis.recorder.SdisRecorder), or None. It is only offered the
-        # pages SGT's change gate let through, after SGT's own read; see _observe.
+        # SDIS's page tap (tools/SDISv2/tap.SdisV2Tap; in tests also v1's SdisRecorder), or None. It is
+        # only offered the pages SGT's change gate let through, after SGT's own read; see _observe.
+        # Its field reads come back through take_sdis2 and are applied on SGT's tick (sdis2_rows.py).
         self._sdis = sdis
+        self._init_sdis2()
         # SCC-U (core.scc.SccHost), or None. It only ever gets copies; see _hand_to_scc.
         self._scc = scc
         # VSDC247-V verifier for payload verification enrichment

@@ -2282,8 +2282,8 @@ class TrackerDumpWindow(QWidget):
             self._resolve_timer.stop()
 
     def has_open_windows(self) -> bool:
-        """A dialog or menu this page opened is still on screen (Sera Distill is non-modal, so the
-        user can leave the page with it open). The page must not be released while one is."""
+        """A dialog or menu this page opened is still on screen (a non-modal dialog lets the
+        user leave the page with it open). The page must not be released while one is."""
         for child in self.findChildren(QWidget):
             try:
                 if child.isWindow() and child.isVisible():
@@ -3517,18 +3517,26 @@ class TrackerDumpWindow(QWidget):
         except Exception as e:
             MessageBox.warning(self, "GST Reconciliation Log", f"Could not open the reconciliation log: {e}")
 
-    def _open_distill(self):
-        """Sera Distill (SDIS Part L): the admin PC only; the dialog is non-modal and kept alive here."""
+    def _open_sdis_containers(self):
+        """SDIS containers (Parts S + L): where SGT puts each field it reads. Admin PC only."""
         if not self.db.is_admin_pc():
-            MessageBox.information(self, "Sera Distill", "Sera Distill runs on the admin PC only.")
+            MessageBox.information(self, "SDIS containers", "The containers are edited on the admin PC only.")
             return
-        dlg = getattr(self, "_distill_dialog", None)
-        if dlg is None:
-            from ui.dialogs.sdis_dialog import SdisDialog
-            dlg = self._distill_dialog = SdisDialog(self.db, self)
-        dlg.show()
-        dlg.raise_()
-        dlg.activateWindow()
+        from ui.dialogs.sdis_containers_dialog import ContainersDialog
+        ContainersDialog(self.db, self).exec()
+
+    def _open_sdis2_catalog(self):
+        """SDISv2 catalog (Parts C and D): pick fields on each page's maxPage and publish them. Admin PC only.
+        It runs as a child process with its own local web page; its Publish reaches every PC through the
+        synced sdis2_published table (core/sdis2_bridge.py)."""
+        if not self.db.is_admin_pc():
+            MessageBox.information(self, "SDIS v2 catalog", "The SDIS v2 catalog runs on the admin PC only.")
+            return
+        try:
+            from core.sdis2_bridge import catalog_host
+            catalog_host(self.db).open()
+        except Exception as e:
+            MessageBox.warning(self, "SDIS v2 catalog", f"The catalog could not start: {type(e).__name__}: {e}")
 
     def _open_insights(self):
         """Sera Insights: accuracy trend, retrain decisions, card settings, "not applicable" marks."""
@@ -3563,8 +3571,11 @@ class TrackerDumpWindow(QWidget):
         act_export_ev = menu.addAction(_safe_qta_icon("mdi.file-search-outline", T["mint"]), "Export SGT Evidence (JSON)")
         act_export_ev.triggered.connect(self._export_sgt_evidence)
 
-        act_distill = menu.addAction(_safe_qta_icon("mdi.flask-outline", T["mint"]), "Distill…")
-        act_distill.triggered.connect(self._open_distill)
+        act_containers = menu.addAction(_safe_qta_icon("mdi.package-variant", T["mint"]), "SDIS containers…")
+        act_containers.triggered.connect(self._open_sdis_containers)
+
+        act_catalog = menu.addAction(_safe_qta_icon("mdi.sitemap-outline", T["mint"]), "SDIS v2 catalog…")
+        act_catalog.triggered.connect(self._open_sdis2_catalog)
 
         act_insights = menu.addAction(_safe_qta_icon("mdi.lightbulb-on-outline", T["mint"]), "Insights…")
         act_insights.triggered.connect(self._open_insights)

@@ -36,6 +36,7 @@ Long work (ingest, build all) runs as ONE background job at a time; the UI polls
   POST /api/publish                   {portal?}  -> published to every PC (Part D; the caller's publish step)
   POST /api/settings                  {sessions_are_clients: bool}
   GET  /api/job                       the current (or last) job
+  GET  /api/recorder                  the recorder folder's new or grown day files (the Refresh button)
 """
 
 import json
@@ -61,6 +62,9 @@ from . import picker                                           # noqa: E402
 log = logging.getLogger("sdis.catalog.server")
 UI_FILE = HERE / "catalog_ui.html"
 MAX_BODY = 20 * 1024 * 1024
+LINK_POST = r"/api/link/(\d+)/(build|field|field/delete|meta|try|import)"
+POST_ROUTE = re.compile(LINK_POST + r"|/api/(datasets/save|datasets/delete|datasets/members|ingest|build|export"
+                        r"|publish|settings)")
 
 
 class Jobs:
@@ -195,6 +199,9 @@ def make_handler(cat: cat_mod.Catalog, token: str, port: int, mask_default: bool
             if path == "/api/job":
                 self._json(jobs.get())
                 return
+            if path == "/api/recorder":
+                self._json(cat.recorder_pending())
+                return
             if path == "/api/fields":
                 pid = (q.get("portal") or [None])[0]
                 self._json({"fields": cat.fields(portal_id=int(pid) if pid else None)})
@@ -219,6 +226,9 @@ def make_handler(cat: cat_mod.Catalog, token: str, port: int, mask_default: bool
                 self._send(200, json.dumps(doc, ensure_ascii=False, indent=1, sort_keys=True).encode("utf-8"),
                            "application/json; charset=utf-8", {"Content-Disposition": f'attachment; filename="{name}"'})
                 return
+            if POST_ROUTE.fullmatch(path):               # a POST-only route asked by GET: say so, not "not found"
+                self._json({"error": "use POST for " + path}, HTTPStatus.METHOD_NOT_ALLOWED, {"Allow": "POST"})
+                return
             self._error(HTTPStatus.NOT_FOUND, "not found")
 
         # ---------------------------------------------------- POST
@@ -230,7 +240,7 @@ def make_handler(cat: cat_mod.Catalog, token: str, port: int, mask_default: bool
             self._run(lambda: self._post(u.path, self._body()))
 
         def _post(self, path: str, b: Dict[str, Any]) -> None:
-            m = re.fullmatch(r"/api/link/(\d+)/(build|field|field/delete|meta|try|import)", path)
+            m = re.fullmatch(LINK_POST, path)
             if m:
                 lid, act = int(m.group(1)), m.group(2)
                 if act == "build":

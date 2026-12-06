@@ -5,10 +5,14 @@ App entry point for Project Sera.
 """
 
 import sys
-# SDIS "Find datapoints" (Part O): the app's own program started as a mining child, before Qt or the database.
-if '--sdis-mine' in sys.argv:
-    from core.sdis.mine_process import run
-    sys.exit(run(sys.argv))
+# SDISv2 (docs/Blueprint/sdis-v2-production-blueprint.md): the catalog's ingest/build child (Part C) and its
+# web UI (Part D) started from the frozen app, before Qt or the database. They never open Sera's databases.
+if '--sdis2-catalog' in sys.argv:
+    from tools.SDISv2.catalog_process import run as run_sdis2_catalog
+    sys.exit(run_sdis2_catalog(sys.argv[sys.argv.index('--sdis2-catalog') + 1:]))
+if '--sdis2-serve' in sys.argv:
+    from tools.SDISv2.cli import main as sdis2_cli
+    sys.exit(sdis2_cli(["catalog", "serve"] + sys.argv[sys.argv.index('--sdis2-serve') + 1:]))
 # UCW: the capture worker (core/capture/worker_main) - all of SGT's UI Automation reads, in a process of its own.
 if '--capture-worker' in sys.argv:
     from core.capture.worker_main import run as run_capture_worker
@@ -818,7 +822,7 @@ class SeraApp:
             # SDIS Part T: portals registered from service login links join the scope gate (read lazily).
             scope.set_services_source(self.db.get_services)
             # SDIS Part Q / S.3: the synced sdis_fields table -> sdis_fields.json, SGT's third spec
-            # file; the sdis_config row -> sdis_containers.json.
+            # file; the sdis_config row -> sdis_containers.json; SDISv2: sdis2_published -> its local file.
             threading.Thread(target=self._write_sdis_files, name="sdis-fields", daemon=True).start()
             self.vsdc_hud = VSDCHudPill()
             self.vsdc_worker = VSDCWorker(parent=self.app)
@@ -3226,9 +3230,19 @@ class SeraApp:
         except Exception as e:
             print(f"[SDIS] sdis_containers.json not written: {type(e).__name__}")
 
+    def _write_sdis2_published(self):
+        """SDISv2 Part D: the synced sdis2_published table -> <SDISv2 data>/sdis2_published.json, which the
+        SGT tap's field reader loads (admin PC: the catalog's published file goes into the table first)."""
+        try:
+            from core.sdis2_bridge import refresh
+            refresh(self.db)
+        except Exception as e:
+            print(f"[SDISv2] sdis2_published.json not written: {type(e).__name__}")
+
     def _write_sdis_files(self):
         self._write_sdis_fields()
         self._write_sdis_containers()
+        self._write_sdis2_published()
 
     def _on_live_sync_received(self, sender_username: str = "", sender_host: str = ""):
         """Called from SyncPeerService background thread. Under v3 (P0-4), live in-place replacement
@@ -3354,6 +3368,9 @@ class SeraApp:
                 self._write_sdis_fields()   # SDIS Part Q: another PC registered/renamed/retired a field
             if "sdis_config" in (info.get("tables") or ()):
                 self._write_sdis_containers()   # SDIS Part S.3: another PC edited the containers
+            if "sdis2_published" in (info.get("tables") or ()):
+                threading.Thread(target=self._write_sdis2_published, name="sdis2-published",
+                                 daemon=True).start()   # SDISv2 Part D: the admin PC published fields
             if "tracker_dump" in (info.get("tables") or ()):
                 # Another PC filed something or its status changed. The containers the LTT sheet
                 # and tracker list read are a local cache of tracker_dump that sync does not touch:

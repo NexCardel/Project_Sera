@@ -41,6 +41,7 @@ HERE = Path(__file__).resolve().parent
 
 from . import max_page as mpg                                  # noqa: E402
 from . import max_page_serial as mps                           # noqa: E402
+from . import render                                           # noqa: E402
 from .keys import page_slug                    # noqa: E402
 
 REPO = HERE.parents[2]
@@ -127,6 +128,61 @@ def template_texts(v: Dict[str, Any], ch: Dict[str, List[str]]) -> set:
             if n.get("label") or n.get("vt") in ("label", "control") or len(cards_of.get(n["h"], ())) >= 2}
 
 
+def looks(v: Dict[str, Any], bx: Dict[str, Any], txt: Dict[str, str]) -> Dict[str, Dict[str, Any]]:
+    """{node id: how render.py would draw it}, so the catalog page looks like the raw view render:
+      tx  the node draws its text (the innermost named node wins), fs its font px, ln inside a link,
+          ic an icon font glyph shown as its U+ codes
+      bx  the node draws a look of its own (button, edit box, table, image...)
+      tn  its control type name (the look's CSS class)
+      nt  drawn texts at or below it (the outline hides wrappers of fewer than 2)
+    Decided twice: once over the nodes on screen at the fullest moment (the page), once over every node,
+    which gives the nodes from other moments ("away") the look they had then."""
+    order = v["nodes"]
+    at = {n["id"]: k for k, n in enumerate(order)}
+
+    def raw(away_out):
+        out = []
+        for n in order:
+            ct = n.get("ctype")
+            if ct is None and str(n.get("type", "")).isdigit():
+                ct = int(n["type"])
+            out.append({"parent": at.get(n["parent"], -1), "ctype": ct, "name": txt.get(n["id"], ""),
+                        "rect": bx.get(n["id"]), "present": not (away_out and n.get("away"))})
+        return out
+
+    res: Dict[str, Dict[str, Any]] = {}
+    lh = None
+    for comp_view in ("present", "all"):
+        nodes = render._norm(raw(True))
+        render._decide(nodes, comp_view)
+        if lh is None:
+            lh = render._line_h(nodes)
+        kids: Dict[int, List[int]] = {}
+        for n in nodes:
+            if n["p"] >= 0:
+                kids.setdefault(n["p"], []).append(n["i"])
+        held: Dict[int, int] = {}
+        for n in nodes:                           # bottom-up without recursion (any node order)
+            if n["text_drawn"]:
+                k, hops = n["i"], 0
+                while k >= 0 and hops < 512:
+                    held[k] = held.get(k, 0) + 1
+                    k, hops = nodes[k]["p"], hops + 1
+        for n in nodes:
+            nid = order[n["i"]]["id"]
+            if nid in res or (comp_view == "present" and not n["in_view"]):
+                continue
+            o: Dict[str, Any] = {"tn": n["type"], "tx": bool(n["text_drawn"]), "bx": bool(n["box_drawn"]),
+                                 "nt": held.get(n["i"], 0)}
+            if n["text_drawn"]:
+                e = render._el(n, "text", lh, 0, 0)
+                o["fs"], o["ln"] = e["fs"], bool(e["link"])
+                if e["icon"]:
+                    o["ic"] = e["txt"]
+            res[nid] = o
+    return res
+
+
 def page_data(mp: Dict[str, Any], caps: List[mps.SerialCapture], mask: bool = False,
               mcl: Optional[List[str]] = None, fields: Optional[Dict[str, Any]] = None,
               texts: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
@@ -138,6 +194,7 @@ def page_data(mp: Dict[str, Any], caps: List[mps.SerialCapture], mask: bool = Fa
         ch = mps.chains(v)
         kids = {n["parent"] for n in v["nodes"]}
         keep = template_texts(v, ch) if mask else set()
+        lk = looks(v, bx, {n["id"]: txt.get(n["id"], "") for n in v["nodes"]})
         nodes = []
         for n in v["nodes"]:
             t = txt.get(n["id"], "")
@@ -147,7 +204,7 @@ def page_data(mp: Dict[str, Any], caps: List[mps.SerialCapture], mask: bool = Fa
             nodes.append({"f": n["front"], "id": n["id"], "p": n["parent"], "t": n["type"], "b": bx.get(n["id"]),
                           "x": t, "vt": n.get("vt", ""), "seen": n["seen"], "how": n["how"], "ch": ch[n["front"]],
                           "keyed": bool(c and c.get("repeat") in mps.KEYED), "path": n["path"],
-                          "leaf": n["id"] not in kids})
+                          "leaf": n["id"] not in kids, "away": bool(n.get("away")), **lk.get(n["id"], {})})
         variants.append({"id": v["id"], "of": v["of"], "base": v["base"], "nodes": nodes,
                          "attach": v.get("attach", [])})
     return {"page": mp["page"], "slug": page_slug(mp["page"]), "captures": list(mp["captures"]),
@@ -321,9 +378,12 @@ function draw() {
   const avail = Math.max(400, $('pagebox').clientWidth - 30), sc = Math.min(1, avail / W);
   cv.style.width = W * sc + 'px'; cv.style.height = H * sc + 'px';
   const dep = {}; ns.forEach(n => dep[n.id] = depth(n));
+  // text is drawn only on a node with no text anywhere below it (not just in its direct children)
+  const byId = {}, textBelow = new Set(); V().nodes.forEach(k => { byId[k.id] = k; });
+  V().nodes.forEach(k => { if (!k.x) return; for (let p = k.p; p && !textBelow.has(p); p = byId[p] && byId[p].p) textBelow.add(p); });
   const order = ns.slice().sort((a, b) => (a.leaf - b.leaf) || (dep[a.id] - dep[b.id]) || (b.b[2] * b.b[3] - a.b[2] * a.b[3]));
   order.forEach(n => {
-    const leaf = n.leaf || (n.x && !V().nodes.some(k => k.p === n.id && k.x));
+    const leaf = n.leaf || (n.x && !textBelow.has(n.id));
     const d = mk('div', 'n ' + (leaf ? 'l ' : 'c ') + n.t);
     if (leaf) d.textContent = n.x || (n.t === 'Image' ? 'image' : '');
     if (n.seen < V().of) d.classList.add('opt');

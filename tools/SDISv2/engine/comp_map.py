@@ -348,13 +348,13 @@ def build(rec, source="", note="", structure_dir=None):
 
 
 def default_out(src: Path) -> Path:
-    return src.parent / f"map_{src.stem}.html"
+    return render.PRE_DEV_OUT / f"map_{src.stem}.html"      # SDISv2: its data folder, never beside the input
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="The page map: a comp page over time, for a non-technical reader.")
     ap.add_argument("src", help="a comp_*.json or capture_*.json")
-    ap.add_argument("--out", help="output path (default: map_<input stem>.html beside the input)")
+    ap.add_argument("--out", help="output path (default: map_<input stem>.html in the SDISv2 data folder)")
     ap.add_argument("--open", action="store_true", help="open the page in the default browser")
     a = ap.parse_args(argv)
     src = Path(a.src)

@@ -129,3 +129,11 @@ def test_sessionless_reads_of_two_clients_stay_apart(setup):
     assert set(r.join._s) == {"client:AAAAA1111A", "client:BBBBB2222B"}
     none = r.read(_last_snapshot(0), fx.ITR_LINK, None, "Income Tax", "")
     assert none["variant"] is not None and none["datasets"] == []
+
+
+def test_untargeted_lists_the_fields_that_write_nowhere():
+    from tools.SDISv2.reader import untargeted
+    fields = [{"name": "a"}, {"name": "b", "tracker": "status"}, {"name": "c", "mcl": "Trade name"},
+              {"name": "d", "datasets": ["k"]}, {"name": "e", "kind": "evidence", "rules": {}},
+              {"name": "f", "tracker": None, "mcl": None, "datasets": [], "kind": "value"}]
+    assert untargeted(fields) == ["a", "f"]

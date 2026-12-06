@@ -531,14 +531,12 @@ def render_html(docs, meta, doc="auto", comp_view="present"):
 
 def default_out(src, meta):
     """render_<input stem>.html. The stem keeps its kind prefix (capture_, comp_, sdis_): a capture and a comp
-    page from one session would otherwise share a name. Recorder and corpus inputs go to the pre-dev output
-    folder, never beside the data (sdis_capture is shipped to the admin PC)."""
+    page from one session would otherwise share a name. SDISv2: every render goes to its data folder
+    (PRE_DEV_OUT), never beside the input (sdis_capture is shipped to the admin PC; the repo is tracked)."""
     name = src.stem
     if meta["kind"] == "record":
         name += f"_line{meta['index']}"
-    to_pre_dev = src.suffix == ".jsonl" or src.parent.name == "sdis_capture" or "corpus" in src.parts
-    folder = PRE_DEV_OUT if to_pre_dev else src.parent
-    return folder / f"render_{name}.html"
+    return PRE_DEV_OUT / f"render_{name}.html"
 
 
 def check_out(out):
@@ -548,7 +546,7 @@ def check_out(out):
         raise ValueError("never write a render into sdis_capture")
     pre = PRE_DEV_OUT.resolve()
     if REPO.resolve() in p.parents and pre not in p.parents:
-        raise ValueError("inside the repo a render goes only to tools/pre_dev/class_diff/output")
+        raise ValueError(f"inside the repo a render goes only to the SDISv2 data folder ({pre})")
 
 
 def write_html(out, html):
@@ -565,7 +563,7 @@ def main(argv=None):
     ap.add_argument("--doc", default="auto", help="doc index, 'all', or 'auto' (default)")
     ap.add_argument("--record", help="record file: line index (default: last), or 'list' (writes nothing)")
     ap.add_argument("--comp-view", default="present", choices=["present", "all"])
-    ap.add_argument("--out", help="output path (default: beside the input, see default_out)")
+    ap.add_argument("--out", help="output path (default: the SDISv2 data folder, see default_out)")
     ap.add_argument("--open", action="store_true", help="open the page in the default browser")
     ap.add_argument("--groups", action="store_true",
                     help="draw the repeating groups (cards.py): members boxed, distinct slots marked; writes *_groups.html")

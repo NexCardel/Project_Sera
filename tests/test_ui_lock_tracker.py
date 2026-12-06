@@ -492,7 +492,7 @@ def test_tools_menu_entries_in_order(make_window, monkeypatch):
     win.btn_preferences.click()
     assert shown == [["Re-Resolve Identities (SRPF)", "Map Datapoints to MCL Columns…", "Open LTT sheet",
                       "Open GST Reconciliation Log", "Export Captures (CSV)", "Export SGT Evidence (JSON)",
-                      "Distill…", "Clear All Captures"]]
+                      "SDIS containers…", "SDIS v2 catalog…", "Insights…", "Clear All Captures"]]
 
 
 def test_re_resolve_reports_how_many_captures_changed(make_window, monkeypatch):

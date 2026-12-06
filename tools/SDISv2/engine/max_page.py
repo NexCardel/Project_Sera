@@ -79,7 +79,7 @@ from . import card_match                                       # noqa: E402
 from . import comp_map                                         # noqa: E402
 from . import render                                           # noqa: E402
 from . import snapshot_diff as sd                              # noqa: E402
-from .align import align, pair_moved, shape    # noqa: E402
+from .align import align, pair_moved, shape, wrapper_shape    # noqa: E402
 from .keys import page_slug, path_of           # noqa: E402
 from .labels import element_type               # noqa: E402
 
@@ -91,6 +91,13 @@ SPLIT_SHARE, MIN_PAGE_TEXTS = sd.SPLIT_SHARE, sd.MIN_PAGE_TEXTS     # one rule w
 
 def _all(e) -> bool:
     return True
+
+
+def _live(e) -> bool:
+    """Takes part in pairing: not from another moment of its capture's visit (away_from_fullest). A visit
+    that showed two screens holds two of many things (two menus, two headers); the other screen's copy
+    must not take the partner of this screen's. An away node is added, flagged, instead."""
+    return not (e.get("node") or {}).get("away")
 
 
 def text_hash(text: str) -> str:
@@ -147,6 +154,7 @@ class Capture:
         self.new_of = {i: n for n, i in enumerate(keep_idx)}
         self.fl: List[Dict[str, Any]] = []
         ox, oy = side.origin
+        away = away_from_fullest(side.fl, keep_idx)
         for i in keep_idx:
             e = side.fl[i]
             r = side.rect(i)
@@ -154,7 +162,8 @@ class Capture:
             self.fl.append({"key": path_of(e["key"]), "text": text_hash(e["text"]), "plain": e["text"],
                             "parent": self.new_of.get(p, -1) if p >= 0 else -1, "type": e["type"],
                             "node": {"rect": [r[0] - ox, r[1] - oy, r[2], r[3]] if r else None,
-                                     "ctype": (e.get("node") or {}).get("ctype")},
+                                     "ctype": (e.get("node") or {}).get("ctype"),
+                                     "away": i in away},
                             "vt": element_type(e) if e["text"] else "", "card": self.cards.get(i), "src": i})
         self.card_of: Dict[int, int] = {}                # new index -> its innermost kept card (original)
         for k in sorted(self.cards, key=lambda k: side.fl[k]["depth"]):
@@ -219,6 +228,42 @@ def _rect(e):
     return r if r and len(r) >= 4 and r[2] > 0 and r[3] > 0 else None
 
 
+def away_from_fullest(fl: List[Dict[str, Any]], idx: List[int]) -> set:
+    """The nodes of idx that were NOT on screen at the capture's fullest moment: the snapshot with the
+    most of idx on screen (the earliest on a tie), from each comp node's "seen" runs [[first, last], ...]
+    (comp_map's time). A visit that changed screen without a new page (a logout, a closed form) keeps both
+    screens in one comp page; drawn together they lie on each other. The last snapshot is no answer: a
+    visit often ends on a smaller screen. A capture without "seen" (an old comp page) has nothing away."""
+    per: Dict[int, int] = defaultdict(int)
+    for i in idx:
+        for a, b in fl[i].get("seen") or []:
+            for s in range(a, b + 1):
+                per[s] += 1
+    if not per:
+        return set()
+    best = max(per, key=lambda s: (per[s], -s))
+    away = {i for i in idx if fl[i].get("seen") and not any(a <= best <= b for a, b in fl[i]["seen"])}
+    # a container whose own run missed that moment while something inside it was on screen (its key
+    # changed, say) is on the page: only what is away with everything under it counts as away
+    for i in idx:
+        if i in away:
+            continue
+        p, hops = fl[i].get("parent", -1), 0
+        while p is not None and p >= 0 and hops < 512:
+            away.discard(p)
+            p, hops = fl[p].get("parent", -1), hops + 1
+    return away
+
+
+def _seen_as(node, e) -> None:
+    """A node takes its box from capture entry e, and with it e's moment: it is "away" (not on screen
+    at that capture's fullest moment, away_from_fullest) exactly when it was in that capture."""
+    if (e.get("node") or {}).get("away"):
+        node["away"] = True
+    else:
+        node.pop("away", None)
+
+
 def _centre(r):
     return r[0] + r[2] / 2, r[1] + r[3] / 2
 
@@ -230,28 +275,52 @@ def _depths(fl) -> List[int]:
     return d
 
 
+WRAP_HOPS = 3     # at most this many unpaired one-child containers are seen through (_wrapper_parent)
+
+
+def _wrapper_parent(fl, k: int, paired, nkids) -> int:
+    """k's parent seen through WRAPPERS: an ancestor that is not paired and holds only one child is skipped
+    (at most WRAP_HOPS). One client's page wraps a part in one more container than another's; with it seen
+    through, the part's own containers still find their partners. -1 = the page root."""
+    p, hops = fl[k]["parent"], 0
+    while p >= 0 and p not in paired and nkids.get(p, 0) == 1 and hops < WRAP_HOPS:
+        p, hops = fl[p]["parent"], hops + 1
+    return p
+
+
+def _nkids(fl) -> Dict[int, int]:
+    n: Dict[int, int] = defaultdict(int)
+    for e in fl:
+        n[e["parent"]] += 1
+    return n
+
+
 def pair(fl, fp) -> Dict[int, int]:
     """{index in fl: index in fp}. Serial as shipped (align + pair_moved), then the leftovers level by level
     (parents first): a leftover pairs only with a leftover of the SAME shape whose parent is the partner of
-    its own parent (both page roots counts), closest offset from the nearest paired node first."""
-    pairs = pair_moved(fl, fp, align(fl, fp, _all), _all)
+    its own parent (both page roots counts), closest offset from the nearest paired node first. The shape is
+    align.wrapper_shape and the depth is free, so the part under one extra wrapper still pairs (its parent
+    having paired first)."""
+    pairs = pair_moved(fl, fp, align(fl, fp, _live), _live)
     anchors = [(_centre(_rect(fl[i])), _centre(_rect(fp[j]))) for i, j in pairs.items() if _rect(fl[i]) and _rect(fp[j])]
-    da, db = _depths(fl), _depths(fp)
+    da = _depths(fl)
     rank_a, rank_b = _sibling_rank(fl), _sibling_rank(fp)
+    nka, nkb = _nkids(fl), _nkids(fp)
     for depth in range(max(da, default=-1) + 1):
         used = set(pairs.values())
         by_b: Dict[Tuple[str, int], List[int]] = defaultdict(list)
         for j, e in enumerate(fp):
-            if j not in used and db[j] == depth:
-                by_b[(shape(e), e["parent"])].append(j)
+            if j not in used and _live(e):
+                by_b[(wrapper_shape(e), _wrapper_parent(fp, j, used, nkb))].append(j)
         cands = []
         for i, e in enumerate(fl):
-            if i in pairs or da[i] != depth:
+            if i in pairs or da[i] != depth or not _live(e):
                 continue
-            pp = pairs.get(e["parent"]) if e["parent"] >= 0 else -1
+            wp = _wrapper_parent(fl, i, pairs, nka)
+            pp = pairs.get(wp) if wp >= 0 else -1
             if pp is None:
                 continue
-            js = by_b.get((shape(e), pp))
+            js = by_b.get((wrapper_shape(e), pp))
             if not js:
                 continue
             ra = _rect(e)
@@ -274,19 +343,24 @@ def pair(fl, fp) -> Dict[int, int]:
             if i not in pairs and j not in taken:
                 pairs[i] = j
                 taken.add(j)
-    return _tree_consistent(fl, fp, pairs)
+    return _tree_consistent(fl, fp, pairs, nka, nkb)
 
 
-def _tree_consistent(fl, fp, pairs: Dict[int, int]) -> Dict[int, int]:
+def _tree_consistent(fl, fp, pairs: Dict[int, int], nka=None, nkb=None) -> Dict[int, int]:
     """Keep a pair only when the two parents are partners too (page roots with page roots), top down. A
-    node serial paired under an unpaired parent would sit in two places of the maxPage."""
+    node serial paired under an unpaired parent would sit in two places of the maxPage. Parents are seen
+    through unpaired one-child wrappers (_wrapper_parent)."""
+    nka = nka if nka is not None else _nkids(fl)
+    nkb = nkb if nkb is not None else _nkids(fp)
     out: Dict[int, int] = {}
+    taken: set = set()
     da = _depths(fl)
     for i in sorted(pairs, key=lambda i: (da[i], i)):
         j = pairs[i]
-        pi, pj = fl[i]["parent"], fp[j]["parent"]
+        pi, pj = _wrapper_parent(fl, i, out, nka), _wrapper_parent(fp, j, taken, nkb)
         if (pi < 0 and pj < 0) or (pi >= 0 and out.get(pi) == pj):
             out[i] = j
+            taken.add(j)
     return out
 
 
@@ -331,7 +405,14 @@ def plan(fv, fc) -> Dict[str, Any]:
         sibs = kids[e["parent"]]
         prev = next((s for s in reversed(sibs[:sibs.index(k)]) if s in back), None)
         nxt = next((s for s in sibs[sibs.index(k) + 1:] if s in back), None)
-        sub = _subtree(fc, k)
+        whole = _subtree(fc, k)
+        inside, sub = {k}, [k]
+        for n in whole[1:]:                            # not what paired under it (seen through a wrapper)
+            if n not in back and fc[n]["parent"] in inside:
+                inside.add(n)
+                sub.append(n)
+        if len(sub) < len(whole) and not any(fc[n]["text"] for n in sub):
+            continue                                   # a bare wrapper around paired nodes: nothing new
         blocks.append({"k": k, "nodes": sub, "texts": sum(1 for n in sub if fc[n]["text"]),
                        "prev": prev, "next": nxt, "anchored": prev is not None or nxt is not None})
     texts = sum(1 for e in fc if e["text"])
@@ -410,7 +491,7 @@ def flat(v: Dict[str, Any]) -> List[Dict[str, Any]]:
     idx = {n["id"]: k for k, n in enumerate(v["nodes"])}
     bx = boxes(v)
     return [{"key": n["path"], "text": n["h"], "parent": idx.get(n["parent"], -1), "type": n["type"],
-             "node": {"rect": bx.get(n["id"]), "ctype": n.get("ctype")}, "meta": n}
+             "node": {"rect": bx.get(n["id"]), "ctype": n.get("ctype"), "away": bool(n.get("away"))}, "meta": n}
             for n in v["nodes"]]
 
 
@@ -462,6 +543,7 @@ def apply(mp, v: Dict[str, Any], cap: Dict[str, Any], pl: Dict[str, Any]) -> Dic
         if base and _rect(fc[j]):
             nodes[i]["box"] = list(_rect(fc[j]))
             nodes[i].pop("at", None)
+            _seen_as(nodes[i], fc[j])
     v["of"] += cap["weight"]
     v["captures"] = sorted(set(v["captures"]) | set(cap["labels"]))
     if base:
@@ -496,6 +578,8 @@ def apply(mp, v: Dict[str, Any], cap: Dict[str, Any], pl: Dict[str, Any]) -> Dic
                 node["at"] = {"anchor": anchor_v, "dx": r[0] - ar[0], "dy": r[1] - ar[1], "w": r[2], "h": r[3]}
             elif r:                                    # nothing to hang it on: the capture's own box
                 node["box"] = list(r)
+            if r:
+                _seen_as(node, e)
             made.append(node)
         added[how] += len(made)
         # where the block goes: after the previous paired sibling's subtree, else before the next one,
@@ -531,6 +615,7 @@ def _new_variant(mp, cap: Dict[str, Any], pl: Optional[Dict[str, Any]], frm: Opt
         node["parent"] = new_id[e["parent"]] if e["parent"] >= 0 else ""
         if _rect(e):
             node["box"] = list(_rect(e))
+            _seen_as(node, e)
         new_id[n] = node["id"]
         made.append(node)
     attach = []

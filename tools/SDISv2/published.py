@@ -149,8 +149,12 @@ def publish_rows(conn: sqlite3.Connection, docs: Iterable[Dict[str, Any]],
                 if json.dumps(prev, ensure_ascii=False, sort_keys=True, separators=(",", ":")) == body:
                     rep["unchanged"] += 1
                     continue
-            conn.execute(f"INSERT OR REPLACE INTO {TABLE}(link, portal, doc, version, published_at, deleted) "
-                         f"VALUES(?,?,?,?,?,0)", (d["link"], d.get("portal") or "",
+            # an upsert, not INSERT OR REPLACE: the row keeps its rowid, so Sera Sync's capture triggers see
+            # an update (REPLACE deletes the old row without firing its delete trigger)
+            conn.execute(f"INSERT INTO {TABLE}(link, portal, doc, version, published_at, deleted) "
+                         f"VALUES(?,?,?,?,?,0) ON CONFLICT(link) DO UPDATE SET portal=excluded.portal, "
+                         f"doc=excluded.doc, version=excluded.version, published_at=excluded.published_at, "
+                         f"deleted=0", (d["link"], d.get("portal") or "",
                                                   json.dumps(d, ensure_ascii=False, sort_keys=True), VERSION,
                                                   d.get("published_at") or now()))
             rep["published"] += 1

@@ -3,7 +3,7 @@ tools/SDISv2/catalog_process.py - the catalog's heavy work in a child process (b
 ==========================================================================================================
 Ingest (the pushed day files: changelogs replayed, full reads, capture files) and build (maxPage fold,
 ledger, eviction past KEEP_FULL, fields resolved again) run here, never in the app's process: the way v1's
-miner runs (core/sdis/miner_client.py + mine_process.py), with no window.
+miner ran (the retired core/sdis/miner_client.py + mine_process.py), with no window.
 
 The child writes one JSON line per step to stdout:
     {"progress": [done, total, "message"]}            while it works
