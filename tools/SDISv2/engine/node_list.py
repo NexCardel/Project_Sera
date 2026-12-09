@@ -240,7 +240,8 @@ def boxes(nl: Dict[str, Any]) -> Dict[str, Optional[List[int]]]:
 def to_page(nl: Dict[str, Any], texts: Dict[str, str]) -> List[Dict[str, Any]]:
     """The list as ONE raw doc render.py draws: the read's own fields, in list order. A node's parent is its
     parent in the capture that first showed it (always above it in the list); a node without one hangs under
-    the nearest node above it of a smaller depth. Depth is counted from the parents. texts: {hash: text}."""
+    the nearest node above it of a smaller depth. Depth is counted from the parents. Each node carries "seen"
+    (k of N captures) and "opt" (not on every capture): render.py dims those. texts: {hash: text}."""
     L = nl["nodes"]
     at = {e["nid"]: j for j, e in enumerate(L)}
     bx = boxes(nl)
@@ -266,7 +267,8 @@ def to_page(nl: Dict[str, Any], texts: Dict[str, str]) -> List[Dict[str, Any]]:
                     "origin": "attached" if e["added_by"] > 0 else "anchor",
                     "first": nl["captures"][e["seen"][0]]["label"] if e["seen"] else None,
                     "last": nl["captures"][e["seen"][-1]]["label"] if e["seen"] else None,
-                    "values": None, "present": lk.get("present", True)})
+                    "values": None, "present": lk.get("present", True),
+                    "seen": f"{len(e['seen'])} of {len(nl['captures'])}", "opt": len(e["seen"]) < len(nl["captures"])})
     return doc
 
 
@@ -313,8 +315,8 @@ def html_path(page: str, folder: Path = None) -> Path:
     return (folder or OUT) / f"nodelist_{page_slug(page)}.html"
 
 
-def page_path(page: str, folder: Path = None) -> Path:
-    return (folder or OUT) / f"nodelist_page_{page_slug(page)}.html"
+def page_path(page: str, folder: Path = None, outline: bool = False) -> Path:
+    return (folder or OUT) / f"nodelist_page_{page_slug(page)}{'_outline' if outline else ''}.html"
 
 
 def build_page(nl: Dict[str, Any], texts: Dict[str, str], comp_view: str = "present",
@@ -347,7 +349,7 @@ def write_page(nl: Dict[str, Any], texts: Dict[str, str], folder: Path = None, c
                outline: bool = False) -> Tuple[Path, Dict[str, Any]]:
     folder = folder or OUT
     folder.mkdir(parents=True, exist_ok=True)
-    pp = page_path(nl["page"], folder)
+    pp = page_path(nl["page"], folder, outline)
     html, summary = build_page(nl, texts, comp_view, outline)
     pp.write_text(html, encoding="utf-8", newline="\n")
     return pp, summary

@@ -159,3 +159,28 @@ def test_parent_falls_back_to_depth_when_the_look_has_none():
         e["look"]["parent"] = None
     doc = nlm.to_page(nl, {})
     assert [d["parent"] for d in doc] == [-1, 0, 0]
+
+
+def test_nodes_not_on_every_capture_are_seen_k_of_n_and_dimmed():
+    base = _drawn(("Group", [0, 0, 400, 300], "", -1), ("Text", [10, 10, 100, 20], "A", 0),
+                  ("Button", [10, 40, 100, 20], "Extra", 0), ("Text", [10, 100, 100, 20], "B", 0))
+    c2 = _drawn(("Group", [0, 0, 400, 300], "", -1), ("Text", [10, 10, 100, 20], "A", 0),
+                ("Text", [10, 100, 100, 20], "B", 0))
+    nl, _ = _fold(base, c2)
+    doc = nlm.to_page(nl, _texts("A", "Extra", "B"))
+    assert [d["seen"] for d in doc] == ["2 of 2", "2 of 2", "1 of 2", "2 of 2"]
+    assert [d["opt"] for d in doc] == [False, False, True, False]
+    html, _ = nlm.build_page(nl, _texts("A", "Extra", "B"))
+    sec = json.loads(html.split("const D = ", 1)[1].split("\n", 1)[0].rstrip(";"))["docs"][0]
+    assert sorted((e["kind"], e.get("txt")) for e in sec["els"] if e.get("opt")) == [("box", None), ("text", "Extra")]
+    assert sec["nodes"][2]["seen"] == "1 of 2" and sec["nodes"][2]["opt"] is True
+
+
+def test_write_page_outline_uses_separate_file(tmp_path):
+    nl, _ = _fold(_drawn(("Group", [0, 0, 400, 300], "", -1), ("Text", [10, 10, 100, 20], "Name", 0)))
+    normal_p, _ = nlm.write_page(nl, _texts("Name"), tmp_path, outline=False)
+    outline_p, _ = nlm.write_page(nl, _texts("Name"), tmp_path, outline=True)
+    assert normal_p != outline_p
+    assert normal_p.name.endswith(".html") and not normal_p.stem.endswith("_outline")
+    assert outline_p.stem.endswith("_outline")
+    assert normal_p.exists() and outline_p.exists()

@@ -199,6 +199,20 @@ aside.pp { height:var(--pph,300px); flex:0 0 var(--pph,300px); border-top:1px so
 .rule .out { display:flex; gap:4px; align-items:center; margin:3px 0; } .rule .out > * { flex:1; } .rule .out select.to { flex:0 0 74px; } .rule .out .iconbtn { flex:0 0 auto; }
 .rule .then { font-size:11px; color:var(--faint); margin:2px 0; }
 .rule.absent { background:#fafafa; border-style:dashed; }
+.vm select, .vm input[type=text] { height:28px; padding:2px 6px; border:1px solid var(--line2); border-radius:5px; background:#fff; min-width:0; width:auto; }
+.vm .vmcols { border:1px solid var(--line); border-radius:7px; padding:6px 8px; background:#fcfcfd; margin:4px 0 8px; }
+.vm .vmcols .out { display:flex; gap:4px; align-items:center; margin:3px 0; } .vm .vmcols .out > select.to { flex:0 0 74px; }
+.vm .vmcols .out > .k { flex:1; } .vm .vmcols .out > .lead { flex:0 0 52px; font-size:11.5px; color:var(--muted); }
+.vm .vmh { display:flex; gap:6px; font-size:11px; color:var(--faint); font-weight:600; margin:2px 0; padding:0 4px; }
+.vm .vmrow { display:flex; flex-direction:column; gap:4px; border:1px solid var(--line); border-radius:7px; padding:5px 6px; margin:4px 0; background:#fcfcfd; }
+.vm .vmrow .l1, .vm .vmrow .l2 { display:flex; gap:4px; align-items:center; min-width:0; }
+.vm .vmrow .l1 select { flex:0 0 auto; } .vm .vmrow .l1 input { flex:1 1 auto; } .vm .vmrow .l1 .iconbtn { flex:0 0 auto; }
+.vm .vmrow .fixed { flex:1; font-size:12px; color:var(--muted); font-style:italic; }
+.vm .vmrow .arr { color:var(--faint); flex:0 0 14px; text-align:center; }
+.vm .vmrow .l2 input { flex:1 1 0; }
+.vm .vmrow.fx { background:#fafafa; border-style:dashed; }
+.vm .sugg { display:flex; flex-wrap:wrap; gap:4px; align-items:center; margin:6px 0 2px; font-size:11.5px; color:var(--muted); }
+.vm .sugg button { font-size:11.5px; padding:1px 8px; border-radius:9px; border:1px solid #d9ccff; background:var(--evid-weak); color:var(--evid); cursor:pointer; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .evpill { font-size:11px; padding:0 7px; border-radius:9px; background:var(--evid-weak); color:var(--evid); white-space:nowrap; border:1px solid #d9ccff; }
 .dspill { font-size:11px; padding:0 7px; border-radius:9px; background:#eff8ff; color:#175cd3; white-space:nowrap; border:1px solid #b2ddff; }
 .dsl { display:flex; flex-direction:column; gap:2px; max-height:150px; overflow:auto; border:1px solid var(--line); border-radius:6px; padding:4px 6px; background:#fff; }
@@ -971,6 +985,123 @@ function rulesEditor(R, n, every) {
   draw();
   return box;
 }
+// <vm-core> evidence rules <-> value map: pure, no DOM (tests/test_sdisv2_evidence_valuemap.py runs this block in node)
+// A value map is the column-first view of the same rules evidence.py stores:
+//   {cols: [{to, key}], rows: [{when, text, vals: [per col]}], other: [per col], absent: [per col]}
+// rows are the text rules in order, `other` is a trailing "present" rule, an empty value writes nothing.
+const vmColId = c => (c.to || 'tracker') + '\u0000' + (c.key || '');
+function vmFrom(R) {
+  const rules = (R && R.rules) || [], absent = (R && R.absent) || [];
+  const cols = [], idx = {};
+  for (const ss of rules.map(r => r.set || []).concat([absent])) {
+    const seen = new Set();
+    for (const s of ss) {
+      const k = vmColId(s);
+      if (seen.has(k)) return null;                    // one rule writing a column twice: not a map
+      seen.add(k);
+      if (!(k in idx)) { idx[k] = cols.length; cols.push({ to: s.to || 'tracker', key: s.key || '' }); }
+    }
+  }
+  if (!cols.length) { idx[vmColId({})] = 0; cols.push({ to: 'tracker', key: '' }); }
+  const vals = ss => { const v = cols.map(() => ''); (ss || []).forEach(s => v[idx[vmColId(s)]] = s.value || ''); return v; };
+  const rows = []; let other = null;
+  for (let i = 0; i < rules.length; i++) {
+    const r = rules[i];
+    if (r.when === 'present') { if (i !== rules.length - 1) return null; other = vals(r.set); }   // a mid-list fallback: not a map
+    else rows.push({ when: r.when, text: r.text || '', vals: vals(r.set) });
+  }
+  return { cols, rows, other: other || cols.map(() => ''), absent: vals(absent) };
+}
+function vmTo(M, every) {
+  const sets = v => M.cols.map((c, j) => ({ to: c.to, key: c.key, value: String(v[j] || '').trim() })).filter(s => s.value);
+  const rules = M.rows.filter(r => String(r.text || '').trim() || r.vals.some(x => String(x || '').trim()))
+    .map(r => ({ when: r.when, text: String(r.text || '').trim(), set: sets(r.vals) }));
+  const o = sets(M.other);
+  if (o.length) rules.push({ when: 'present', text: '', set: o });
+  return { rules, absent: every ? [] : sets(M.absent) };
+}
+function vmProblem(M, every) {
+  const ids = M.cols.map(vmColId);
+  if (M.cols.some(c => !c.key)) return 'Pick the column the evidence writes into';
+  if (new Set(ids).size !== ids.length) return 'The same column is picked twice';
+  const bad = M.rows.findIndex(r => String(r.text || '').trim() && !r.vals.some(x => String(x || '').trim()));
+  if (bad >= 0) return 'Row ' + (bad + 1) + ' ("' + M.rows[bad].text + '"): give the value to write';
+  const nt = M.rows.findIndex(r => !String(r.text || '').trim() && r.vals.some(x => String(x || '').trim()));
+  if (nt >= 0) return 'Row ' + (nt + 1) + ': give the text the node shows';
+  const out = vmTo(M, every);
+  if (!out.rules.length && !out.absent.length) return 'Give at least one row or value to write';
+  return null;
+}
+// </vm-core>
+const VM_WHENS = [['equals', 'says'], ['contains', 'contains'], ['regex', 'matches pattern']];
+// the texts the node's slot shows: this node, the same node in other variants, the same slot in other cards
+function slotTexts(n) {
+  const gen = p => String(p || '').replace(/\{#\d+\}/g, '{#}'), key = gen(n.path), card = inCard(n), out = [];
+  (S.data.page.variants || []).forEach(v => v.nodes.forEach(k => {
+    if (!(k.f === n.f || (card && gen(k.path) === key))) return;
+    const t = String(k.x || '').trim();
+    if (t && !/^\[\w+\]$/.test(t) && t.length <= 200 && !out.includes(t)) out.push(t);   // masked texts read [vt]
+  }));
+  return out.slice(0, 40);
+}
+function valueMapEditor(M, n, every) {
+  const box = h('div', { class: 'vm' });
+  const sugg = slotTexts(n);
+  const blank = () => M.cols.map(() => '');
+  const draw = () => {
+    box.innerHTML = '';
+    M.cols.forEach(c => {
+      if (every && c.to === 'mcl') { c._mcl = c.key; c.to = 'tracker'; c.key = ''; }
+      else if (!every && c.to === 'tracker' && !c.key && c._mcl) { c.to = 'mcl'; c.key = c._mcl; delete c._mcl; }
+    });
+    // the columns it writes
+    const cbox = h('div', { class: 'vmcols' });
+    M.cols.forEach((c, j) => {
+      const to = h('select', { class: 'to' }); opt(to, 'tracker', 'Tracker', c.to); if (!every) opt(to, 'mcl', 'MCL', c.to);
+      to.onchange = () => { delete c._mcl; c.to = to.value; c.key = ''; draw(); };
+      let key;
+      if (c.to === 'mcl') { key = h('input', { type: 'text', list: 'mcllist', placeholder: 'MCL column', class: 'k' }); key.value = c.key || ''; key.oninput = () => { delete c._mcl; c.key = key.value; relabel(); }; }
+      else { key = trackerSelect(c.key, v => { delete c._mcl; c.key = v; draw(); }); key.classList.add('k'); }
+      const rm = M.cols.length > 1 ? h('button', { class: 'iconbtn', title: 'Stop writing this column', text: '✕', onclick: () => {
+        M.cols.splice(j, 1); M.rows.forEach(r => r.vals.splice(j, 1)); M.other.splice(j, 1); M.absent.splice(j, 1); draw(); } }) : null;
+      cbox.append(h('div', { class: 'out' }, h('span', { class: 'lead', text: j ? 'and' : 'Column' }), to, key, rm));
+    });
+    cbox.append(h('button', { class: 'btn sm', text: '+ also set another column', onclick: () => {
+      M.cols.push({ to: 'tracker', key: '' }); M.rows.forEach(r => r.vals.push('')); M.other.push(''); M.absent.push(''); draw(); } }));
+    box.append(h('label', { text: 'Writes into' }), cbox);
+    // the map
+    const colName = j => { const c = M.cols[j]; if (!c.key) return 'value'; const t = c.to === 'tracker' && B.tracker.find(t => t.key === c.key); return t ? t.label : c.key; };
+    const valInputs = v => h('div', { class: 'l2' }, h('span', { class: 'arr', text: '→' }), ...M.cols.map((c, j) => {
+      const i = h('input', { type: 'text', 'data-col': j }); i.value = v[j] || ''; i.oninput = () => v[j] = i.value; return i; }));
+    const hw = h('span');
+    // column names in the header and the value boxes, without redrawing (a redraw would drop the focus)
+    relabel = () => {
+      hw.textContent = 'write' + (M.cols.length > 1 ? ' (' + M.cols.map((c, j) => colName(j)).join(' · ') + ')' : '');
+      box.querySelectorAll('.l2 input').forEach(i => { const j = +i.dataset.col; i.placeholder = colName(j) + (j ? '' : ', e.g. Submitted'); i.title = colName(j); });
+    };
+    box.append(h('label', { text: 'Value map' }), h('div', { class: 'vmh' }, h('span', { text: 'When the node…' }), h('span', { text: '→' }), hw));
+    M.rows.forEach((r, i) => {
+      const when = h('select'); VM_WHENS.forEach(([k, t]) => opt(when, k, t, r.when)); when.onchange = () => { r.when = when.value; txt.placeholder = r.when === 'regex' ? 'pattern, e.g. ^filed' : 'text on the page, e.g. Filed'; };
+      const txt = h('input', { type: 'text', placeholder: r.when === 'regex' ? 'pattern, e.g. ^filed' : 'text on the page, e.g. Filed' }); txt.value = r.text || ''; txt.oninput = () => r.text = txt.value;
+      const mv = d => { const j = i + d; if (j < 0 || j >= M.rows.length) return; [M.rows[i], M.rows[j]] = [M.rows[j], M.rows[i]]; draw(); };
+      box.append(h('div', { class: 'vmrow' }, h('div', { class: 'l1' }, when, txt,
+        h('button', { class: 'iconbtn', title: 'Move up (tried earlier)', text: '↑', disabled: i === 0, onclick: () => mv(-1) }),
+        h('button', { class: 'iconbtn', title: 'Move down', text: '↓', disabled: i === M.rows.length - 1, onclick: () => mv(1) }),
+        h('button', { class: 'iconbtn', title: 'Remove this row', text: '✕', onclick: () => { M.rows.splice(i, 1); draw(); } })), valInputs(r.vals)));
+    });
+    const left = sugg.filter(t => !M.rows.some(r => r.when === 'equals' && norm(r.text) === norm(t)));
+    const sb = h('div', { class: 'sugg' }, h('button', { class: 'btn sm', style: { background: 'none', color: 'inherit', border: '1px solid var(--line2)', borderRadius: '6px' }, text: '+ row', onclick: () => { M.rows.push({ when: 'equals', text: '', vals: blank() }); draw(); } }));
+    if (left.length) sb.append(h('span', { text: 'Seen here:' }), ...left.map(t => h('button', { title: 'Add a row for "' + t + '"', text: t, onclick: () => { M.rows.push({ when: 'equals', text: t, vals: blank() }); draw(); } })));
+    box.append(sb);
+    box.append(h('div', { class: 'vmrow fx' }, h('div', { class: 'l1' }, h('span', { class: 'fixed', text: 'shows anything else (it is there)' })), valInputs(M.other)));
+    if (!every) box.append(h('div', { class: 'vmrow fx' }, h('div', { class: 'l1' }, h('span', { class: 'fixed', text: 'is not on the page' })), valInputs(M.absent)));
+    relabel();
+  };
+  let relabel = () => {};
+  const norm = s => String(s || '').split(/\s+/).filter(Boolean).join(' ').toLowerCase();
+  draw();
+  return box;
+}
 // checkbox list of the link's portal datasets; chosen: a Set of keys
 function datasetPicker(chosen) {
   const wrap = h('div');
@@ -1027,6 +1158,10 @@ function form(n) {
   let kind = base ? (base.kind || 'value') : 'value';
   const R = base && base.kind === 'evidence' ? JSON.parse(JSON.stringify(base.rules || {})) : {};
   R.rules = R.rules || [{ when: 'present', text: '', set: [{ to: 'tracker', key: '', value: '' }] }]; R.absent = R.absent || [];
+  // evidence is edited as a value map (one column picked once, text -> value rows); rules a map cannot show
+  // (a mid-list "present", a rule setting a column twice) open in the rule editor
+  let M = base && base.kind === 'evidence' ? vmFrom(R) : null, evMode = M || !(base && base.kind === 'evidence') ? 'map' : 'rules';
+  if (!M && evMode === 'map') M = { cols: [{ to: 'tracker', key: '' }], rows: [{ when: 'equals', text: n.x && !S.mask ? String(n.x).trim() : '', vals: [''] }], other: [''], absent: [''] };
   const chosen = new Set(base ? base.datasets || [] : []);
   const head = h('h3');
   s.append(head);
@@ -1060,8 +1195,21 @@ function form(n) {
   const valBox = h('div', null, fld('MCL column', mcl, 'The client column this value fills (a client value, not per filing).'), h('div', { class: 'field' }, h('label', { text: 'Tracker dump field' }), tr, trh));
   // evidence rules
   const evBox = h('div', { class: 'field' });
-  const drawEv = () => { evBox.innerHTML = ''; evBox.append(h('label', { text: 'Rules: what this node being here means' }), rulesEditor(R, n, !!(scope && scope.value === 'all')),
-    h('div', { class: 'hint', text: 'The first rule that matches writes its values. Rule texts and values are published to every PC: write the portal\'s wording, never a client value.' })); };
+  const evEvery = () => !!(scope && scope.value === 'all');
+  const swap = (t, fn) => h('a', { class: 'small', href: '#', text: t, onclick: e => { e.preventDefault(); fn(); drawEv(); } });
+  const drawEv = () => {
+    evBox.innerHTML = '';
+    if (evMode === 'map') {
+      evBox.append(valueMapEditor(M, n, evEvery()),
+        h('div', { class: 'hint', text: 'Rows are tried top to bottom: the first that matches writes its values. An empty value writes nothing into that column. Texts and values are published to every PC: write the portal\'s wording and your own labels, never a client value.' }),
+        swap('Advanced rules…', () => { const r = vmTo(M, evEvery()); R.rules = r.rules.length ? r.rules : [{ when: 'present', text: '', set: [{ to: 'tracker', key: '', value: '' }] }]; R.absent = r.absent; evMode = 'rules'; }));
+    } else {
+      const back = vmFrom(R);
+      evBox.append(h('label', { text: 'Rules: what this node being here means' }), rulesEditor(R, n, evEvery()),
+        h('div', { class: 'hint', text: 'The first rule that matches writes its values. Rule texts and values are published to every PC: write the portal\'s wording, never a client value.' }),
+        back ? swap('← Value map', () => { M = vmFrom(R); evMode = 'map'; }) : h('div', { class: 'hint', text: 'These rules cannot be shown as a value map (a fallback rule in the middle, or one rule setting a column twice).' }));
+    }
+  };
   if (scope) scope.addEventListener('change', () => { if (kind === 'evidence') drawEv(); });
   s.append(valBox, evBox);
   s.append(fld('Datasets', datasetPicker(chosen), 'Group this with fields of other pages: each dataset is read as one record.'));
@@ -1077,7 +1225,11 @@ function form(n) {
   const save = h('button', { class: 'btn primary' });
   save.onclick = async () => {
     const body = { front: n.f, name: name.value, label: lab.value, vt: vt.value, cards: scope ? scope.value : 'this', kind, datasets: [...chosen] };
-    if (kind === 'evidence') body.rules = { rules: R.rules, absent: scope && scope.value === 'all' ? [] : R.absent };
+    if (kind === 'evidence' && evMode === 'map') {
+      const bad = vmProblem(M, evEvery());
+      if (bad) { toast(bad, 'bad'); return; }
+      body.rules = vmTo(M, evEvery());
+    } else if (kind === 'evidence') body.rules = { rules: R.rules, absent: evEvery() ? [] : R.absent };
     else { body.mcl = mcl.value; body.tracker = tr.value || null; }
     if (S.repick && !have) body.was = S.repick.front;
     save.disabled = true;

@@ -209,7 +209,7 @@ def _norm(raw_doc):
             "aria": str(r.get("aria") or ""), "required": bool(r.get("required")),
             "disabled": bool(r.get("disabled")), "key": r.get("key"), "origin": r.get("origin"),
             "first": r.get("first"), "last": r.get("last"), "values": r.get("values"),
-            "present": r.get("present"),
+            "present": r.get("present"), "seen": r.get("seen"), "opt": bool(r.get("opt")),
         })
     return nodes
 
@@ -246,6 +246,8 @@ def _why(n):
         return "zero size"
     if not n["in_view"]:
         return "left (not in present view)"
+    if n["popup"]:
+        return "dropdown option list (not drawn)"
     if n["text_drawn"] or n["box_drawn"]:
         if n["text_drawn"] and n["box_drawn"]:
             return "drawn: box + text"
@@ -255,16 +257,33 @@ def _why(n):
     return "container without a look"
 
 
+def _in_popup(n, nodes):
+    """A dropdown's option list: the node is a List, or sits in one, that hangs under a ComboBox. An open
+    dropdown floats above the page in the browser; drawn flat, its options would cover the page under it.
+    The ComboBox shows the chosen value by its own name, so the list is never drawn (it stays in the tree)."""
+    cur, hops, in_list = n, 0, False
+    while cur is not None and hops < 64:
+        if cur["type"] == "List":
+            in_list = True
+        elif cur["type"] == "ComboBox":
+            return in_list
+        cur = nodes[cur["p"]] if cur["p"] >= 0 else None
+        hops += 1
+    return False
+
+
 def _decide(nodes, comp_view):
-    """Which nodes are in the view, which draw their text (innermost named node wins), which draw a look."""
+    """Which nodes are in the view, which draw their text (innermost named node wins), which draw a look.
+    A dropdown's option list (_in_popup) draws nothing."""
     kids = {}
     for n in nodes:
         if n["p"] >= 0:
             kids.setdefault(n["p"], []).append(n["i"])
     for n in nodes:
+        n["popup"] = _in_popup(n, nodes)
         n["in_view"] = comp_view == "all" or n["present"] is not False
         n["text"] = "" if n["type"] == "Image" else (n["name"].strip() or n["value"].strip())
-        n["draws"] = n["in_view"] and _pos(n["rect"]) and bool(n["text"])
+        n["draws"] = n["in_view"] and _pos(n["rect"]) and bool(n["text"]) and not n["popup"]
 
     memo = {}
 
@@ -278,7 +297,7 @@ def _decide(nodes, comp_view):
     for n in nodes:
         n["below"] = below(n["i"])
         n["text_drawn"] = n["draws"] and not n["below"]
-        n["box_drawn"] = n["in_view"] and _pos(n["rect"]) and (
+        n["box_drawn"] = n["in_view"] and _pos(n["rect"]) and not n["popup"] and (
             n["type"] in LOOK_BOX or (n["type"] == "ListItem" and _active(n)))
         n["link"] = n["text_drawn"] and _in_link(n, nodes)
     for n in nodes:
@@ -296,6 +315,8 @@ def _el(n, kind, lh, ox, oy):
     x, y, w, h = n["rect"]
     e = {"k": n["i"], "t": n["type"], "kind": kind, "x": x - ox, "y": y - oy, "w": w, "h": h,
          "muted": n["present"] is False, "dis": n["disabled"], "att": n["origin"] == "attached"}
+    if n["opt"]:
+        e["opt"] = True              # a merged view (node_list): not on every capture; drawn dimmed
     if kind == "text":
         icon = _is_icon(n["text"])
         e["txt"] = " ".join("U+%04X" % ord(c) for c in n["text"]) if icon else n["text"]
@@ -450,6 +471,8 @@ def _section(k, raw, comp_view, groups=False, outline=False, cards=False):
                "origin": n["origin"], "first": n["first"], "last": n["last"], "values": n["values"],
                "present": n["present"], "box": n["rect"], "drawn": n["drawn"], "why": n["why"],
                "b": None}
+        if n["seen"]:
+            row["seen"], row["opt"] = n["seen"], n["opt"]          # a merged view only (node_list)
         if n["in_view"] and _pos(n["rect"]):
             row["b"] = [n["rect"][0] - ox, n["rect"][1] - oy, n["rect"][2], n["rect"][3]]
         rows.append(row)
@@ -658,6 +681,8 @@ TEMPLATE = r"""<!doctype html>
   .muted { opacity:.4; }
   .muted.box { border-style:dashed; }
   .dis { opacity:.5; }
+  .opt { opacity:.45; }
+  .opt.box { border-style:dotted; }
   .att::before { content:""; position:absolute; left:0; top:0; bottom:0; width:2px; background:var(--att); }
   .tag { display:none; position:absolute; right:0; top:0; background:#222; color:#fff; font:9px/1 ui-monospace,Consolas,monospace; padding:1px 2px; }
   body.idx .tag { display:block; }
@@ -801,6 +826,7 @@ function infoOf(n) {
   if (n.origin) lines.push('origin ' + n.origin + (n.first != null ? '  first ' + n.first : '') + (n.last != null ? '  last ' + n.last : ''));
   if (n.values) lines.push('values ' + JSON.stringify(n.values));
   if (n.present === false) lines.push('left the page (last box shown)');
+  if (n.seen) lines.push('seen ' + n.seen + (n.opt ? '  (optional: not on every capture)' : ''));
   lines.push('drawn: ' + n.why);
   return lines.join('\n');
 }
@@ -824,6 +850,7 @@ function drawEl(e, d) {
   if (e.gname) div.classList.add('gname');
   if (e.muted) div.classList.add('muted');
   if (e.dis) div.classList.add('dis');
+  if (e.opt) div.classList.add('opt');
   if (e.att) div.classList.add('att');
   div.appendChild(mk('span', 'tag', String(e.k)));
   div.dataset.info = infoOf(d.nodes[e.k]);
@@ -834,7 +861,8 @@ function nodeTable(d, page) {
   det.appendChild(mk('summary', null, 'every UIA node (' + d.nodes.length + ') - click a row to find it in the render'));
   const t = mk('table');
   const head = mk('tr');
-  for (const h of ['#', 'depth', 'type', 'name', 'value', 'box', 'classes', 'drawn', 'why']) head.appendChild(mk('th', null, h));
+  const seenCol = d.nodes.some(n => n.seen);
+  for (const h of ['#', 'depth', 'type', 'name', 'value', 'box', 'classes', 'drawn', 'why'].concat(seenCol ? ['seen'] : [])) head.appendChild(mk('th', null, h));
   t.appendChild(mk('thead')).appendChild(head);
   const tb = mk('tbody');
   for (const n of d.nodes) {
@@ -850,6 +878,7 @@ function nodeTable(d, page) {
     tr.appendChild(mk('td', null, n.cls));
     tr.appendChild(mk('td', null, n.drawn ? 'yes' : 'no'));
     tr.appendChild(mk('td', null, n.why));
+    if (seenCol) { tr.appendChild(mk('td', null, n.seen || '')); if (n.opt) tr.classList.add('opt'); }
     if (n.b) tr.addEventListener('click', () => hl(page, n.i));
     tb.appendChild(tr);
   }
